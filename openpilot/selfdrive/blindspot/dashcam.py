@@ -557,12 +557,38 @@ def qcam_redo(root: Path, start: float, end: float, realdata: Path = REALDATA) -
   return gone
 
 
+def redo_range(from_day: int, from_hour: int, to_day: int, to_hour: int, now: float | None = None) -> tuple[float, float]:
+  """sunnylink's "redo qcamera" picks as wall times. Days: 1 today, 2 yesterday, ...; to_day 0 is now. From the start of
+  from_hour, to the end of to_hour."""
+  now = time.time() if now is None else now  # noqa: TID251  (the time of day, by design)
+  lt = time.localtime(now)
+  midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+  def at(day: int, hour: int) -> float:
+    d = time.localtime(midnight - (max(1, day) - 1) * 86400 + 12 * 3600)  # noon of that day: safe across DST
+    return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, max(0, min(23, hour)), 0, 0, 0, 0, -1))
+  start = at(from_day, from_hour)
+  end = now if to_day <= 0 else min(now, at(to_day, to_hour) + 3600)
+  return start, end
+
+
 def qcam_redo_asked(root: Path, realdata: Path = REALDATA) -> list[str] | None:
-  """A remake asked for in the settings (REDO_PARAM), done and cleared. None when nothing was asked."""
+  """A remake asked for in the settings, done and cleared: on the device (REDO_PARAM, the drives picked) or in
+  sunnylink (DashcamRedoGo with the day and hour picks). None when nothing was asked."""
   try:
     from openpilot.common.params import Params
     params = Params()
     raw = params.get(REDO_PARAM)
+    if not raw and params.get_bool('DashcamRedoGo'):
+      start, end = redo_range(int(params.get('DashcamRedoFromDay', return_default=True) or 2),
+                              int(params.get('DashcamRedoFromHour', return_default=True) or 0),
+                              int(params.get('DashcamRedoToDay', return_default=True) or 0),
+                              int(params.get('DashcamRedoToHour', return_default=True) or 0))
+      params.put_bool('DashcamRedoGo', False)
+      if end <= start:
+        cloudlog.warning(f"dashcam: qcamera remake: the range ends before it starts ({stamp(start)} to {stamp(end)})")
+        return []
+      raw = json.dumps({'from': start, 'to': end})
   except Exception:
     return None
   if not raw:

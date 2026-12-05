@@ -238,6 +238,176 @@ sections:
     widget: toggle
     title: Google Drive
     description: "Uploads the dashcam's 5-minute low-res videos (480p, 15 fps, about 2 MB a minute per camera) to Google Drive, into Comma-Dashcam/Front, Left and Right, plus the comma's own road video with a telemetry overlay (speed, set speed, steering, gas, brake, acceleration, alerts) into Comma-Dashcam/qcamera, while the comma has internet (a phone hotspot too). On the card: HD (1-minute HD videos), LowRes (the same minutes, small), Upload (the 5-minute videos) and qcamera (the overlay videos). The HD videos stay on the card and are never uploaded. Needs rclone set up (see the dashcam README)."
+  - key: DashcamRedoFromDay
+    widget: multiple_button
+    title: Redo qcamera from (day)
+    description: "Remake the qcamera overlay videos of a time range with the newest overlay. Pick when it starts (this day, and the hour below) and ends, then turn on Redo qcamera. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old."
+    options:
+    - value: 1
+      label: Today
+    - value: 2
+      label: Yesterday
+    - value: 3
+      label: 2 days ago
+    - value: 4
+      label: 3 days ago
+    - value: 5
+      label: 4 days ago
+    - value: 6
+      label: 5 days ago
+    - value: 7
+      label: 6 days ago
+    enablement:
+    - type: param
+      key: BlindspotSmall
+      equals: true
+  - key: DashcamRedoFromHour
+    widget: multiple_button
+    title: Redo qcamera from (hour)
+    description: "The hour the time range starts, on the day above."
+    options:
+    - value: 0
+      label: 12 AM
+    - value: 1
+      label: 1 AM
+    - value: 2
+      label: 2 AM
+    - value: 3
+      label: 3 AM
+    - value: 4
+      label: 4 AM
+    - value: 5
+      label: 5 AM
+    - value: 6
+      label: 6 AM
+    - value: 7
+      label: 7 AM
+    - value: 8
+      label: 8 AM
+    - value: 9
+      label: 9 AM
+    - value: 10
+      label: 10 AM
+    - value: 11
+      label: 11 AM
+    - value: 12
+      label: 12 PM
+    - value: 13
+      label: 1 PM
+    - value: 14
+      label: 2 PM
+    - value: 15
+      label: 3 PM
+    - value: 16
+      label: 4 PM
+    - value: 17
+      label: 5 PM
+    - value: 18
+      label: 6 PM
+    - value: 19
+      label: 7 PM
+    - value: 20
+      label: 8 PM
+    - value: 21
+      label: 9 PM
+    - value: 22
+      label: 10 PM
+    - value: 23
+      label: 11 PM
+    enablement:
+    - type: param
+      key: BlindspotSmall
+      equals: true
+  - key: DashcamRedoToDay
+    widget: multiple_button
+    title: Redo qcamera to (day)
+    description: "When the time range ends: now, or this day at the end of the hour below."
+    options:
+    - value: 0
+      label: Now
+    - value: 1
+      label: Today
+    - value: 2
+      label: Yesterday
+    - value: 3
+      label: 2 days ago
+    - value: 4
+      label: 3 days ago
+    - value: 5
+      label: 4 days ago
+    - value: 6
+      label: 5 days ago
+    - value: 7
+      label: 6 days ago
+    enablement:
+    - type: param
+      key: BlindspotSmall
+      equals: true
+  - key: DashcamRedoToHour
+    widget: multiple_button
+    title: Redo qcamera to (hour)
+    description: "The time range ends at the end of this hour, on the day above (not used with Now)."
+    options:
+    - value: 0
+      label: 12 AM
+    - value: 1
+      label: 1 AM
+    - value: 2
+      label: 2 AM
+    - value: 3
+      label: 3 AM
+    - value: 4
+      label: 4 AM
+    - value: 5
+      label: 5 AM
+    - value: 6
+      label: 6 AM
+    - value: 7
+      label: 7 AM
+    - value: 8
+      label: 8 AM
+    - value: 9
+      label: 9 AM
+    - value: 10
+      label: 10 AM
+    - value: 11
+      label: 11 AM
+    - value: 12
+      label: 12 PM
+    - value: 13
+      label: 1 PM
+    - value: 14
+      label: 2 PM
+    - value: 15
+      label: 3 PM
+    - value: 16
+      label: 4 PM
+    - value: 17
+      label: 5 PM
+    - value: 18
+      label: 6 PM
+    - value: 19
+      label: 7 PM
+    - value: 20
+      label: 8 PM
+    - value: 21
+      label: 9 PM
+    - value: 22
+      label: 10 PM
+    - value: 23
+      label: 11 PM
+    enablement:
+    - type: param
+      key: BlindspotSmall
+      equals: true
+  - key: DashcamRedoGo
+    widget: toggle
+    title: Redo qcamera
+    description: "Turn on to remake the qcamera videos of the time picked above. The comma starts within about 15 seconds and turns this off again; the videos come out newest first, a few minutes each."
+    enablement:
+    - type: param
+      key: BlindspotSmall
+      equals: true
   - key: BlindspotMic
     widget: toggle
     title: Dashcam Mic
