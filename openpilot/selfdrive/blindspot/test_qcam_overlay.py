@@ -89,10 +89,11 @@ def test_the_planned_path_is_drawn_on_the_road_ahead():
 
 def test_the_path_reddens_the_harder_openpilot_plans_to_brake():
   from openpilot.selfdrive.blindspot.qcam_overlay import path_color
-  speed_up, hold, brake, hard = path_color(1.0), path_color(0.0), path_color(-1.0), path_color(-2.5)
-  assert speed_up[1] > speed_up[0] and speed_up[1] > speed_up[2]  # green
-  assert min(hold) > 230  # holding speed: nearly white
-  assert brake[0] > brake[1] and hard[0] > hard[1] and hard[1] < brake[1]  # red, deeper the harder
+  speed_up, hold, gentle, firm, hard = path_color(1.0), path_color(0.0), path_color(-0.5), path_color(-1.0), path_color(-2.5)
+  assert speed_up == hold and hold[1] > hold[0] and hold[1] > hold[2]  # green, holding speed too
+  assert gentle[0] > 200 and gentle[1] > 200 and gentle[2] < 80  # yellow
+  assert firm[0] > 200 and 80 < firm[1] < 160  # orange
+  assert hard[0] > 200 and hard[1] < 40 and hard[2] < 40  # red
 
 
 def test_the_header_and_panel_draw_with_and_without_the_segments_info():

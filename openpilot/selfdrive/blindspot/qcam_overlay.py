@@ -256,20 +256,29 @@ def experimental_mark(r: int) -> Image.Image:
   return im.resize((2 * r, 2 * r), Image.LANCZOS)
 
 
+BRAKE_HUES = ((0.0, 120.0), (-0.5, 60.0), (-1.0, 30.0), (-2.0, 0.0))  # m/s^2 -> hue: green, yellow, orange, red
+
+
 def path_color(accel: float) -> tuple[int, int, int]:
-  """openpilot's path colour for a planned acceleration (its driving screen's formula): green speeding up, yellow-white
-  holding speed, red braking, deeper the harder."""
+  """The path's colour for a planned acceleration, like openpilot's Experimental-mode path: green speeding up or
+  holding speed, yellow then orange slowing gently (a curve, slower traffic), red braking hard or stopping."""
   import colorsys
-  hue = min(120.0, max(0.0, 60 + accel * 35))
-  sat = min(abs(accel * 1.5), 1.0)
-  light = 0.95 + (0.62 - 0.95) * sat
-  return tuple(int(c * 255) for c in colorsys.hls_to_rgb(hue / 360, light, sat))
+  if accel >= BRAKE_HUES[0][0]:
+    hue = BRAKE_HUES[0][1]
+  elif accel <= BRAKE_HUES[-1][0]:
+    hue = BRAKE_HUES[-1][1]
+  else:
+    for (a0, h0), (a1, h1) in zip(BRAKE_HUES, BRAKE_HUES[1:], strict=False):
+      if a1 <= accel <= a0:
+        hue = h0 + (h1 - h0) * (accel - a0) / (a1 - a0)
+        break
+  return tuple(int(c * 255) for c in colorsys.hls_to_rgb(hue / 360, 0.5, 0.9))
 
 
 def draw_path(d: ImageDraw.ImageDraw, size: tuple[int, int], s: Sample) -> None:
   """openpilot's planned path on the road, like its driving screen, fading with distance. Coloured along its length by
-  the longitudinal MPC's planned acceleration: green speeding up, red braking (the harder, the redder). Without a
-  plan: green while openpilot steers, grey otherwise."""
+  the longitudinal MPC's planned acceleration at each point: green speeding up or holding speed, yellow / orange
+  slowing gently, red braking hard. Without a plan: green while openpilot steers, grey otherwise."""
   idx = [i for i, p in enumerate(s.path) if 0.0 <= p[0] <= PATH_MAX_X]
   if len(idx) < 2:
     return
