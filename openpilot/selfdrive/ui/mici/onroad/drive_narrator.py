@@ -451,6 +451,9 @@ class DriveNarrator(Widget):
     self._greeting = True
     self._volume = 80
     self._param_checked = -1.0
+    self._pm = None  # the caption on screen, logged for the dashcam's qcamera overlay (customReservedRawData0)
+    self._logged: tuple | None = None
+    self._logged_at = -1e9
     self._speech = SpeechTrigger()
     self._say_id = 0
     self._greeted = False
@@ -957,11 +960,33 @@ class DriveNarrator(Widget):
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
+    self._log_caption(now, self._shown if visible and self._captions else None,
+                      now - self._logic._sign_seen_at < STOP_SIGN_MEMORY)
     target = 1.0 if visible else 0.0
     self._alpha += (target - self._alpha) * (0.35 if target else 0.15)
     if self._alpha < 0.02 or self._shown is None or not self._captions:
       return
     self._draw(rect, *self._shown, self._alpha)
+
+  def _log_caption(self, now: float, shown: tuple | None, stop_sign: bool) -> None:
+    """The caption on screen (and whether the car sees a stop sign) into the drive's log, so the dashcam's qcamera
+    videos show the same box (qcam_overlay.py). On every change, and once a second so each minute's log has it."""
+    state = (shown, stop_sign)
+    if state == self._logged and now - self._logged_at < 1.0:
+      return
+    try:
+      if self._pm is None:
+        from openpilot.cereal import messaging
+        self._pm = messaging.PubMaster(['customReservedRawData0'])
+      title, sub, accent = shown if shown else ('', '', (0, 0, 0))
+      payload = json.dumps({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign})
+      msg = messaging.new_message(None, valid=True)
+      msg.customReservedRawData0 = payload.encode()
+      self._pm.send('customReservedRawData0', msg)
+      self._logged, self._logged_at = state, now
+    except Exception as e:  # never in the way of driving
+      cloudlog.warning(f"narrator: caption not logged: {e}")
+      self._logged_at = now
 
   @staticmethod
   def _draw(rect: rl.Rectangle, title: str, sub: str, accent: tuple, alpha: float) -> None:

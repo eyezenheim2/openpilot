@@ -107,7 +107,7 @@ _services: dict[str, tuple] = {
   "livestreamWideRoadEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "livestreamNarrowRoadEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "livestreamCabinEncodeData": (False, 20., None, QueueSize.MEDIUM),
-  "customReservedRawData0": (True, 0.),
+  "customReservedRawData0": (True, 0., 1),  # drive_narrator: the caption on screen and stop signs, for the qcamera overlay
   "customReservedRawData1": (True, 15.),  # honda_objectd: Accord 11G tracked objects, UI only
 }
 SERVICE_LIST = {name: Service(*vals) for

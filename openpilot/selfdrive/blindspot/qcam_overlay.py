@@ -69,6 +69,8 @@ class Sample:
   blinker_l: bool = False
   blinker_r: bool = False
   accel_out: float | None = None  # what went to the car (carOutput)
+  caption: tuple = ()  # the narrator's caption on screen: (title, sub, accent rgb), empty when none (customReservedRawData0)
+  stop_sign: bool = False  # the car's sign recognition sees a stop sign (via the narrator's log)
   dm_seen: bool = False  # driver monitoring (driverMonitoringState)
   dm_active: bool = False  # watching the face (not only the hands on the wheel)
   dm_face: bool = False
@@ -122,6 +124,14 @@ def read_track(msgs, name: str = '') -> Track:
       ao = m.carOutput.actuatorsOutput
       cur.steer_applied = ao.steeringAngleDeg if ao.steeringAngleDeg else None
       cur.accel_out = ao.accel
+    elif w == 'customReservedRawData0':
+      try:
+        import json
+        c = json.loads(bytes(m.customReservedRawData0))
+        cur.caption = (c['title'], c.get('sub', ''), tuple(c.get('accent', WHITE))) if c.get('title') else ()
+        cur.stop_sign = bool(c.get('stop_sign'))
+      except (ValueError, KeyError, TypeError):
+        pass
     elif w == 'driverMonitoringState':
       try:
         dm = m.driverMonitoringState
@@ -344,14 +354,20 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
   set_ok = 0 < s.v_cruise < 250
   set_v = (s.v_cruise if metric else s.v_cruise / 1.609344) if set_ok else None
   _text_c(d, (m0 + bw / 2, m0 + 4 + bh * 0.3), f"{set_v:.0f}" if set_v is not None else '–', font(int(bh * 0.45)), WHITE)
-  # speed
-  _text_c(d, (w / 2, BORDER + 8), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
-  _text_c(d, (w / 2, BORDER + 8 + h * 0.27), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (220, 220, 220))
+  # the narrator's caption on top, then the speed
+  top = BORDER + 6
+  if s.caption:
+    top = draw_caption(d, w, top, *s.caption) + 2
+  _text_c(d, (w / 2, top), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
+  _text_c(d, (w / 2, top + h * 0.27), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (220, 220, 220))
   # Experimental mode: openpilot's atom
   if s.experimental:
     r = int(h * 0.105)
     atom = experimental_mark(r)
     o.alpha_composite(atom, (w - m0 - 2 * r, m0))
+  if s.stop_sign:  # the car sees a stop sign: a sign pops up under the Experimental mark
+    r = int(h * 0.09)
+    draw_stop_sign(d, (w - m0 - int(h * 0.105), m0 + int(h * 0.21) + 10 + r), r)
   if s.dm_seen:
     draw_driver(d, (m0 + int(h * 0.1), h - m0 - int(h * 0.1)), int(h * 0.1), s)
   # alert
@@ -364,6 +380,41 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
     d.rounded_rectangle((x0, yb - ah, x1, yb), radius=10, fill=(24, 24, 26, 225))
     _text_c(d, (w / 2, yb - ah + (ah - f.size) / 2 - 2), s.alert, f, WHITE)
   return o
+
+
+def draw_caption(d: ImageDraw.ImageDraw, w: int, y: int, title: str, sub: str, accent) -> int:
+  """The narrator's caption, like the driving screen's: a dark rounded box with an accent outline, the title in
+  white, a dot, the rest in the accent colour. Shrinks to fit. Returns the box's bottom."""
+  sep = '  ·  '
+  accent = tuple(int(c) for c in accent)[:3] or WHITE
+  size = 15
+  while True:
+    ft, fs = font(size), font(size, 'SemiBold')
+    tw, sw, ew = d.textlength(title, font=ft), d.textlength(sep, font=fs), d.textlength(sub, font=fs) if sub else 0
+    total = tw + (sw + ew if sub else 0)
+    if total + 24 <= w * 0.62 or size <= 9:
+      break
+    size -= 1
+  bh = size + 10
+  x0 = w / 2 - total / 2 - 12
+  d.rounded_rectangle((x0, y, x0 + total + 24, y + bh), radius=bh // 2, fill=(0, 0, 0, 205), outline=(*accent, 230), width=2)
+  x, ty = x0 + 12, y + 4
+  d.text((x, ty), title, font=ft, fill=(*WHITE, 255))
+  if sub:
+    d.text((x + tw, ty), sep, font=fs, fill=(160, 165, 170, 255))
+    d.text((x + tw + sw, ty), sub, font=fs, fill=(*accent, 255))
+  return y + bh
+
+
+def draw_stop_sign(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int) -> None:
+  """A stop sign: a red octagon with a white rim and STOP."""
+  cx, cy = c
+  pts = [(cx + r * math.cos(math.radians(22.5 + 45 * i)), cy + r * math.sin(math.radians(22.5 + 45 * i))) for i in range(8)]
+  d.polygon(pts, fill=(*WHITE, 255))
+  ri = r * 0.86
+  d.polygon([(cx + ri * math.cos(math.radians(22.5 + 45 * i)), cy + ri * math.sin(math.radians(22.5 + 45 * i))) for i in range(8)],
+            fill=(200, 16, 30, 255))
+  _text_c(d, (cx, cy - r * 0.32), 'STOP', font(max(8, int(r * 0.55))), (*WHITE, 255))
 
 
 def draw_driver(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int, s: Sample) -> None:

@@ -113,3 +113,22 @@ def test_the_header_and_panel_draw_with_and_without_the_segments_info():
   assert q.panel(330, s, 'ANGLE').size == (q.PANEL_W, 330)
   ys, xs, cols = q.video_frame(526, 330)
   assert len(ys) and (0, 0) in set(zip(ys.tolist(), xs.tolist()))  # the corners and the border are covered
+
+
+def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
+  import json
+  ns = types.SimpleNamespace
+  cap = json.dumps({'v': 1, 'title': 'Stop sign', 'sub': 'Stopping', 'accent': [230, 70, 60], 'stop_sign': True}).encode()
+  off = json.dumps({'v': 1, 'title': '', 'sub': '', 'accent': [0, 0, 0], 'stop_sign': False}).encode()
+  state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
+               gasPressed=False, brakePressed=False)
+  m_cap, m_off = _msg('customReservedRawData0', 5, x=0), _msg('customReservedRawData0', 150, x=0)
+  m_cap.customReservedRawData0, m_off.customReservedRawData0 = cap, off
+  tr = q.read_track([m_cap, _msg('carState', 100, **state), m_off, _msg('carState', 200, **state)], 'seg--1')
+  shown, gone = tr.at(100), tr.at(200)
+  assert shown.caption == ('Stop sign', 'Stopping', (230, 70, 60)) and shown.stop_sign
+  assert gone.caption == () and not gone.stop_sign
+  with_box, without = q.video_overlay(q.QCAM_SIZE, shown), q.video_overlay(q.QCAM_SIZE, gone)
+  assert with_box.getpixel((263, q.BORDER + 10))[3] > 0 and without.getpixel((263, q.BORDER + 10))[3] == 0  # the box on top
+  x, y = q.QCAM_SIZE[0] - q.BORDER - 10 - int(330 * 0.105), q.BORDER + 10 + int(330 * 0.21) + 10 + int(330 * 0.09)
+  assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
