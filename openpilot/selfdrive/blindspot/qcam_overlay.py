@@ -36,7 +36,8 @@ T_IDXS_MPC = T_IDXS[:17]  # the longitudinal MPC's times (its CONTROL_N), the fi
 CAMERAS = {'os04c10': (1344, 760, 1141.5)}  # sensor: width, height, focal length of the full road frame
 CAMERA_DEFAULT = (1928, 1208, 2648.0)  # ar0231 / ox03c10
 QCAM_SIZE = (526, 330)  # loggerd scales the whole road frame to this, whatever its shape
-CODEC_OPTIONS = {'preset': 'ultrafast', 'crf': '26', 'maxrate': '700k', 'bufsize': '1400k'}  # ultrafast: the encode is most of the work
+CODEC_OPTIONS = {'preset': 'ultrafast', 'crf': '28', 'maxrate': '550k', 'bufsize': '1100k'}  # ultrafast: the encode is most of the work
+ENCODE_THREADS = 2  # the encode is most of the work: two cores (at low priority) about halve the time
 WHITE, GREY, BLUE, ORANGE, GREEN, RED = (255, 255, 255), (160, 165, 175), (110, 180, 255), (255, 140, 60), (60, 200, 100), (230, 70, 60)
 BG, PANEL_BG = (8, 10, 16), (16, 20, 30)
 AMBER, DIM = (255, 176, 70), (70, 78, 96)
@@ -628,24 +629,27 @@ def _alpha_regions(ov: Image.Image) -> list[tuple]:
   for seg in np.split(rows, breaks + 1):
     y0, y1 = int(seg[0]), int(seg[-1]) + 1
     cols = np.flatnonzero(alpha[y0:y1].any(axis=0))
-    x0, x1 = int(cols[0]), int(cols[-1]) + 1
-    al = alpha[y0:y1, x0:x1, None].astype(np.uint16)
-    out.append((y0, y1, x0, x1, a[y0:y1, x0:x1, :3].astype(np.uint16) * al, al))
+    for cseg in np.split(cols, np.flatnonzero(np.diff(cols) > 8) + 1):  # side by side parts (the driver icon, the path) apart
+      x0, x1 = int(cseg[0]), int(cseg[-1]) + 1
+      al = alpha[y0:y1, x0:x1, None].astype(np.uint16)
+      out.append((y0, y1, x0, x1, a[y0:y1, x0:x1, :3].astype(np.uint16) * al, al))
   return out
 
 
-def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = False) -> bool:
+def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = False, timing: dict | None = None) -> bool:
   """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as an .mp4 (plays on Google Drive). The picture
   is blended with numpy and only where something is drawn; the header and panel are redrawn only when they change."""
   import numpy as np
   from openpilot.selfdrive.blindspot import small
   av = small._av()
+  timing = {} if timing is None else timing  # seconds drawing and encoding, for the log
   tmp = out.with_name(out.name + '.part')
   o = av.open(str(tmp), 'w', format='mp4', options={'movflags': '+faststart'})
   stream = None
   canvas = None
   n_out = 0
   cache: dict = {}
+  timing['draw'] = timing['encode'] = 0.0
   try:
     for ts_path, track in parts:
       track = track or Track(name=ts_path.parent.name)
@@ -660,9 +664,10 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
             W, H = (vw + PANEL_W + 1) // 2 * 2, (vh + HEADER_H + 1) // 2 * 2
             stream = o.add_stream('libx264', rate=FPS, options=dict(CODEC_OPTIONS))
             stream.width, stream.height, stream.pix_fmt = W, H, 'yuv420p'
-            stream.codec_context.thread_count = 1
+            stream.codec_context.thread_count = ENCODE_THREADS
             canvas = np.zeros((H, W, 3), np.uint8)
             canvas[:] = BG
+          t0 = time.monotonic()
           t = track.frame_times[n] if n < len(track.frame_times) else start + int(n * 1e9 / FPS)
           s = track.at(t)
           k = _key(s)
@@ -680,10 +685,13 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           for y0, y1, x0, x1, rgb_a, al in cache['regions']:
             view = canvas[HEADER_H + y0:HEADER_H + y1, x0:x1]
             view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
+          t1 = time.monotonic()
           vf = av.VideoFrame.from_ndarray(canvas, format='rgb24')
           vf.pts, vf.time_base = n_out, Fraction(1, FPS)
           n_out += 1
           o.mux(stream.encode(vf))
+          timing['draw'] += t1 - t0
+          timing['encode'] += time.monotonic() - t1
     if stream is None:
       return False
     o.mux(stream.encode(None))

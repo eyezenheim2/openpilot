@@ -382,7 +382,13 @@ def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]
 def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
   try:
     from openpilot.selfdrive.blindspot import qcam_overlay
-    return qcam_overlay.render([(q, qcam_overlay.read_qlog(q.parent)) for _, q in group], out)
+    t0 = time.monotonic()
+    parts = [(q, qcam_overlay.read_qlog(q.parent)) for _, q in group]
+    t1, timing = time.monotonic(), {}
+    ok = qcam_overlay.render(parts, out, timing=timing)
+    cloudlog.info(f"dashcam: {out.name}: {time.monotonic() - t0:.0f} s (logs {t1 - t0:.0f} s, drawing {timing.get('draw', 0):.0f} s, "
+                  f"decode+encode {time.monotonic() - t1 - timing.get('draw', 0):.0f} s)")
+    return ok
   except Exception as e:
     cloudlog.warning(f"dashcam: {out.name}: no overlay ({e})")
     out.with_name(out.name + '.part').unlink(missing_ok=True)
