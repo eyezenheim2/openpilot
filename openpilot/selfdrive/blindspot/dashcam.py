@@ -47,7 +47,8 @@ QCAM = 'qcamera'
 REALDATA = Path('/data/media/0/realdata')  # openpilot's own drive segments: <route>--<n>/qcamera.ts, a minute each
 QCAM_DONE_S = 90.0  # a segment's qcamera.ts untouched this long is finished (the newest one is being written)
 QCAM_GAP_S = 150.0  # openpilot minutes further apart than this aren't joined (a stop); a restart's new route is joined on
-QCAM_BACKLOG_S = 2 * 86400.0  # drives older than this aren't made (the start mark can be stale)
+QCAM_BACKLOG_S = 7 * 86400.0  # drives older than this aren't made (the start mark can be stale)
+REDO_PARAM = 'DashcamQcamRedo'
 QCAM_FINAL_S = 300.0  # at park, qcamera videos for this long at most before the card is put away (the rest later)
 QCAM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.mp4$')
 QCAM_TS_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')  # made before: .mp4 now
@@ -489,6 +490,95 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
   return made
 
 
+def qcam_drives(realdata: Path = REALDATA, now: float | None = None) -> list[tuple[float, float]]:
+  """The drives openpilot still has, newest first, as (start, end) wall times: its minutes joined like the qcamera
+  videos (less than QCAM_GAP_S apart, across routes). For picking what to remake in the settings."""
+  now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
+  times = []
+  for segs in qcam_segments(realdata).values():
+    for _, q in segs:
+      try:
+        times.append(q.stat().st_mtime)
+      except OSError:
+        pass
+  times = sorted(t for t in times if now - t < QCAM_BACKLOG_S)
+  drives: list[list[float]] = []
+  for t in times:
+    if drives and t - drives[-1][1] <= QCAM_GAP_S:
+      drives[-1][1] = t
+    else:
+      drives.append([t - 60, t])
+  return [(a, b) for a, b in reversed(drives)]
+
+
+def qcam_redo(root: Path, start: float, end: float, realdata: Path = REALDATA) -> list[str]:
+  """Remake the qcamera videos from start to end (wall times): the ones there are deleted (Google Drive keeps its
+  copies; the remade ones replace them, same names), their minutes made again, and the start mark moved back if
+  needed. Returns the videos deleted."""
+  q = root / QCAM
+  if not q.is_dir() or end <= start:
+    return []
+  gone, lo, hi = [], start, end
+  for p in sorted(q.iterdir()):
+    m = QCAM_RE.match(p.name)
+    if not m:
+      continue
+    t = parse_stamp(m.group(1))
+    if t < end and t + CHUNK * 60 > start:  # the video overlaps the range
+      try:
+        p.unlink()
+      except OSError:
+        continue
+      gone.append(p.name)
+      lo, hi = min(lo, t), max(hi, t + CHUNK * 60)
+  def keep(f: Path, drop) -> None:
+    try:
+      lines = f.read_text().split()
+    except OSError:
+      return
+    f.write_text(''.join(n + '\n' for n in lines if not drop(n)))
+  keep(q / UPLOADED, lambda n: n in gone)
+  redo = set()
+  for route, segs in qcam_segments(realdata).items():
+    for n, ts in segs:
+      try:
+        if lo <= ts.stat().st_mtime - 60 < hi:
+          redo.add(f"{route}--{n}")
+      except OSError:
+        pass
+  keep(q / JOINED, lambda n: n in redo)
+  since_file = q / '.since'
+  try:
+    since = float(since_file.read_text())
+  except (OSError, ValueError):
+    since = None
+  if since is None or lo < since:
+    since_file.write_text(f"{lo:.0f}\n")
+  return gone
+
+
+def qcam_redo_asked(root: Path, realdata: Path = REALDATA) -> list[str] | None:
+  """A remake asked for in the settings (REDO_PARAM), done and cleared. None when nothing was asked."""
+  try:
+    from openpilot.common.params import Params
+    params = Params()
+    raw = params.get(REDO_PARAM)
+  except Exception:
+    return None
+  if not raw:
+    return None
+  try:
+    r = json.loads(raw)
+    gone = qcam_redo(root, float(r['from']), float(r['to']), realdata)
+    cloudlog.info(f"dashcam: remaking the qcamera videos {stamp(float(r['from']))} to {stamp(float(r['to']))}: {len(gone)} deleted")
+    return gone
+  except (ValueError, KeyError, TypeError) as e:
+    cloudlog.warning(f"dashcam: qcamera remake not understood ({raw!r}): {e}")
+    return []
+  finally:
+    params.remove(REDO_PARAM)
+
+
 def qcam_ts_to_mp4(root: Path) -> list[Path]:
   """qcamera videos made as .ts before (Google Drive can't play those): copied into an .mp4 of the same name, the .ts
   removed. No re-encoding, a few seconds each. The .mp4 is then uploaded like a new one."""
@@ -581,6 +671,7 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     join_ready(root, final)
     if root == INTERNAL_ROOT if qcam is None else qcam:
+      qcam_redo_asked(INTERNAL_ROOT)
       qcam_ts_to_mp4(INTERNAL_ROOT)
       qcam_join(INTERNAL_ROOT, hot=hot and not final, clock_known=offset is not None or final, final=final,
                 budget_s=QCAM_FINAL_S)

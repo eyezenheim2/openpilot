@@ -19,7 +19,7 @@ five joined, with openpilot's data drawn on like op-replay-clipper's ui-alt (qca
 speed, the speed, the Experimental mark and the alert; a panel beside it with steering target / applied / delta /
 actual and the wheel, hands on the wheel, the driver's gas and brake, openpilot's throttle and brake, and
 acceleration; the time and segment along the top. That re-encodes the small video (about a minute of one CPU core per
-5 minutes, low priority, waiting while the comma is above 80 °C). Only drives from when this was first turned on are sent, and none older than two days (a mark from a wrong clock).
+5 minutes, low priority, waiting while the comma is above 80 °C). Only drives from when this was first turned on are sent, and none older than a week (a mark from a wrong clock). To remake a time range, pick it in the developer settings ("redo qcamera").
 
 The qcamera videos are made and kept only on the comma, in /data/media/0/dashcam/qcamera (never on the card); the
 oldest go first when it's under 15 GB free. The newest drive is made first, one video at a time while driving, so

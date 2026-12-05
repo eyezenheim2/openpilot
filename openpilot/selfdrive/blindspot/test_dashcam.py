@@ -303,11 +303,11 @@ def test_qcamera_half_made_videos_are_cleared_and_made_again(tmp_path, monkeypat
   assert len(made) == 1 and not list(home.rglob('*.part'))
 
 
-def test_qcamera_a_stale_start_mark_goes_back_two_days_at_most(tmp_path, monkeypatch):
+def test_qcamera_a_stale_start_mark_goes_back_a_week_at_most(tmp_path, monkeypatch):
   realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
   (home / 'qcamera').mkdir(parents=True)
   (home / 'qcamera' / '.since').write_text("1760000000\n")  # written with a wrong clock
-  _qseg(realdata, '00000001--old', 0, T0 - 3 * 86400, data=b'x')
+  _qseg(realdata, '00000001--old', 0, T0 - 8 * 86400, data=b'x')
   _qseg(realdata, '000000b0--yesterday', 0, T0 - 86400, data=b'x')
   joined = []
   monkeypatch.setattr(dashcam, 'join_mp4', _fake_join(joined))
@@ -330,3 +330,25 @@ def test_qcamera_only_on_the_comma_and_after_the_card_is_put_away(tmp_path, monk
   dashcam.process(home, 0.0)
   dashcam.finish(card, unmount=True)
   assert calls == [('qcam', home, False), ('unmount',), ('qcam', home, True)]
+
+
+def test_qcamera_drives_are_listed_newest_first_and_a_time_range_is_remade(tmp_path, monkeypatch):
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text(f"{T0 + 7000}\n")
+  for n in range(10):
+    _qseg(realdata, '000000a0--evening', n, T0 + 60 * (n + 1), data=b'x')  # 10 minutes
+    _qseg(realdata, '000000b0--morning', n, T0 + 7200 + 60 * (n + 1), data=b'x')
+  now = T0 + 9000
+  assert dashcam.qcam_drives(realdata, now=now) == [(T0 + 7200, T0 + 7800), (T0, T0 + 600)]
+  joined = []
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join(joined))
+  made = dashcam.qcam_join(home, realdata, now=now, overlay=False, final=True)
+  assert len(made) == 2 and all('morning' in g[0] for g in joined)  # the evening is before the mark
+  (home / 'qcamera' / '.uploaded').write_text(''.join(p.name + '\n' for p in made))
+  gone = dashcam.qcam_redo(home, T0, T0 + 7800, realdata)  # both drives
+  assert sorted(gone) == sorted(p.name for p in made) and not list((home / 'qcamera').glob('*.mp4'))
+  assert (home / 'qcamera' / '.uploaded').read_text() == ''
+  joined.clear()
+  again = dashcam.qcam_join(home, realdata, now=now, overlay=False, final=True)
+  assert len(again) == 4 and sum('evening' in g[0] for g in joined) == 2  # remade, and the evening too now

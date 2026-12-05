@@ -33,6 +33,27 @@ class AlphaLongConfirmPage(NavScroller):
     ])
 
 
+def _when(t: float) -> tuple[str, str]:
+  """A wall time as ("Sat Dec 5", "6:09 AM") for the pickers."""
+  import time
+  lt = time.localtime(t)
+  return time.strftime("%a %b ", lt) + str(lt.tm_mday), time.strftime("%I:%M %p", lt).lstrip("0")
+
+
+class PickTimePage(NavScroller):
+  """A list to pick a time from (like a drop-down): one button per choice, newest first."""
+  def __init__(self, title: str, hint: str, choices: list[tuple[str, str, float]], on_pick: Callable[[float], None]):
+    super().__init__()
+    widgets = [GreyBigButton(title, hint)]
+    for label, value, t in choices:
+      btn = BigButton(label, value)
+      btn.set_click_callback(lambda t=t: self.dismiss(lambda: on_pick(t)))
+      widgets.append(btn)
+    if len(choices) == 0:
+      widgets.append(GreyBigButton("", "no drives on the comma from the last week"))
+    self._scroller.add_widgets(widgets)
+
+
 class DeveloperLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
@@ -171,6 +192,35 @@ class DeveloperLayoutMici(NavScroller):
                                                      "video with a telemetry overlay (speed, steering, gas, brake, " +
                                                      "alerts) in qcamera, while the comma has internet, a phone " +
                                                      "hotspot too. HD stays on the card. Needs rclone.")
+    def redo_value() -> str:
+      return "queued" if ui_state.params.get("DashcamQcamRedo") else "pick a time range"
+
+    def redo_click():
+      from openpilot.selfdrive.blindspot import dashcam
+      try:
+        drives = dashcam.qcam_drives()
+      except Exception:
+        drives = []
+
+      def picked_to(start: float, end: float):
+        import json
+        ui_state.params.put("DashcamQcamRedo", json.dumps({"from": start, "to": end}))
+        self._redo_btn.set_value("queued")
+
+      def picked_from(start: float):
+        import time
+        ends = [("now", "", time.time())] + [(*_when(b), b) for _, b in drives if b > start]
+        gui_app.push_widget(PickTimePage("redo to", "the end of the time to remake", ends, lambda end: picked_to(start, end)))
+
+      starts = [(*_when(a), a) for a, _ in drives]
+      gui_app.push_widget(PickTimePage("redo from", "the start of a drive", starts, picked_from))
+
+    self._redo_btn = BigButton("redo qcamera", redo_value(),
+                               description="Remake the qcamera overlay videos of a time range, with the newest overlay: " +
+                                           "pick when it starts and ends (from the drives still on the comma). The old " +
+                                           "videos of that time are deleted on the comma; Google Drive's copies are " +
+                                           "replaced as the new ones upload.")
+    self._redo_btn.set_click_callback(redo_click)
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Records the cabin's sound from a separate USB mic on the hub " +
                                                    "onto the front camera's videos (HD, low-res and the Google " +
@@ -221,6 +271,7 @@ class DeveloperLayoutMici(NavScroller):
       self._potholes_toggle,
       self._share_potholes_toggle,
       self._small_toggle,
+      self._redo_btn,
       self._mic_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,
@@ -285,6 +336,7 @@ class DeveloperLayoutMici(NavScroller):
 
   def _update_toggles(self):
     ui_state.update_params()
+    self._redo_btn.set_value("queued" if ui_state.params.get("DashcamQcamRedo") else "pick a time range")
 
     # CP gating
     if ui_state.CP is not None:
