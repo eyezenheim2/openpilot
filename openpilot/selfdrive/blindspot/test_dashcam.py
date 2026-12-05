@@ -250,3 +250,83 @@ def test_old_qcamera_ts_made_into_mp4_and_sent_again(tmp_path):
   assert [p.name for p in made] == ['2026-01-02_03-04-05_qcamera_5minute.mp4'] and _frames(made[0]) == 10
   assert not old.exists()
   assert dashcam.waiting_uploads(root) == made
+
+
+def _fake_join(made):
+  def join(parts, out):
+    out.write_bytes(b'v')
+    made.append([q.parent.name for q in parts])
+  return join
+
+
+def test_qcamera_newest_drive_first_one_a_pass(tmp_path, monkeypatch):
+  realdata, root = tmp_path / 'realdata', tmp_path / 'card'
+  (root / 'qcamera').mkdir(parents=True)
+  (root / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  for n in range(5):
+    _qseg(realdata, '000000a0--old', n, T0 + 60 * (n + 1), data=b'x')  # a backlog drive
+    _qseg(realdata, '000000b0--new', n, T0 + 7200 + 60 * (n + 1), data=b'x')  # the drive just made
+  joined = []
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join(joined))
+  now = T0 + 7200 + 600
+  assert len(dashcam.qcam_join(root, realdata, now=now, overlay=False)) == 1  # one a pass while driving
+  assert joined[0][0] == '000000b0--new--0'  # the newest first
+  dashcam.qcam_join(root, realdata, now=now, overlay=False)
+  assert joined[1][0] == '000000a0--old--0'
+
+
+def test_qcamera_a_restart_mid_drive_is_joined_across_routes(tmp_path, monkeypatch):
+  realdata, root = tmp_path / 'realdata', tmp_path / 'card'
+  (root / 'qcamera').mkdir(parents=True)
+  (root / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  for n in range(3):
+    _qseg(realdata, '000000b0--before', n, T0 + 60 * (n + 1), data=b'x')
+  for n in range(4):  # openpilot restarted (an update): a new route a minute later
+    _qseg(realdata, '000000b1--after', n, T0 + 240 + 60 * (n + 1), data=b'x')
+  _qseg(realdata, '000000b2--later', 0, T0 + 7200, data=b'x')  # another drive hours later
+  joined = []
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join(joined))
+  dashcam.qcam_join(root, realdata, now=T0 + 9000, overlay=False, final=True)
+  assert sorted(joined) == [['000000b0--before--0', '000000b0--before--1', '000000b0--before--2', '000000b1--after--0',
+                             '000000b1--after--1'], ['000000b1--after--2', '000000b1--after--3'], ['000000b2--later--0']]
+
+
+def test_qcamera_half_made_videos_are_cleared_and_made_again(tmp_path, monkeypatch):
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  (home / 'qcamera' / '2026-12-05_06-09-17_qcamera_5minute.mp4.part').write_bytes(b'cut off')
+  for n in range(5):
+    _qseg(realdata, '000000b0--abc', n, T0 + 60 * (n + 1), data=b'x')
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join([]))
+  made = dashcam.qcam_join(home, realdata, now=T0 + 900, overlay=False)
+  assert len(made) == 1 and not list(home.rglob('*.part'))
+
+
+def test_qcamera_a_stale_start_mark_goes_back_two_days_at_most(tmp_path, monkeypatch):
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text("1760000000\n")  # written with a wrong clock
+  _qseg(realdata, '00000001--old', 0, T0 - 3 * 86400, data=b'x')
+  _qseg(realdata, '000000b0--yesterday', 0, T0 - 86400, data=b'x')
+  joined = []
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join(joined))
+  dashcam.qcam_join(home, realdata, now=T0, overlay=False, final=True)
+  assert joined == [['000000b0--yesterday--0']]
+
+
+def test_qcamera_only_on_the_comma_and_after_the_card_is_put_away(tmp_path, monkeypatch):
+  card, home = tmp_path / 'card', tmp_path / 'comma'
+  card.mkdir()
+  monkeypatch.setattr(dashcam, 'INTERNAL_ROOT', home)
+  monkeypatch.setattr(dashcam, 'RUNNING_PATH', str(tmp_path / 'running'))
+  monkeypatch.setattr(dashcam, 'write_status', lambda *a, **k: None)
+  calls = []
+  monkeypatch.setattr(dashcam, 'qcam_join', lambda root, **k: calls.append(('qcam', root, k['final'])) or [])
+  monkeypatch.setattr(dashcam.storage, 'unmount_card', lambda: calls.append(('unmount',)), raising=False)
+  from openpilot.selfdrive.blindspot import small
+  monkeypatch.setattr(small, 'enabled', lambda: False)  # offline: nothing to upload
+  dashcam.process(card, 0.0)  # smalld's pass on the card: no qcamera there
+  dashcam.process(home, 0.0)
+  dashcam.finish(card, unmount=True)
+  assert calls == [('qcam', home, False), ('unmount',), ('qcam', home, True)]

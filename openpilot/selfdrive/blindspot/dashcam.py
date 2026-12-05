@@ -7,7 +7,9 @@
 
   qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4     five minutes of the comma's own road camera (its qcamera.ts,
                                                       openpilot's small video), joined, with openpilot's data drawn
-                                                      on (qcam_overlay.py); uploaded, and kept
+                                                      on (qcam_overlay.py); uploaded, and kept. Only on the
+                                                      comma (/data/media/0/dashcam/qcamera), never the card;
+                                                      the newest drive first
 
 Google Drive gets only these: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4 (Left, Right, Rear) and
 Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4 (an .mp4, not openpilot's
@@ -44,6 +46,9 @@ HD, LOWRES, UPLOAD = 'HD', 'LowRes', 'Upload'
 QCAM = 'qcamera'
 REALDATA = Path('/data/media/0/realdata')  # openpilot's own drive segments: <route>--<n>/qcamera.ts, a minute each
 QCAM_DONE_S = 90.0  # a segment's qcamera.ts untouched this long is finished (the newest one is being written)
+QCAM_GAP_S = 150.0  # openpilot minutes further apart than this aren't joined (a stop); a restart's new route is joined on
+QCAM_BACKLOG_S = 2 * 86400.0  # drives older than this aren't made (the start mark can be stale)
+QCAM_FINAL_S = 300.0  # at park, qcamera videos for this long at most before the card is put away (the rest later)
 QCAM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.mp4$')
 QCAM_TS_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')  # made before: .mp4 now
 MP4_OPTIONS = {'movflags': '+faststart'}  # the index at the front: Google Drive and phones start playing right away
@@ -384,12 +389,51 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
     return False
 
 
+def qcam_clear_parts(root: Path) -> list[Path]:
+  """Half-made qcamera videos (<name>.part) left when a pass was cut off (an update, a reboot, the power): deleted, so
+  the minutes are made again. Only called with the dashcam lock held, so none of them is still being written."""
+  q = root / QCAM
+  gone = []
+  for p in q.glob('*.part') if q.is_dir() else []:
+    try:
+      p.unlink()
+      gone.append(p)
+    except OSError:
+      pass
+  return gone
+
+
+def _qcam_groups(segs: list[tuple[str, Path, float]], done: set[str], now: float) -> list[list[tuple[str, Path, float]]]:
+  """openpilot's minutes (key, qcamera.ts, written up to), oldest first, into the five-minute videos: five in a row
+  each, across openpilot's routes too (a restart mid-drive starts a new route); a gap longer than QCAM_GAP_S, or a
+  minute made already, ends one early. The minute being written waits, and so does the last group until it's over."""
+  out, cur = [], []
+  for i, (key, q, t) in enumerate(segs):
+    writing = i == len(segs) - 1 and now - t <= QCAM_DONE_S
+    if cur and (key in done or t - cur[-1][2] > QCAM_GAP_S):
+      out.append(cur)
+      cur = []
+    if writing:
+      return out  # whatever is still open waits for it
+    if key in done:
+      continue
+    cur.append((key, q, t))
+    if len(cur) == CHUNK:
+      out.append(cur)
+      cur = []
+  if cur:
+    out.append(cur)  # the newest minute is finished: recording is over
+  return out
+
+
 def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, overlay: bool = True,
-              hot: bool = False, clock_known: bool = True) -> list[Path]:
+              hot: bool = False, clock_known: bool = True, final: bool = False, budget_s: float | None = None) -> list[Path]:
   """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.mp4 (with the
-  overlay; without one, the minutes copied into the .mp4 as they are). The minute being written waits; when the
-  route has ended (its newest minute untouched QCAM_DONE_S), a shorter last one is made. openpilot's own files aren't touched."""
+  overlay; without one, the minutes copied into the .mp4 as they are). The newest drive first, so a backlog never
+  holds up the drive just made. While driving one video a pass (the uploads go between them); at park
+  (final) as many as fit in budget_s, the rest later. openpilot's own files aren't touched."""
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
+  qcam_clear_parts(root)
   if overlay and hot:
     return []  # drawing the overlay re-encodes: wait for the comma to cool
   if not clock_known:
@@ -403,50 +447,39 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
     since = float(since_file.read_text())
   except (OSError, ValueError):
     since = now
+  since = max(since, now - QCAM_BACKLOG_S)  # a stale mark (a wrong clock) sends two days at most
   done = _read_list(out_dir / JOINED)
-  made = []
-  for route, segs in qcam_segments(realdata).items():
-    try:
-      ages = {n: now - q.stat().st_mtime for n, q in segs}
-    except OSError:
-      continue
-    segs = [(n, q) for n, q in segs if now - ages[n] >= since]
-    if not segs:
-      continue
-    newest = segs[-1][0]
-    finished = [(n, q) for n, q in segs if n != newest or ages[n] > QCAM_DONE_S]
-    route_over = ages[newest] > QCAM_DONE_S
-    groups_, cur = [], []
-    for n, q in finished:
-      key = f"{route}--{n}"
-      if key in done:
-        continue
-      if cur and n != int(cur[-1][0]) + 1:
-        groups_.append(cur)
-        cur = []
-      cur.append((n, q))
-      if len(cur) == CHUNK:
-        groups_.append(cur)
-        cur = []
-    if cur and route_over:
-      groups_.append(cur)
-    for g in groups_:
-      first = g[0][1]
+  segs = []
+  for route, rsegs in qcam_segments(realdata).items():
+    for n, q in rsegs:
       try:
-        start = first.stat().st_mtime - 60  # the file is written to the end of its minute
+        t = q.stat().st_mtime
       except OSError:
         continue
-      out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.mp4")
-      tmp = out.with_name(out.name + '.part')
-      try:
-        if not (overlay and _qcam_overlay(g, out)):  # openpilot's data drawn on (qcam_overlay.py), else plain
-          join_mp4([q for _, q in g], out)
-      except Exception as e:  # openpilot deleted a segment meanwhile, or the card dropped out
-        cloudlog.warning(f"dashcam: {out.name} not made: {e}")
-        tmp.unlink(missing_ok=True)
-        continue
-      _add_to_list(out_dir / JOINED, [f"{route}--{n}" for n, _ in g])
-      made.append(out)
+      if t >= since:
+        segs.append((f"{route}--{n}", q, t))
+  segs.sort(key=lambda s: s[2])
+  todo = sorted(_qcam_groups(segs, done, now), key=lambda g: g[0][2], reverse=True)  # the newest first
+  if not final:
+    todo = todo[:1]
+  started = time.monotonic()
+  made = []
+  for g in todo:
+    if final and budget_s is not None and time.monotonic() - started > budget_s:
+      break
+    start = g[0][2] - 60  # the file is written to the end of its minute
+    out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.mp4")
+    tmp = out.with_name(out.name + '.part')
+    parts = [(int(k.rpartition('--')[2]), q) for k, q, _ in g]
+    try:
+      if not (overlay and _qcam_overlay(parts, out)):  # openpilot's data drawn on (qcam_overlay.py), else plain
+        join_mp4([q for _, q in parts], out)
+    except Exception as e:  # openpilot deleted a segment meanwhile, or the card dropped out
+      cloudlog.warning(f"dashcam: {out.name} not made: {e}")
+      tmp.unlink(missing_ok=True)
+      continue
+    _add_to_list(out_dir / JOINED, [k for k, _, _ in g])
+    made.append(out)
   return made
 
 
@@ -534,15 +567,17 @@ def trim(root: Path, on_card: bool, is_full=None) -> list[Path]:
 
 
 def process(root: Path, offset: float | None, final: bool = False, online: bool = False, hot: bool = False,
-            configured: bool = False) -> tuple[int, int | None]:
-  """One pass over a folder: convert, join, upload (online). One at a time (smalld, the finish at park)."""
+            configured: bool = False, qcam: bool | None = None) -> tuple[int, int | None]:
+  """One pass over a folder: convert, join, upload (online). One at a time (smalld, the finish at park). The qcamera
+  videos are made only on the comma (qcam: by default with the comma's own folder), never on the card."""
   with open(LOCK_PATH, 'w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     join_ready(root, final)
-    if root == roots()[0]:  # the comma's own qcamera: into one place only (the card if there is one)
-      qcam_ts_to_mp4(root)
-      qcam_join(root, hot=hot and not final, clock_known=offset is not None or final)
+    if root == INTERNAL_ROOT if qcam is None else qcam:
+      qcam_ts_to_mp4(INTERNAL_ROOT)
+      qcam_join(INTERNAL_ROOT, hot=hot and not final, clock_known=offset is not None or final, final=final,
+                budget_s=QCAM_FINAL_S)
     sent = upload_waiting(root) if (online and configured) else None
     return made, sent
 
@@ -572,14 +607,15 @@ def finish_running(pid_path: str = RUNNING_PATH) -> bool:
 
 def finish(root: Path, unmount: bool) -> None:
   """The drive's last minutes (the recorder has stopped): HD, LowRes, the last Upload video, uploaded if online; then
-  the card is put away."""
+  the card is put away; then the drive's qcamera videos on the comma (QCAM_FINAL_S at most, the rest afterwards)."""
   from openpilot.selfdrive.blindspot import small, upload
   Path(RUNNING_PATH).write_text(str(os.getpid()))
   card = unmount
   write_status('saving', card)
+  online = False
   try:
     online = small.enabled() and upload.configured() and small.internet()
-    process(root, clock_offset(), final=True, online=online, configured=online)
+    process(root, clock_offset(), final=True, online=online, configured=online, qcam=False)
     write_status('saved', card)
   except Exception as e:
     cloudlog.exception(f"dashcam: finishing the drive: {e}")
@@ -589,9 +625,13 @@ def finish(root: Path, unmount: bool) -> None:
       storage.unmount_card()
       write_status('saved', card, card_removable=not storage.is_mounted())
     try:
-      os.remove(RUNNING_PATH)
+      os.remove(RUNNING_PATH)  # the card is free: the next drive can record to it
     except OSError:
       pass
+  try:  # then the drive's qcamera videos, on the comma (not the card), uploaded if online
+    process(INTERNAL_ROOT, clock_offset(), final=True, online=online, configured=online, qcam=True)
+  except Exception as e:
+    cloudlog.exception(f"dashcam: the drive's qcamera videos: {e}")
 
 
 def main() -> None:

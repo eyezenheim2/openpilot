@@ -11,7 +11,7 @@ On the USB card's top level (without a card: /data/media/0/dashcam on the comma)
 HD/Front/2026-12-04_08-39-39_front.mp4              each minute in HD (the camera's own JPEGs, in an .mp4)
 LowRes/Front/2026-12-04_08-39-39_front.mp4          the same minute small: 480x270, 15 fps, H.264
 Upload/Front/2026-12-04_08-39-39_front_5minute.mp4  five LowRes minutes joined
-qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4     five minutes of the comma's own road camera, joined
+qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4     five minutes of the comma's own road camera, joined (on the comma only)
 ```
 
 The qcamera videos are openpilot's own small road-camera files (qcamera.ts, one per minute in /data/media/0/realdata),
@@ -19,8 +19,14 @@ five joined, with openpilot's data drawn on like op-replay-clipper's ui-alt (qca
 speed, the speed, the Experimental mark and the alert; a panel beside it with steering target / applied / delta /
 actual and the wheel, hands on the wheel, the driver's gas and brake, openpilot's throttle and brake, and
 acceleration; the time and segment along the top. That re-encodes the small video (about a minute of one CPU core per
-5 minutes, low priority, waiting while the comma is above 80 °C). Each stays on the card after it's uploaded (the oldest
-go first when the card fills up). Only drives from when this was first turned on are sent.
+5 minutes, low priority, waiting while the comma is above 80 °C). Only drives from when this was first turned on are sent, and none older than two days (a mark from a wrong clock).
+
+The qcamera videos are made and kept only on the comma, in /data/media/0/dashcam/qcamera (never on the card); the
+oldest go first when it's under 15 GB free. The newest drive is made first, one video at a time while driving, so
+older drives never hold up the one just made; at park, after the card is put away, as many as fit in five minutes,
+the rest afterwards. openpilot starts a new route when it restarts (an update, a reboot); minutes less than 150 s
+apart are joined across routes, so a restart mid-drive doesn't leave short videos. A video cut off partway (`.part`)
+is deleted and made again.
 
 Left, Right and Rear alike (a single camera counts as Front). Names are when each minute really started, even right
 after a reboot, when the comma's clock can be weeks off until GPS or the internet sets it: until then the minute
