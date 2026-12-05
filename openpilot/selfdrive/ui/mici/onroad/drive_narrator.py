@@ -776,7 +776,9 @@ class DriveNarrator(Widget):
 
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
-    once it's driving. Each once per onroad session, each waiting for the line before it to finish, so nothing overlaps.
+    once it's driving. Each once per onroad session; "connected" waits until "connecting" has been said and its caption
+    has been up its full time, so the two never overlap, and if the big model is already driving by the time the
+    narrator can speak, only "connected" is said.
     Silent without a chestnut (or with only the USB speaker on the port)."""
     if not (ui_state.started and self._voice):
       return
@@ -789,11 +791,17 @@ class DriveNarrator(Widget):
     greeting_done = self._greeted or not self._greeting
     if not greeting_done or now < self._speaking_until + TIME_AFTER_LINE_S:
       return
-    if state in (ChestnutState.LOADING, ChestnutState.ACTIVE) and CHESTNUT_CONNECTING not in self._chestnut_said:
+    if state == ChestnutState.LOADING and CHESTNUT_CONNECTING not in self._chestnut_said:
       self._chestnut_said.add(CHESTNUT_CONNECTING)
       self._say([CHESTNUT_CONNECTING])
       self._time_caption, self._time_caption_until = ("Chestnut", "Connecting"), now + CHESTNUT_CAPTION_S
-    elif state == ChestnutState.ACTIVE and CHESTNUT_CONNECTING in self._chestnut_said and CHESTNUT_CONNECTED not in self._chestnut_said:
+    elif state == ChestnutState.ACTIVE and CHESTNUT_CONNECTED not in self._chestnut_said:
+      # already driving by the time we can speak: just "connected" (no "connecting" a moment before it); else only once
+      # "connecting" has finished, said and shown, so the two never run into each other
+      if CHESTNUT_CONNECTING in self._chestnut_said and self._time_caption == ("Chestnut", "Connecting") and \
+         now < self._time_caption_until:
+        return
+      self._chestnut_said.add(CHESTNUT_CONNECTING)
       self._chestnut_said.add(CHESTNUT_CONNECTED)
       self._say([CHESTNUT_CONNECTED])
       self._time_caption, self._time_caption_until = ("Chestnut", "Connected"), now + CHESTNUT_CAPTION_S
