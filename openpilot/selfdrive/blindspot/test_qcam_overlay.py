@@ -132,3 +132,17 @@ def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
   assert with_box.getpixel((263, q.BORDER + 10))[3] > 0 and without.getpixel((263, q.BORDER + 10))[3] == 0  # the box on top
   x, y = q.QCAM_SIZE[0] - q.BORDER - 10 - int(330 * 0.105), q.BORDER + 10 + int(330 * 0.21) + 10 + int(330 * 0.09)
   assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
+
+
+def test_the_big_model_is_named_while_it_drives_though_it_loads_after_the_drive_starts():
+  ns = types.SimpleNamespace
+  small = b'{"displayName": "North Nevada v3 (NNV3)"}'
+  init = _msg('initData', 1, params=ns(entries=[ns(key='ModelManager_ActiveBundle', value=small)]), deviceType='mici',
+              dongleId='d', gitRemote='r', gitBranch='b', gitCommit='c', gitCommitDate='', dirty=False)
+  poly = ns(xCoefficients=[], yCoefficients=[], zCoefficients=[])
+  state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
+               gasPressed=False, brakePressed=False)
+  tr = q.read_track([init, _msg('drivingModelData', 5, path=poly, big=False), _msg('carState', 10, **state),
+                     _msg('drivingModelData', 50, path=poly, big=True), _msg('carState', 60, **state)], 'seg--0')
+  assert tr.model_at(tr.at(10)) == 'North Nevada v3 (NNV3)'
+  assert tr.model_at(tr.at(60)).startswith('Fairy Tale')  # the big slot is empty: its Default
