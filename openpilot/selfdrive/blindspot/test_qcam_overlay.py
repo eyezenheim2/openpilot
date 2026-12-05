@@ -64,9 +64,9 @@ def test_renders_the_video_with_the_panel_beside_it(tmp_path):
 
 def test_the_wheel_turns_left_for_a_left_angle():
   left = q.panel(330, q.Sample(steer_actual=45.0))
-  r, cx, cy = 34, q.PANEL_W // 2, 28 + 34
-  dot_left = (round(cx - (r + 4) * 0.7071), round(cy - (r + 4) * 0.7071))
-  assert left.getpixel(dot_left) == q.BLUE  # the top mark moved up-left
+  r, cx, cy = 34, (q.PANEL_W - q.CONF_W) // 2, 30 + 34
+  dot_left = (round(cx - (r + 3) * 0.7071), round(cy - (r + 3) * 0.7071))
+  assert left.getpixel(dot_left) == q.WHITE  # the actual-angle dot moved up-left
 
 
 def test_the_model_being_tested_is_named_from_the_segments_params():
@@ -93,3 +93,23 @@ def test_the_planned_path_is_drawn_on_the_road_ahead():
   assert abs(near_x - 263) < 1 and near_y > 200  # the road just ahead: low in the picture
   img = q.video_overlay(q.QCAM_SIZE, s)
   assert img.getpixel((263, 300))[3] > 0 and img.getpixel((20, 300))[3] == 0  # the path in the middle, not the sides
+
+
+def test_the_path_reddens_the_harder_openpilot_plans_to_brake():
+  from openpilot.selfdrive.blindspot.qcam_overlay import path_color
+  speed_up, hold, brake, hard = path_color(1.0), path_color(0.0), path_color(-1.0), path_color(-2.5)
+  assert speed_up[1] > speed_up[0] and speed_up[1] > speed_up[2]  # green
+  assert min(hold) > 230  # holding speed: nearly white
+  assert brake[0] > brake[1] and hard[0] > hard[1] and hard[1] < brake[1]  # red, deeper the harder
+
+
+def test_the_header_and_panel_draw_with_and_without_the_segments_info():
+  from openpilot.selfdrive.blindspot import qcam_overlay as q
+  s = q.Sample(wall=1764921669.0, blinker_r=True, accel_out=-0.85, dm_seen=True, dm_active=True, dm_face=True)
+  info = dict(device='mici', car='HONDA_ACCORD_11G', dongle='6504a94602f1de53', remote='https://github.com/x/openpilot.git',
+              branch='planted_steering2', commit='a806cbee0f', commit_date="'2026-12-05 09:05:00 -0800'", dirty=False)
+  assert q.header(876, s, '00000219--2ecf329963--3', 69.0, 'North Nevada v3 (NNV3)', info).size == (876, q.HEADER_H)
+  assert q.header(876, q.Sample(), 'x', 0.0).size == (876, q.HEADER_H)
+  assert q.panel(330, s, 'ANGLE').size == (q.PANEL_W, 330)
+  ys, xs, cols = q.video_frame(526, 330)
+  assert len(ys) and (0, 0) in set(zip(ys.tolist(), xs.tolist()))  # the corners and the border are covered

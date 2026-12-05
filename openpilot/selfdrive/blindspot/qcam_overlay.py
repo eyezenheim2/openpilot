@@ -21,19 +21,25 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONTS = Path(__file__).resolve().parents[1] / 'assets' / 'fonts'
 FPS = 20
-PANEL_W = 300
-HEADER_H = 34
+PANEL_W = 350  # the telemetry, and the confidence column at its right edge
+CONF_W = 52
+HEADER_H = 70
+BORDER = 6  # the video's frame, like the driving screen's
+BORDER_RGB = (172, 182, 184)
+DEVICES = {'mici': 'mici (comma 4)', 'tizi': 'tizi (comma 3X)', 'tici': 'tici (comma 3)'}
 MS_TO_MPH = 2.23694
 HEIGHT_INIT = 1.22  # the camera above the road until calibration says (openpilot's HEIGHT_INIT)
 PATH_HALF_W = 0.9  # m, like openpilot's path
 PATH_MAX_X = 100.0  # m ahead at most
-T_IDXS = [10.0 * (i / 32) ** 2 for i in range(33)]  # the model's times (ModelConstants.T_IDXS): the path's polynomial in t
+T_IDXS = [10.0 * (i / 32) ** 2 for i in range(33)]
+T_IDXS_MPC = T_IDXS[:17]  # the longitudinal MPC's times (its CONTROL_N), the first 2.5 s  # the model's times (ModelConstants.T_IDXS): the path's polynomial in t
 CAMERAS = {'os04c10': (1344, 760, 1141.5)}  # sensor: width, height, focal length of the full road frame
 CAMERA_DEFAULT = (1928, 1208, 2648.0)  # ar0231 / ox03c10
 QCAM_SIZE = (526, 330)  # loggerd scales the whole road frame to this, whatever its shape
 CODEC_OPTIONS = {'preset': 'ultrafast', 'crf': '26', 'maxrate': '700k', 'bufsize': '1400k'}  # ultrafast: the encode is most of the work
 WHITE, GREY, BLUE, ORANGE, GREEN, RED = (255, 255, 255), (160, 165, 175), (110, 180, 255), (255, 140, 60), (60, 200, 100), (230, 70, 60)
 BG, PANEL_BG = (8, 10, 16), (16, 20, 30)
+AMBER, DIM = (255, 176, 70), (70, 78, 96)
 
 
 @dataclass
@@ -55,10 +61,20 @@ class Sample:
   long_active: bool = False
   alert: str = ''
   experimental: bool = False
+  mpc_accels: tuple = ()  # the longitudinal MPC's planned acceleration over the next seconds (longitudinalPlan.accels)
   path: tuple = ()  # openpilot's planned path ((x, y, z), ...) in metres, calibrated frame, y right z down (drivingModelData)
   rpy: tuple | None = None  # the camera's calibration (extrinsicsCalibration.rpyCalib)
   height: float = HEIGHT_INIT  # the camera's height above the road (extrinsicsCalibration.height)
   sensor: str = ''  # the road camera's sensor (narrowRoadCameraState.sensor): its focal length and frame size
+  blinker_l: bool = False
+  blinker_r: bool = False
+  accel_out: float | None = None  # what went to the car (carOutput)
+  dm_seen: bool = False  # driver monitoring (driverMonitoringState)
+  dm_active: bool = False  # watching the face (not only the hands on the wheel)
+  dm_face: bool = False
+  dm_distracted: bool = False
+  dm_pitch: float = 0.0  # radians, + up
+  dm_yaw: float = 0.0  # radians, + left as the UI draws it
   wall: float | None = None  # the time of day, if known
 
 
@@ -70,6 +86,7 @@ class Track:
   frame_times: list[int] = field(default_factory=list)
   name: str = ''
   model: str = ''  # the driving model, as the settings name it (from the segment's start)
+  info: dict = field(default_factory=dict)  # for the header: device, car, dongle, git remote/branch/commit, steering type
 
   def at(self, t: int) -> Sample:
     i = bisect.bisect_right(self.times, t) - 1
@@ -91,6 +108,7 @@ def read_track(msgs, name: str = '') -> Track:
       cur.v_ego, cur.steer_actual, cur.a_ego = cs.vEgo, cs.steeringAngleDeg, cs.aEgo
       cur.v_cruise = getattr(cs, 'vCruise', 0.0) or cs.cruiseState.speed * 3.6
       cur.steering_pressed, cur.gas, cur.brake = cs.steeringPressed, cs.gasPressed, cs.brakePressed
+      cur.blinker_l, cur.blinker_r = bool(getattr(cs, 'leftBlinker', False)), bool(getattr(cs, 'rightBlinker', False))
       s = Sample(**vars(cur))
       if wall_offset is not None:
         s.wall = t / 1e9 + wall_offset
@@ -101,14 +119,29 @@ def read_track(msgs, name: str = '') -> Track:
       cur.accel_cmd, cur.lat_active, cur.long_active = cc.actuators.accel, cc.latActive, cc.longActive
       cur.torque = cc.actuators.torque
     elif w == 'carOutput':
-      a = m.carOutput.actuatorsOutput.steeringAngleDeg
-      cur.steer_applied = a if a else None
+      ao = m.carOutput.actuatorsOutput
+      cur.steer_applied = ao.steeringAngleDeg if ao.steeringAngleDeg else None
+      cur.accel_out = ao.accel
+    elif w == 'driverMonitoringState':
+      try:
+        dm = m.driverMonitoringState
+        vp = dm.visionPolicyState
+        cur.dm_seen, cur.dm_active = True, str(dm.activePolicy) == 'vision'
+        cur.dm_face, cur.dm_distracted = vp.faceDetected, vp.isDistracted
+        cur.dm_pitch, cur.dm_yaw = vp.pose.pitch, vp.pose.yaw * (1 if dm.isRHD else -1)  # as the driving screen draws it
+      except (AttributeError, ValueError):
+        pass
+    elif w == 'carParams':
+      cp = m.carParams
+      tr.info['car'] = str(getattr(cp, 'carFingerprint', ''))
+      tr.info['steer'] = str(getattr(cp, 'steerControlType', '')).upper()
     elif w == 'controlsState':
       lat = m.controlsState.lateralControlState
       st = getattr(lat, lat.which(), None)
       cur.steer_target = getattr(st, 'steeringAngleDesiredDeg', None) if st is not None else None
     elif w == 'longitudinalPlan':
       cur.a_target = m.longitudinalPlan.aTarget
+      cur.mpc_accels = tuple(round(a, 2) for a in m.longitudinalPlan.accels)
     elif w == 'drivingModelData':
       cur.path = path_points(m.drivingModelData.path)
     elif w == 'extrinsicsCalibration':
@@ -120,7 +153,10 @@ def read_track(msgs, name: str = '') -> Track:
     elif w == 'narrowRoadCameraState':
       cur.sensor = str(m.narrowRoadCameraState.sensor)
     elif w == 'initData':
-      tr.model = model_name({e.key: bytes(e.value) for e in m.initData.params.entries})
+      init = m.initData
+      tr.model = model_name({e.key: bytes(e.value) for e in init.params.entries})
+      tr.info.update(device=str(init.deviceType), dongle=init.dongleId, remote=init.gitRemote, branch=init.gitBranch,
+                     commit=init.gitCommit, commit_date=init.gitCommitDate, dirty=init.dirty)
     elif w == 'selfdriveState':
       sd = m.selfdriveState
       cur.alert, cur.experimental = sd.alertText1, sd.experimentalMode
@@ -211,22 +247,46 @@ def experimental_mark(r: int) -> Image.Image:
   return im.resize((2 * r, 2 * r), Image.LANCZOS)
 
 
+def path_color(accel: float) -> tuple[int, int, int]:
+  """openpilot's path colour for a planned acceleration (its driving screen's formula): green speeding up, yellow-white
+  holding speed, red braking, deeper the harder."""
+  import colorsys
+  hue = min(120.0, max(0.0, 60 + accel * 35))
+  sat = min(abs(accel * 1.5), 1.0)
+  light = 0.95 + (0.62 - 0.95) * sat
+  return tuple(int(c * 255) for c in colorsys.hls_to_rgb(hue / 360, light, sat))
+
+
 def draw_path(d: ImageDraw.ImageDraw, size: tuple[int, int], s: Sample) -> None:
-  """openpilot's planned path on the road, like its driving screen: fading with distance; green while openpilot
-  steers (Experimental mode too), grey otherwise."""
-  pts = [p for p in s.path if 0.0 <= p[0] <= PATH_MAX_X]
-  if len(pts) < 2:
+  """openpilot's planned path on the road, like its driving screen, fading with distance. Coloured along its length by
+  the longitudinal MPC's planned acceleration: green speeding up, red braking (the harder, the redder). Without a
+  plan: green while openpilot steers, grey otherwise."""
+  idx = [i for i, p in enumerate(s.path) if 0.0 <= p[0] <= PATH_MAX_X]
+  if len(idx) < 2:
     return
+  pts = [s.path[i] for i in idx]
   z_off = s.height  # the path is drawn on the road, the camera's height below it (z is down)
   left = project(s, [(x, y - PATH_HALF_W, z + z_off) for x, y, z in pts], size)
   right = project(s, [(x, y + PATH_HALF_W, z + z_off) for x, y, z in pts], size)
-  rgb = GREEN if s.lat_active else (200, 200, 200)
+  plan = s.mpc_accels[:len(T_IDXS_MPC)]
+  flat = GREEN if s.lat_active else (200, 200, 200)
   n = len(pts)
-  for i in range(n - 1):
-    quad = (left[i], left[i + 1], right[i + 1], right[i])
+  for j in range(n - 1):
+    quad = (left[j], left[j + 1], right[j + 1], right[j])
     if any(q is None for q in quad):
       continue
-    alpha = int(120 * (1 - i / (n - 1)) + 25)
+    if plan:
+      t = T_IDXS[idx[j]]
+      ts = T_IDXS_MPC[:len(plan)]
+      k = bisect.bisect_right(ts, t) - 1
+      if k >= len(plan) - 1:
+        a = plan[-1]
+      else:
+        a = plan[k] + (plan[k + 1] - plan[k]) * (t - ts[k]) / (ts[k + 1] - ts[k])
+      rgb = path_color(a)
+    else:
+      rgb = flat
+    alpha = int(140 * (1 - j / (n - 1)) + 25)
     d.polygon(quad, fill=(*rgb, alpha))
 
 
@@ -278,39 +338,62 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
   k = 3.6 if metric else MS_TO_MPH
   # MAX box
   bw, bh = int(h * 0.2), int(h * 0.24)
-  d.rounded_rectangle((10, 10, 10 + bw, 10 + bh), radius=10, fill=(20, 20, 24, 200), outline=(200, 200, 200, 140), width=2)
-  _text_c(d, (10 + bw / 2, 14), 'MAX', font(int(bh * 0.22), 'SemiBold'), GREY)
+  m0 = BORDER + 10
+  d.rounded_rectangle((m0, m0, m0 + bw, m0 + bh), radius=10, fill=(20, 20, 24, 200), outline=(200, 200, 200, 140), width=2)
+  _text_c(d, (m0 + bw / 2, m0 + 4), 'MAX', font(int(bh * 0.22), 'SemiBold'), GREY)
   set_ok = 0 < s.v_cruise < 250
   set_v = (s.v_cruise if metric else s.v_cruise / 1.609344) if set_ok else None
-  _text_c(d, (10 + bw / 2, 14 + bh * 0.3), f"{set_v:.0f}" if set_v is not None else '–', font(int(bh * 0.45)), WHITE)
+  _text_c(d, (m0 + bw / 2, m0 + 4 + bh * 0.3), f"{set_v:.0f}" if set_v is not None else '–', font(int(bh * 0.45)), WHITE)
   # speed
-  _text_c(d, (w / 2, 6), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
-  _text_c(d, (w / 2, 6 + h * 0.27), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (220, 220, 220))
+  _text_c(d, (w / 2, BORDER + 8), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
+  _text_c(d, (w / 2, BORDER + 8 + h * 0.27), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (220, 220, 220))
   # Experimental mode: openpilot's atom
   if s.experimental:
     r = int(h * 0.105)
     atom = experimental_mark(r)
-    o.alpha_composite(atom, (w - 12 - 2 * r, 10))
+    o.alpha_composite(atom, (w - m0 - 2 * r, m0))
+  if s.dm_seen:
+    draw_driver(d, (m0 + int(h * 0.1), h - m0 - int(h * 0.1)), int(h * 0.1), s)
   # alert
   if s.alert:
     f = font(int(h * 0.09))
     tw = d.textlength(s.alert, font=f)
     ah = int(h * 0.17)
     x0, x1 = max(8, w / 2 - tw / 2 - 30), min(w - 8, w / 2 + tw / 2 + 30)
-    d.rounded_rectangle((x0, h - ah - 10, x1, h - 10), radius=10, fill=(24, 24, 26, 225))
-    _text_c(d, (w / 2, h - ah - 10 + (ah - f.size) / 2 - 2), s.alert, f, WHITE)
+    yb = h - BORDER - 10
+    d.rounded_rectangle((x0, yb - ah, x1, yb), radius=10, fill=(24, 24, 26, 225))
+    _text_c(d, (w / 2, yb - ah + (ah - f.size) / 2 - 2), s.alert, f, WHITE)
   return o
 
 
-def panel(height: int, s: Sample) -> Image.Image:
-  """The telemetry panel on the right."""
+def draw_driver(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int, s: Sample) -> None:
+  """Driver monitoring, like the driving screen's corner: a face that turns with the driver's head, with a cross
+  where they look. Green when watched and attentive, orange when distracted, grey when not watching the face."""
+  cx, cy = c
+  d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(20, 20, 24, 200))
+  col = (GREEN if not s.dm_distracted else ORANGE) if (s.dm_active and s.dm_face) else (150, 150, 150)
+  k = r * 0.9
+  dx = max(-0.3, min(0.3, s.dm_yaw)) * k
+  dy = -max(-0.3, min(0.3, s.dm_pitch)) * k
+  fw, fh = r * 0.46, r * 0.6
+  d.ellipse((cx - fw + dx * 0.4, cy - fh + dy * 0.4, cx + fw + dx * 0.4, cy + fh + dy * 0.4), outline=(*WHITE, 230), width=2)
+  d.line((cx + dx, cy - fh * 0.8 + dy, cx + dx, cy + fh * 0.8 + dy), fill=(*col, 255), width=3)
+  d.line((cx - fw * 0.9 + dx, cy + dy, cx + fw * 0.9 + dx, cy + dy), fill=(*col, 255), width=3)
+
+
+def panel(height: int, s: Sample, steer_type: str = '') -> Image.Image:
+  """The telemetry panel on the right, and the confidence column at its right edge."""
   p = Image.new('RGB', (PANEL_W, height), PANEL_BG)
   d = ImageDraw.Draw(p)
   small, val = font(11, 'SemiBold'), font(15, 'Bold')
+  cw = PANEL_W - CONF_W  # the telemetry's width
   d.text((14, 8), 'TELEMETRY', font=font(12, 'SemiBold'), fill=GREY)
+  if steer_type:
+    f = font(9, 'Bold')
+    d.text((cw - 14 - d.textlength(steer_type, font=f), 10), steer_type, font=f, fill=BLUE)
   # the steering wheel, turned like the real one; dots on the rim: target (blue), applied (orange), actual (white)
   r = min(34, height // 9)
-  cx, cy = PANEL_W // 2, 30 + r
+  cx, cy = cw // 2, 30 + r
   d.ellipse((cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6), outline=(52, 60, 76), width=2)
   wheel = steering_wheel(r, round(s.steer_actual * 2) / 2)
   p.paste(wheel, (cx - r, cy - r), wheel)
@@ -320,6 +403,9 @@ def panel(height: int, s: Sample) -> Image.Image:
     a = math.radians(90 + ang)  # openpilot's angle: + is left, counter-clockwise
     x, y = cx + math.cos(a) * (r + out), cy - math.sin(a) * (r + out)
     d.ellipse((x - 3, y - 3, x + 3, y + 3), fill=col)
+  fa = font(24, 'Medium')  # the turn signals, either side
+  _text_c(d, (cx - r - 30, cy - 15), '<', fa, GREEN if s.blinker_l else DIM)
+  _text_c(d, (cx + r + 30, cy - 15), '>', fa, GREEN if s.blinker_r else DIM)
   y = cy + r + 10
   applied = _deg(s.steer_applied) if s.steer_applied is not None else ('--' if s.torque is None else f"{s.torque * 100:+.0f}% torque")
   delta = None if s.steer_target is None else s.steer_target - s.steer_actual
@@ -327,27 +413,56 @@ def panel(height: int, s: Sample) -> Image.Image:
           ('ACTUAL', _deg(s.steer_actual), WHITE), ('HANDS', 'ON WHEEL' if s.steering_pressed else 'OFF', WHITE)]
   for label, v, col in rows:
     d.text((14, y + 2), label, font=small, fill=GREY)
-    d.text((110, y), v, font=val, fill=col)
+    d.text((104, y), v, font=val, fill=col)
     y += 19
   y += 4
+  x2 = 140
   d.text((14, y), 'DRIVER', font=small, fill=GREY)
-  d.text((150, y), 'OPENPILOT', font=small, fill=GREY)
+  d.text((x2, y), 'OPENPILOT', font=small, fill=GREY)
   y += 16
   thr = max(0.0, min(1.0, s.accel_cmd / 2.0)) if s.long_active else 0.0
   brk = max(0.0, min(1.0, -s.accel_cmd / 3.5)) if s.long_active else 0.0
-  for label, on, op_label, frac, col in (('GAS', s.gas, 'THROTTLE', thr, GREEN), ('BRAKE', s.brake, 'BRAKE', brk, RED)):
+  for label, on, op_label, frac, col in (('GAS', s.gas, 'THROTTLE', thr, GREEN), ('BRAKE', s.brake, 'BRAKE', brk, AMBER)):
     d.text((14, y), label, font=small, fill=GREY)
     d.text((14, y + 13), 'ON' if on else 'OFF', font=small, fill=WHITE if on else GREY)
-    d.text((150, y), op_label, font=small, fill=GREY)
-    d.text((PANEL_W - 46, y), f"{frac * 100:.0f}%", font=small, fill=WHITE)
-    d.rectangle((150, y + 15, PANEL_W - 14, y + 21), fill=(45, 50, 62))
-    d.rectangle((150, y + 15, 150 + (PANEL_W - 164) * frac, y + 21), fill=col)
+    d.text((x2, y), op_label, font=small, fill=GREY)
+    pct = f"{frac * 100:.0f}%"
+    d.text((cw - 12 - d.textlength(pct, font=small), y), pct, font=small, fill=WHITE)
+    d.rectangle((x2, y + 15, cw - 12, y + 21), fill=(45, 50, 62))
+    d.rectangle((x2, y + 15, x2 + (cw - 12 - x2) * frac, y + 21), fill=col)
     y += 30
-  for i, (label, v) in enumerate((('A EGO', s.a_ego), ('A TARGET', s.a_target), ('CMD', s.accel_cmd))):
-    x = 14 + i * 95
+  fv = font(14, 'Bold')
+  for i, (label, v) in enumerate((('A EGO', s.a_ego), ('A TARGET', s.a_target), ('CMD', s.accel_cmd), ('OUT', s.accel_out))):
+    x = 14 + i * 70
     d.text((x, y), label, font=small, fill=GREY)
-    d.text((x, y + 13), '--' if v is None else f"{v:+.2f}", font=val, fill=WHITE)
+    d.text((x, y + 13), '--' if v is None else f"{v:+.2f}", font=fv, fill=WHITE)
+  confidence_column(p, cw, height, s)
   return p
+
+
+def confidence_column(p: Image.Image, x0: int, height: int, s: Sample) -> None:
+  """The driving screen's confidence ball at the panel's right edge. The model's own confidence isn't in the small
+  log, so the ball shows openpilot's state: up and green while it drives, white when you override it (steering, gas),
+  down and grey when it's off."""
+  d = ImageDraw.Draw(p)
+  f = font(7, 'SemiBold')
+  _text_c(d, (x0 + CONF_W / 2 - 2, 8), 'CONFIDENCE', f, GREY)
+  cx, top, bot = x0 + CONF_W // 2, 24, height - 16
+  d.line((cx, top, cx, bot), fill=(40, 46, 60), width=3)
+  engaged = s.lat_active or s.long_active
+  override = engaged and (s.steering_pressed or s.gas)
+  level = 1.0 if engaged else 0.0
+  hi, lo = ((255, 255, 255), (82, 82, 82)) if override else (((0, 255, 204), (0, 255, 38)) if engaged else ((102, 102, 102), (26, 26, 26)))
+  r = 9
+  y = bot - r - (bot - top - 2 * r) * level
+  ball = Image.new('L', (2 * r, 2 * r), 0)
+  ImageDraw.Draw(ball).ellipse((0, 0, 2 * r - 1, 2 * r - 1), fill=255)
+  grad = Image.new('RGB', (2 * r, 2 * r))
+  gd = ImageDraw.Draw(grad)
+  for yy in range(2 * r):
+    t = yy / (2 * r - 1)
+    gd.line((0, yy, 2 * r, yy), fill=tuple(int(hi[j] * (1 - t) + lo[j] * t) for j in range(3)))
+  p.paste(grad, (int(cx - r), int(y - r)), ball)
 
 
 @lru_cache(maxsize=256)
@@ -384,21 +499,55 @@ def steering_wheel(r: int, angle: float) -> Image.Image:
   return im.resize((2 * r, 2 * r), Image.LANCZOS)
 
 
-def header(width: int, s: Sample, name: str, t_in: float, model: str = '') -> Image.Image:
+def header(width: int, s: Sample, name: str, t_in: float, model: str = '', info: dict | None = None) -> Image.Image:
+  """Along the top, like op-replay-clipper's ui-alt: the time and how far into the segment on the left; on the right
+  the device and car, the dongle and route, the segment's start and the code's commit date, the code (remote, branch,
+  commit, clean or not) and the driving model."""
+  info = info or {}
   hd = Image.new('RGB', (width, HEADER_H), BG)
   d = ImageDraw.Draw(hd)
-  clock = time.strftime('%H:%M:%S', time.localtime(s.wall)) if s.wall else '--:--:--'
-  d.text((10, 7), f"{clock}  •  {t_in:.0f}s", font=font(16), fill=WHITE)
-  f = font(12, 'Medium')
-  tw = d.textlength(name, font=f)
-  d.text((width - tw - 10, 10), name, font=f, fill=GREY)
-  if model:  # the model being tested, in the middle
-    fm = font(14, 'SemiBold')
-    left, right = 190, width - tw - 20
-    while model and d.textlength(f"MODEL  {model}", font=fm) > right - left:
-      model = model[:-2] + '…' if len(model) > 2 else ''
-    _text_c(d, ((left + right) / 2, 8), f"MODEL  {model}", fm, BLUE)
+  d.text((12, 6), 'QCAMERA', font=font(11, 'SemiBold'), fill=BLUE)
+  clock = time.strftime('%H:%M', time.localtime(s.wall)) if s.wall else '--:--'
+  d.text((12, 22), f"{clock} • {t_in:.0f}s", font=font(22), fill=WHITE)
+  route, _, seg = name.rpartition('--')
+  device = DEVICES.get(info.get('device', ''), info.get('device', ''))
+  start = s.wall - t_in if s.wall else None
+  when = time.strftime('%b %d %Y %H:%M UTC', time.gmtime(start)) if start else ''
+  commit_date = info.get('commit_date', '')
+  try:
+    commit_date = time.strftime('%b %d %Y', time.strptime(commit_date.split()[0][-10:], '%Y-%m-%d')) if commit_date else ''
+  except ValueError:
+    pass
+  lines = [
+    (' • '.join(x for x in (device, info.get('car', '')) if x), font(13), WHITE),
+    ('|'.join(x for x in (info.get('dongle', ''), route or name) if x), font(11), WHITE),
+    (' • '.join(x for x in (f"segment {seg}" if seg else '', when, f"commit {commit_date}" if commit_date else '') if x),
+     font(10, 'Medium'), WHITE),
+    (' • '.join(x for x in (info.get('remote', ''), info.get('branch', ''), info.get('commit', '')[:8],
+                             ('dirty' if info.get('dirty') else 'clean') if info.get('commit') else '') if x), font(10, 'Medium'), WHITE),
+    (f"Model: {model}" if model else '', font(10, 'Medium'), GREY),
+  ]
+  y = 3
+  for text, f, col in lines:
+    if text:
+      d.text((width - 10 - d.textlength(text, font=f), y), text, font=f, fill=col)
+    y += f.size + 1
   return hd
+
+
+@lru_cache(maxsize=4)
+def video_frame(w: int, h: int) -> tuple:
+  """The video's frame, like the driving screen's: a light border with rounded corners, the dark background outside
+  them. As (rows, columns, colours) of the pixels it covers, set over each frame."""
+  import numpy as np
+  im = Image.new('RGBA', (w, h), (*BG, 255))
+  d = ImageDraw.Draw(im)
+  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(0, 0, 0, 0))
+  d.rounded_rectangle((BORDER // 2, BORDER // 2, w - 1 - BORDER // 2, h - 1 - BORDER // 2), radius=22, outline=(*BORDER_RGB, 255),
+                      width=BORDER)
+  a = np.asarray(im)
+  ys, xs = np.nonzero(a[:, :, 3] >= 128)
+  return ys, xs, a[ys, xs, :3]
 
 
 def _key(s: Sample) -> tuple:
@@ -458,12 +607,14 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           k = _key(s)
           if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
             cache.update(key=k, regions=_alpha_regions(video_overlay((vw, vh), s, metric)))
-            canvas[HEADER_H:HEADER_H + vh, vw:vw + PANEL_W] = np.asarray(panel(vh, s))[:, :canvas.shape[1] - vw]
-          hk = (int((t - start) / 1e9), int(s.wall) if s.wall else None, track.name, track.model)
+            canvas[HEADER_H:HEADER_H + vh, vw:vw + PANEL_W] = np.asarray(panel(vh, s, track.info.get('steer', '')))[:, :canvas.shape[1] - vw]
+          hk = (int((t - start) / 1e9), int(s.wall / 60) if s.wall else None, track.name, track.model)
           if cache.get('hkey') != hk:
             cache['hkey'] = hk
-            canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9, track.model))
+            canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9, track.model, track.info))
           canvas[HEADER_H:HEADER_H + vh, :vw] = img
+          fy, fx, fc = video_frame(vw, vh)
+          canvas[HEADER_H + fy, fx] = fc
           for y0, y1, x0, x1, rgb_a, al in cache['regions']:
             view = canvas[HEADER_H + y0:HEADER_H + y1, x0:x1]
             view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
