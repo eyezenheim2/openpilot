@@ -67,3 +67,29 @@ def test_the_wheel_turns_left_for_a_left_angle():
   r, cx, cy = 34, q.PANEL_W // 2, 28 + 34
   dot_left = (round(cx - (r + 4) * 0.7071), round(cy - (r + 4) * 0.7071))
   assert left.getpixel(dot_left) == q.BLUE  # the top mark moved up-left
+
+
+def test_the_model_being_tested_is_named_from_the_segments_params():
+  from openpilot.selfdrive.blindspot.qcam_overlay import model_name
+  small = b'{"displayName": "North Nevada v3 (NNV3)", "internalName": "nnv3"}'
+  assert model_name({'ModelManager_ActiveBundle': small}) == 'North Nevada v3 (NNV3)'
+  assert model_name({'ModelManager_ActiveBundle': small, 'ChestnutActive': b'1'}).endswith('(Default)')  # big slot empty
+  assert model_name({}).endswith('(Default)')
+
+
+def test_the_planned_path_is_drawn_on_the_road_ahead():
+  import types
+  import numpy as np
+  from openpilot.selfdrive.blindspot import qcam_overlay as q
+  t = np.array(q.T_IDXS)
+  x = 15.0 * t
+  c = np.polynomial.polynomial.polyfit(t, np.stack([x, 0 * x, 0 * x], 1), 4)  # straight ahead, fitted like modeld
+  pts = q.path_points(types.SimpleNamespace(xCoefficients=c[:, 0], yCoefficients=c[:, 1], zCoefficients=c[:, 2]))
+  assert abs(pts[-1][0] - 150) < 0.5 and abs(pts[-1][1]) < 0.05
+  s = q.Sample(path=pts, rpy=(0.0, 0.0, 0.0))
+  (far_x, far_y), = q.project(s, [(1000.0, 0.0, 0.0)], q.QCAM_SIZE)
+  assert abs(far_x - 263) < 1 and abs(far_y - 165) < 1  # straight ahead, far away: the middle of the picture
+  (near_x, near_y), = q.project(s, [(10.0, 0.0, s.height)], q.QCAM_SIZE)
+  assert abs(near_x - 263) < 1 and near_y > 200  # the road just ahead: low in the picture
+  img = q.video_overlay(q.QCAM_SIZE, s)
+  assert img.getpixel((263, 300))[3] > 0 and img.getpixel((20, 300))[3] == 0  # the path in the middle, not the sides
