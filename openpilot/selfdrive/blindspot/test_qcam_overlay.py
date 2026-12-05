@@ -69,14 +69,6 @@ def test_the_wheel_turns_left_for_a_left_angle():
   assert left.getpixel(dot_left) == q.WHITE  # the actual-angle dot moved up-left
 
 
-def test_the_model_being_tested_is_named_from_the_segments_params():
-  from openpilot.selfdrive.blindspot.qcam_overlay import model_name
-  small = b'{"displayName": "North Nevada v3 (NNV3)", "internalName": "nnv3"}'
-  assert model_name({'ModelManager_ActiveBundle': small}) == 'North Nevada v3 (NNV3)'
-  assert model_name({'ModelManager_ActiveBundle': small, 'ChestnutActive': b'1'}).endswith('(Default)')  # big slot empty
-  assert model_name({}).endswith('(Default)')
-
-
 def test_the_planned_path_is_drawn_on_the_road_ahead():
   import types
   import numpy as np
@@ -108,7 +100,7 @@ def test_the_header_and_panel_draw_with_and_without_the_segments_info():
   s = q.Sample(wall=1764921669.0, blinker_r=True, accel_out=-0.85, dm_seen=True, dm_active=True, dm_face=True)
   info = dict(device='mici', car='HONDA_ACCORD_11G', dongle='6504a94602f1de53', remote='https://github.com/x/openpilot.git',
               branch='planted_steering2', commit='a806cbee0f', commit_date="'2026-12-05 09:05:00 -0800'", dirty=False)
-  assert q.header(876, s, '00000219--2ecf329963--3', 69.0, 'North Nevada v3 (NNV3)', info).size == (876, q.HEADER_H)
+  assert q.header(876, s, '00000219--2ecf329963--3', 69.0, info).size == (876, q.HEADER_H)
   assert q.header(876, q.Sample(), 'x', 0.0).size == (876, q.HEADER_H)
   assert q.panel(330, s, 'ANGLE').size == (q.PANEL_W, 330)
   ys, xs, cols = q.video_frame(526, 330)
@@ -132,17 +124,3 @@ def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
   assert with_box.getpixel((263, q.BORDER + 10))[3] > 0 and without.getpixel((263, q.BORDER + 10))[3] == 0  # the box on top
   x, y = q.QCAM_SIZE[0] - q.BORDER - 10 - int(330 * 0.105), q.BORDER + 10 + int(330 * 0.21) + 10 + int(330 * 0.09)
   assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
-
-
-def test_the_big_model_is_named_while_it_drives_though_it_loads_after_the_drive_starts():
-  ns = types.SimpleNamespace
-  small = b'{"displayName": "North Nevada v3 (NNV3)"}'
-  init = _msg('initData', 1, params=ns(entries=[ns(key='ModelManager_ActiveBundle', value=small)]), deviceType='mici',
-              dongleId='d', gitRemote='r', gitBranch='b', gitCommit='c', gitCommitDate='', dirty=False)
-  poly = ns(xCoefficients=[], yCoefficients=[], zCoefficients=[])
-  state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
-               gasPressed=False, brakePressed=False)
-  tr = q.read_track([init, _msg('drivingModelData', 5, path=poly, big=False), _msg('carState', 10, **state),
-                     _msg('drivingModelData', 50, path=poly, big=True), _msg('carState', 60, **state)], 'seg--0')
-  assert tr.model_at(tr.at(10)) == 'North Nevada v3 (NNV3)'
-  assert tr.model_at(tr.at(60)).startswith('Fairy Tale')  # the big slot is empty: its Default

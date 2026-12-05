@@ -2,8 +2,8 @@
 (dashcam.py), laid out like op-replay-clipper's ui-alt: the video on the left with the set speed, the speed, the
 Experimental-mode mark, the alert ("Changing Lanes") and openpilot's planned path on the road; a telemetry panel on
 the right (steering target, applied, delta and actual, the steering wheel turned to match, hands on the wheel, the
-driver's gas and brake, openpilot's throttle and brake, acceleration); the time, the driving model being
-tested and the segment along the top.
+driver's gas and brake, openpilot's throttle and brake, acceleration); the time, the device, car and code
+and the segment along the top.
 
 The data comes from each segment's qlog (10 times a second), lined up with the video by the frames' own encode times
 (qNarrowRoadEncodeIdx). It re-encodes the small video (526x330, 20 fps): about a minute of one CPU core per 5 minutes
@@ -62,7 +62,6 @@ class Sample:
   long_active: bool = False
   alert: str = ''
   experimental: bool = False
-  model_big: bool = False  # the big model drove this moment (drivingModelData.big), not the small one
   mpc_accels: tuple = ()  # the longitudinal MPC's planned acceleration over the next seconds (longitudinalPlan.accels)
   path: tuple = ()  # openpilot's planned path ((x, y, z), ...) in metres, calibrated frame, y right z down (drivingModelData)
   rpy: tuple | None = None  # the camera's calibration (extrinsicsCalibration.rpyCalib)
@@ -89,11 +88,6 @@ class Track:
   samples: list[Sample] = field(default_factory=list)
   frame_times: list[int] = field(default_factory=list)
   name: str = ''
-  model: str = ''  # the small driving model, as the settings name it (from the drive's start)
-  model_big: str = ''  # the big one's ('chestnut'), shown while drivingModelData says it drives
-
-  def model_at(self, s: 'Sample') -> str:
-    return (self.model_big or self.model) if s.model_big else self.model
   info: dict = field(default_factory=dict)  # for the header: device, car, dongle, git remote/branch/commit, steering type
 
   def at(self, t: int) -> Sample:
@@ -159,9 +153,7 @@ def read_track(msgs, name: str = '') -> Track:
       cur.a_target = m.longitudinalPlan.aTarget
       cur.mpc_accels = tuple(round(a, 2) for a in m.longitudinalPlan.accels)
     elif w == 'drivingModelData':
-      dmd = m.drivingModelData
-      cur.path = path_points(dmd.path)
-      cur.model_big = bool(getattr(dmd, 'big', False))
+      cur.path = path_points(m.drivingModelData.path)
     elif w == 'extrinsicsCalibration':
       cal = m.extrinsicsCalibration
       if len(cal.rpyCalib) == 3:
@@ -172,8 +164,6 @@ def read_track(msgs, name: str = '') -> Track:
       cur.sensor = str(m.narrowRoadCameraState.sensor)
     elif w == 'initData':
       init = m.initData
-      params = {e.key: bytes(e.value) for e in init.params.entries}
-      tr.model, tr.model_big = model_name(params, big=False), model_name(params, big=True)
       tr.info.update(device=str(init.deviceType), dongle=init.dongleId, remote=init.gitRemote, branch=init.gitBranch,
                      commit=init.gitCommit, commit_date=init.gitCommitDate, dirty=init.dirty)
     elif w == 'selfdriveState':
@@ -307,27 +297,6 @@ def draw_path(d: ImageDraw.ImageDraw, size: tuple[int, int], s: Sample) -> None:
       rgb = flat
     alpha = int(140 * (1 - j / (n - 1)) + 25)
     d.polygon(quad, fill=(*rgb, alpha))
-
-
-def model_name(params: dict[str, bytes], big: bool | None = None) -> str:
-  """A driving model's name from the params logged at the drive's start (initData), like the settings show it: the
-  big model's slot ('chestnut') or the small one's; an empty slot is the Default. big None: whichever the params say
-  runs (only right at the start: the big one loads after the snapshot, so drivingModelData.big decides later)."""
-  import json
-  if big is None:
-    big = params.get('ChestnutActive') == b'1' or params.get('ChestnutLoading') == b'1'
-  raw = params.get('ModelManager_ActiveBundleChestnut' if big else 'ModelManager_ActiveBundle')
-  try:
-    name = json.loads(raw)['displayName'] if raw else ''
-  except (ValueError, TypeError, KeyError):
-    name = ''
-  if name:
-    return name
-  try:
-    from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL, DEFAULT_MODEL
-    return f"{DEFAULT_BIG_MODEL if big else DEFAULT_MODEL} (Default)"
-  except ImportError:
-    return ''
 
 
 @lru_cache(maxsize=16)
@@ -561,10 +530,10 @@ def steering_wheel(r: int, angle: float) -> Image.Image:
   return im.resize((2 * r, 2 * r), Image.LANCZOS)
 
 
-def header(width: int, s: Sample, name: str, t_in: float, model: str = '', info: dict | None = None) -> Image.Image:
+def header(width: int, s: Sample, name: str, t_in: float, info: dict | None = None) -> Image.Image:
   """Along the top, like op-replay-clipper's ui-alt: the time and how far into the segment on the left; on the right
   the device and car, the dongle and route, the segment's start and the code's commit date, the code (remote, branch,
-  commit, clean or not) and the driving model."""
+  commit, clean or not)."""
   info = info or {}
   hd = Image.new('RGB', (width, HEADER_H), BG)
   d = ImageDraw.Draw(hd)
@@ -587,7 +556,6 @@ def header(width: int, s: Sample, name: str, t_in: float, model: str = '', info:
      font(10, 'Medium'), WHITE),
     (' • '.join(x for x in (info.get('remote', ''), info.get('branch', ''), info.get('commit', '')[:8],
                              ('dirty' if info.get('dirty') else 'clean') if info.get('commit') else '') if x), font(10, 'Medium'), WHITE),
-    (f"Model: {model}" if model else '', font(10, 'Medium'), GREY),
   ]
   y = 3
   for text, f, col in lines:
@@ -674,11 +642,10 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
             cache.update(key=k, regions=_alpha_regions(video_overlay((vw, vh), s, metric)))
             canvas[HEADER_H:HEADER_H + vh, vw:vw + PANEL_W] = np.asarray(panel(vh, s, track.info.get('steer', '')))[:, :canvas.shape[1] - vw]
-          model = track.model_at(s)
-          hk = (int((t - start) / 1e9), int(s.wall / 60) if s.wall else None, track.name, model)
+          hk = (int((t - start) / 1e9), int(s.wall / 60) if s.wall else None, track.name)
           if cache.get('hkey') != hk:
             cache['hkey'] = hk
-            canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9, model, track.info))
+            canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9, track.info))
           canvas[HEADER_H:HEADER_H + vh, :vw] = img
           fy, fx, fc = video_frame(vw, vh)
           canvas[HEADER_H + fy, fx] = fc
