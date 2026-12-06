@@ -18,7 +18,7 @@ Until the setup is done her chip reads **"Stella: setup"** and nothing listens.
 ## What version 1 does and doesn't do yet
 - **Does:** everything in sections 3–5 except the "maybe later" ones; the chip (USB / INT), her captions, the big REC with
   its timer, the hold-the-wheel prompt with its countdown, the recording warning once, the Stella toggle (Settings →
-  Device, and sunnylink), the cabin's sound in the overlay videos, and the USB-C mic first in micd.
+  Device, and sunnylink), the cabin's sound in the overlay videos, and micd on Stella's USB-C mic (the built-in mic off by default).
 - **Her voice:** lines that have narrator clips are spoken ("Experimental mode on.", "Chill mode.", "Closer follow.",
   "Farther follow.", steer ratio numbers like "16 point 1"); the others are a chime plus her caption on screen, until
   the clip maker makes the new lines (section 7).
@@ -36,20 +36,17 @@ Until the setup is done her chip reads **"Stella: setup"** and nothing listens.
 | **Mic** | The Type-C microphone (USB). It shows as device 1, "Type-C Microphone: USB Audio (hw:1,0)", 44.1 kHz. |
 | **Tested** | It works. Taps show up as sharp clicks (1–8 kHz) and your voice as 60–1000 Hz. Room hiss is about -47 dB, and the level is low: the peak was about 7% of full scale. |
 | **To fix first** | micd (openpilot's mic process) records from the **default** input, which is near-silent, not the Type-C mic. It has to be pointed at the Type-C mic, so Stella and comma connect's audio both hear it. |
-| **Which mic records** | **The USB-C mic first.** When recording is turned on, micd uses the Type-C mic whenever it's plugged in, and the comma's built-in mic only if no USB-C mic is there. Plugging it in or pulling it out mid-drive switches over within a few seconds. Stella uses the same mic. **Just like the SD card**: found on its own when plugged in, used first, the built-in one when it's not there, and the mic icon carries a tag the way the dashcam's carries "SD": **"USB"** on the USB-C mic, **"INT"** on the built-in one. |
+| **Which mic** | **Stella is the external mic.** With the **Stella toggle on** and the **USB-C mic plugged in**, micd uses it, for Stella, comma connect's audio (when that's on) and openpilot's sound level. Otherwise the comma's **built-in mic**, only if its own **"built-in mic" setting** is on, which is **off by default**. Otherwise no mic at all. Toggles and plugging in or out switch over within a few seconds. Stella **never** listens through the built-in mic. |
 | **When it runs** | In the car only, while micd runs. |
 
-### Stella's toggle and her mic
-- **A "Stella" toggle** (Settings → Device, next to the mic setting, and in sunnylink) turns her on or off. **Off**:
-  nothing listens for her at all.
-- **On**: she listens through the **USB-C mic when it's plugged in**, and **the comma's built-in mic when it isn't**,
-  the same priority as recording. Switching over is live, with no reboot.
-- A small **"Stella" icon** on the home and driving screens shows she's listening, with the same **USB / INT** tag.
-- **The built-in mic needs to be uncovered.** It's on the bottom of the comma: tape over it (yours has some) leaves it
-  nearly deaf, so with the tape on she only hears through the USB-C mic. The comma's own sound measuring
-  (micd's sound level) is muffled by the tape too.
-- The built-in mic sits by the comma's fan and speaker, so with it, Stella needs you to speak up a bit more and
-  ignores her own replies and the narrator while they play.
+### The two toggles (Settings → Device, and sunnylink)
+- **"Stella (external mic)"** (StellaEnabled, on by default): Stella listens through the **USB-C mic** while it's
+  plugged in. Her chip reads **"Stella USB"**, or **"Stella: plug in the mic"** without it. Off: the USB-C mic is left
+  alone and nothing listens for her.
+- **"Built-in mic"** (BuiltinMic, **off by default**): the comma's own mic, used only when Stella's USB-C mic isn't.
+  With it off (and no USB-C mic in use) openpilot has no sound level, so **alerts don't get louder in a noisy cabin**:
+  they stay at their volume floor (AlertVolumeFloor, 30% by default). Yours has tape over it anyway.
+- "Record & upload mic audio" (RecordAudio) stays separate: it saves whatever mic micd uses for comma connect.
 
 ### Recording notice (California and other all-party consent states)
 California requires **everyone** in a private conversation to agree to be recorded (Penal Code § 632, all-party
@@ -77,7 +74,7 @@ To hear "Stella, mic on", the listener always listens. **Mic off** means **not r
 ### Cabin voice in the overlay videos: only when you tell Stella
 - **Nothing is recorded into the overlay videos until you tell Stella.** Every drive starts with it off.
 - **"Stella, record"** · "start recording" · "record this" → from that minute on, the cabin audio is saved per minute
-  next to each minute's video, from the USB-C mic (or the built-in one as the fallback).
+  next to each minute's video, from the USB-C mic.
   Stella: **"Recording the cabin."**, and a **big recording icon** shows (below).
 - **"Stella, stop recording"** · "stop" · "that's enough" → it stops. Stella: **"Recording stopped."**
   Tapping the red icon also stops it, but it never starts without Stella.
@@ -255,9 +252,8 @@ numbers, the letters, "zero".
 ---
 
 ## 8. Build order
-1. Point micd at the Type-C mic: USB-C first, the built-in mic as the fallback, switching over live.
-2. Stella's listener: the wake word plus keyword matching (Vosk, offline), with the Stella toggle, on the USB-C mic or
-   the built-in one as the fallback.
+1. micd: the USB-C mic while Stella is on; the built-in mic only with its own setting (off by default); switching live.
+2. Stella's listener: the wake word plus keyword matching (Vosk, offline), with the Stella toggle, on the USB-C mic only.
 3. Recording commands plus the mic icon on the home and driving screens (tap the icon to toggle too), with the
    recording notice: spoken notice, red icon, one-time warning, off at the start of every drive.
 4. Driving, screen and "Stella herself" commands.

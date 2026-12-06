@@ -49,6 +49,11 @@ sections:
       connect.
   - key: StellaEnabled
     widget: toggle
-    title: Stella Voice Commands
-    description: Say "Stella, …" to change settings by voice. Listens through the USB-C mic, or the built-in one without
-      it. Nothing is saved unless you say "Stella, record".
+    title: Stella (External Mic)
+    description: Say "Stella, …" to change settings by voice, through the USB-C mic (plugged in). Nothing is saved
+      unless you say "Stella, record".
+  - key: BuiltinMic
+    widget: toggle
+    title: Built-in Mic
+    description: The comma's own mic, when Stella's USB-C mic isn't in use. Off (default) means the alerts don't get
+      louder in a noisy cabin; they stay at their volume floor.

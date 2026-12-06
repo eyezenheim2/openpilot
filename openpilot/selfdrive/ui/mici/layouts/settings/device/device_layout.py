@@ -188,10 +188,14 @@ class DeviceLayoutMici(NavScroller):
                                  description="Record microphone audio while driving.\n" +
                                              "Audio is included in dashcam videos in sunnylink.")
     record_mic.set_enabled(lambda: not ui_state.engaged)
-    stella = BigParamControl("stella voice commands", "StellaEnabled", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
-                             description="Say \"Stella, …\" to change settings by voice. Listens through the USB-C mic, " +
-                                         "or the built-in one without it. Nothing is saved unless you say \"Stella, record\".")
-    self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("StellaEnabled", stella))
+    stella = BigParamControl("stella (external mic)", "StellaEnabled", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
+                             description="Say \"Stella, …\" to change settings by voice, through the USB-C mic (plugged in). " +
+                                         "Nothing is saved unless you say \"Stella, record\".")
+    builtin_mic = BigParamControl("built-in mic", "BuiltinMic", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
+                                  description="The comma's own mic, when Stella's USB-C mic isn't in use. Off: the alerts " +
+                                              "don't get louder in a noisy cabin (they stay at their volume floor).")
+    self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("StellaEnabled", stella),
+                           ("BuiltinMic", builtin_mic))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -216,6 +220,7 @@ class DeviceLayoutMici(NavScroller):
       record_front,
       record_mic,
       stella,
+      builtin_mic,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,

@@ -134,7 +134,12 @@ class Mic:
     self._micd_seen = -1e9
 
   def _micd_alive(self, now: float) -> bool:
-    """micd's raw audio arriving (the car on): it has the USB-C mic."""
+    """micd has the USB-C mic (Stella on, the car on) and its raw audio is arriving."""
+    try:
+      if Path('/dev/shm/micd_source').read_text().strip() != 'usb':
+        return False
+    except OSError:
+      return False
     try:
       import openpilot.cereal.messaging as messaging
       if self._probe is None:
