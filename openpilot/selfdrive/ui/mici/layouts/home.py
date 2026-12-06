@@ -28,10 +28,6 @@ CARDS = {
                                  rl.Color(54, 149, 255, 255)),
   "Offroad_CalibrationReset": ("Calibration reset", "Recalibrating starts onroad. Drive normally for a few minutes.",
                                rl.Color(51, 171, 76, 255)),
-  "Offroad_ShakeToSendBookmarks": ("Shake to send bookmarks", "Give the comma a few firm shakes to send your bookmarked drives to comma connect.",
-                                   rl.Color(255, 176, 70, 255)),
-  "Offroad_BookmarksSending": ("Sending bookmarks", "Uploading to comma connect. Shaking now resets calibration.",
-                               rl.Color(51, 171, 76, 255)),
 }
 WAKE_TITLE = (0.0, 0.8, 44)
 WAKE_VERSION = (0.2, 0.8, 22)

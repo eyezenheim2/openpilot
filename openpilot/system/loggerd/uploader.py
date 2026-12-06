@@ -136,8 +136,7 @@ class Uploader:
       if self.immediate_priority.get(name) == 0:  # qlogs first
         return name, key, fn
 
-    # then the full logs of bookmarked segments, once a shake asked for them (bookmarks.py)
-    marked = bookmarks.bookmarked(self.root) if self.params.get_bool(bookmarks.SEND_PARAM) else set()
+    marked = bookmarks.bookmarked(self.root)  # then the full logs of bookmarked segments (bookmarks.py)
     for name, key, fn in upload_files:
       if name in ('rlog', 'rlog.zst') and key.split('/')[0] in marked:
         return name, key, fn
