@@ -355,6 +355,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DashcamQcamRedo", {PERSISTENT, STRING, ""}},
     {"ShakeCalibReset", {PERSISTENT | BACKUP, BOOL, "1"}},  // shake_calibd: shaking the comma with the car off resets calibration
     {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"DashcamRedoFromDay", {PERSISTENT, INT, "2"}},  // sunnylink "redo qcamera": from 1 today, 2 yesterday, ... 7 six days ago
     {"DashcamRedoFromHour", {PERSISTENT, INT, "21"}},  // ... at this hour (0-23)
     {"DashcamRedoToDay", {PERSISTENT, INT, "0"}},  // to 0 now, 1 today, 2 yesterday, ...

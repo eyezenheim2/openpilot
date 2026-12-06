@@ -29,7 +29,11 @@
     "severity": 0
   },
   "Offroad_CalibrationReset": {
-    "text": "Calibration reset (you shook the comma). It recalibrates on your next drive: drive normally for a few minutes before openpilot can engage.",
+    "text": "Calibration reset. Recalibrating starts onroad: drive normally for a few minutes before openpilot can engage.",
+    "severity": -1
+  },
+  "Offroad_ShakeToRecalibrate": {
+    "text": "Shake to recalibrate: give the comma a few firm shakes to reset its calibration.",
     "severity": -1
   },
   "Offroad_ChestnutOverheated": {

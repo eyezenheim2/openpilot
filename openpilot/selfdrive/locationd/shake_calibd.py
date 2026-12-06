@@ -2,6 +2,9 @@
 """Shake to reset calibration: while the car is off, shaking the comma by hand resets its calibration, like Settings
 -> Device -> reset calibration, and shows a message on the home screen.
 
+Out of the car (on a wall socket: no harness), the slightest movement, like picking it up, first shows a hint to
+shake it; a shake then replaces it with the reset message. The hint goes after HINT_S without movement.
+
 Runs only offroad (sensord owns the IMU onroad): reads the accelerometer itself at ~50 Hz over I2C. A shake is
 SHAKE_PEAKS swings of at least SHAKE_G away from the slow average (gravity) within SHAKE_WINDOW_S: a door slam or someone getting in
 rings once or twice and stays well under it. Turn it off with the ShakeCalibReset setting (Settings -> Developer).
@@ -20,8 +23,12 @@ SHAKE_PEAKS = 6  # swings ...
 SHAKE_WINDOW_S = 2.0  # ... within this long
 PEAK_GAP_S = 0.08  # s: one swing per peak (a peak's samples above the line count once)
 COOLDOWN_S = 30.0  # s after a reset before another
+MOVE_G = 0.04  # g from the slow average: picked up / moved at all (resting on a table: ~0.005 g of noise)
+HINT_S = 120.0  # s the hint stays after the last movement
+OUT_OF_CAR_S = 5.0  # s without a panda's state, or with no harness connected: on a wall socket
 RATE_HZ = 50.0
 ALERT = "Offroad_CalibrationReset"
+HINT = "Offroad_ShakeToRecalibrate"
 SETTING = "ShakeCalibReset"
 RESET_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as the settings button
 
@@ -34,6 +41,7 @@ class ShakeDetector:
     self._last_shake = -1e9
     self._lp: list[float] | None = None
     self._t: float | None = None
+    self.dev = 0.0  # g from the slow average, the last reading
 
   def update(self, t: float, ax: float, ay: float, az: float) -> bool:
     """One reading (m/s^2) at time t (s): True when it completes a shake."""
@@ -44,7 +52,7 @@ class ShakeDetector:
       k = min(1.0, max(0.0, t - self._t) / LP_S)
       self._lp = [lp + (v - lp) * k for lp, v in zip(self._lp, a, strict=True)]
     self._t = t
-    dev = math.sqrt(sum((v - lp) ** 2 for v, lp in zip(a, self._lp, strict=True))) / G
+    dev = self.dev = math.sqrt(sum((v - lp) ** 2 for v, lp in zip(a, self._lp, strict=True))) / G
     above = dev >= SHAKE_G
     if above and not self._above and t - self._last_peak >= PEAK_GAP_S:
       self._peaks.append(t)
@@ -59,12 +67,41 @@ class ShakeDetector:
     return False
 
 
+def _alert(key: str, show: bool) -> None:
+  from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
+  set_offroad_alert(key, show)
+
+
 def reset_calibration(params: Params) -> None:
   for k in RESET_PARAMS:
     params.remove(k)
   params.put_bool("OnroadCycleRequested", True)
-  from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
-  set_offroad_alert(ALERT, True)
+  _alert(HINT, False)
+  _alert(ALERT, True)
+
+
+class Hint:
+  """The out-of-the-car hint: shown on movement, gone HINT_S after the last one, or when it's back in the car."""
+  def __init__(self, show=_alert):
+    self._show = show
+    self.shown = False
+    self._last_move = -1e9
+
+  def update(self, t: float, moved: bool, out_of_car: bool, just_reset: bool) -> None:
+    if moved:
+      self._last_move = t
+    want = out_of_car and not just_reset and t - self._last_move < HINT_S
+    if want != self.shown:
+      self._show(HINT, want)
+      self.shown = want
+
+
+def out_of_car(sm, now: float, last_panda: list[float]) -> bool:
+  """On a wall socket: no panda's state for OUT_OF_CAR_S, or none of them has a harness connected."""
+  if sm.updated['pandaStates'] and len(sm['pandaStates']):
+    last_panda[0] = now
+    return all(str(ps.harnessStatus) == 'notConnected' for ps in sm['pandaStates'])
+  return now - last_panda[0] > OUT_OF_CAR_S
 
 
 def read_accel(sensor) -> tuple[float, float, float]:
@@ -83,20 +120,29 @@ def main() -> None:
   except Exception as e:
     cloudlog.warning(f"shake_calibd: no accelerometer: {e}")
     return
-  det = ShakeDetector()
-  checked, enabled = -1e9, True
+  import openpilot.cereal.messaging as messaging
+  sm = messaging.SubMaster(['pandaStates'])
+  det, hint = ShakeDetector(), Hint()
+  checked, enabled, outside = -1e9, True, False
+  last_panda, last_reset = [time.monotonic()], -1e9
   while True:
     now = time.monotonic()
     if now - checked > 5.0:
       checked, enabled = now, params.get_bool(SETTING)
-    if enabled:
-      try:
+    try:
+      sm.update(0)
+      outside = out_of_car(sm, now, last_panda)
+      if enabled:
         if det.update(now, *read_accel(sensor)):
           cloudlog.event("shake_calibd: shaken, calibration reset")
           reset_calibration(params)
-      except Exception as e:
-        cloudlog.warning(f"shake_calibd: {e}")
-        time.sleep(1.0)
+          hint.shown, last_reset = False, now
+        hint.update(now, det.dev >= MOVE_G, outside, now - last_reset < COOLDOWN_S)
+      elif hint.shown:
+        hint.update(now, False, False, False)
+    except Exception as e:
+      cloudlog.warning(f"shake_calibd: {e}")
+      time.sleep(1.0)
     time.sleep(1.0 / RATE_HZ)
 
 
