@@ -3,8 +3,8 @@
 -> Device -> reset calibration, and shows a message on the home screen.
 
 Out of the car (on a wall socket: no harness), the slightest movement, like picking it up, first shows a hint to
-shake it; a shake then replaces it with the reset message. Without a shake the hint goes after HINT_S, and movement
-no longer brings it back until the comma has been in the car again (a shake still resets calibration).
+shake it; a shake then replaces it with the reset message. Otherwise the hint stays until the comma is back in the
+car; movement isn't watched for it after it comes up.
 
 Runs only offroad (sensord owns the IMU onroad): reads the accelerometer itself at ~50 Hz over I2C. A shake is
 SHAKE_PEAKS swings of at least SHAKE_G away from the slow average (gravity) within SHAKE_WINDOW_S: a door slam or someone getting in
@@ -29,7 +29,6 @@ MOVE_G = 0.12  # g from the slow average: picked up (resting: noise, a fan, a bu
 MOVE_N = 4  # ... in this many readings ...
 MOVE_WINDOW_S = 0.5  # ... within this long
 SETTLE_S = 3.0  # s after starting before anything counts (the sensor and the slow average settle)
-HINT_S = 1.5  # s the hint stays if no shake follows
 OUT_OF_CAR_S = 5.0  # s without a panda's state, or with no harness connected: on a wall socket
 RATE_HZ = 50.0
 ALERT = "Offroad_CalibrationReset"
@@ -100,20 +99,23 @@ def reset_calibration(params: Params) -> None:
 
 
 class Hint:
-  """The out-of-the-car hint: shown once on the first pick-up for HINT_S (a shake replaces it with the reset
-  message), then movement is no longer watched for it until the comma has been back in the car. Never in the car."""
+  """The out-of-the-car hint: comes up on the first pick-up and stays until the comma is back in the car (or a shake
+  replaces it with the reset message); movement isn't watched for it after that, until it has been in the car. Never
+  in the car."""
   def __init__(self, show=_alert):
     self._show = show
     self.shown = False
-    self._shown_at = -1e9
+    self._on = False
     self._armed = True
 
   def update(self, t: float, moved: bool, out_of_car: bool, just_reset: bool) -> None:
     if not out_of_car:
-      self._armed = True  # in the car: the next time out of it, the hint can show again
-    elif moved and self._armed and not just_reset and not self.shown:
-      self._shown_at, self._armed = t, False
-    want = out_of_car and not just_reset and t - self._shown_at < HINT_S
+      self._armed, self._on = True, False  # in the car: gone; the next time out of it, it can come up again
+    elif just_reset:
+      self._on = False  # shaken: the reset message replaces it
+    elif moved and self._armed:
+      self._on, self._armed = True, False
+    want = self._on
     if want != self.shown:
       self._show(HINT, want)
       self.shown = want
