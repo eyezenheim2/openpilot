@@ -5,6 +5,10 @@
 Out of the car (on a wall socket: no harness), the slightest movement, like picking it up, first shows a hint to
 shake it; a shake then replaces it with the reset message. The hint goes after HINT_S without movement.
 
+Bookmarks first: with bookmarked drives whose full logs aren't up yet (system/loggerd/bookmarks.py), out of the car
+the hint is "Shake to send bookmarks" instead, and the first shake asks the uploader to send them (not a calibration
+reset). From then on shakes reset calibration again; "Sending bookmarks" stays up until they're all sent.
+
 Runs only offroad (sensord owns the IMU onroad): reads the accelerometer itself at ~50 Hz over I2C. A shake is
 SHAKE_PEAKS swings of at least SHAKE_G away from the slow average (gravity) within SHAKE_WINDOW_S: a door slam or someone getting in
 rings once or twice and stays well under it. Turn it off with the ShakeCalibReset setting (Settings -> Developer).
@@ -32,6 +36,9 @@ OUT_OF_CAR_S = 5.0  # s without a panda's state, or with no harness connected: o
 RATE_HZ = 50.0
 ALERT = "Offroad_CalibrationReset"
 HINT = "Offroad_ShakeToRecalibrate"
+HINT_BOOKMARKS = "Offroad_ShakeToSendBookmarks"
+SENDING = "Offroad_BookmarksSending"
+BOOKMARKS_EVERY_S = 5.0  # how often the bookmarks waiting are counted
 SETTING = "ShakeCalibReset"
 RESET_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as the settings button
 
@@ -84,9 +91,9 @@ class ShakeDetector:
     return False
 
 
-def _alert(key: str, show: bool) -> None:
+def _alert(key: str, show: bool, extra: str | None = None) -> None:
   from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
-  set_offroad_alert(key, show)
+  set_offroad_alert(key, show, extra)
 
 
 def reset_calibration(params: Params) -> None:
@@ -98,19 +105,69 @@ def reset_calibration(params: Params) -> None:
 
 
 class Hint:
-  """The out-of-the-car hint: shown on movement, gone HINT_S after the last one, or when it's back in the car."""
+  """The out-of-the-car hint: shown on movement, gone HINT_S after the last one, or when it's back in the car. key: which
+  hint (to recalibrate, or to send bookmarks with extra = how many)."""
   def __init__(self, show=_alert):
     self._show = show
     self.shown = False
+    self.key: str | None = None
+    self._extra: str | None = None
     self._last_move = -1e9
 
-  def update(self, t: float, moved: bool, out_of_car: bool, just_reset: bool) -> None:
+  def update(self, t: float, moved: bool, out_of_car: bool, just_reset: bool, key: str = HINT,
+             extra: str | None = None) -> None:
     if moved:
       self._last_move = t
     want = out_of_car and not just_reset and t - self._last_move < HINT_S
-    if want != self.shown:
-      self._show(HINT, want)
-      self.shown = want
+    if self.shown and (not want or key != self.key):
+      self._show(self.key, False)
+      self.shown = False
+    if want and (not self.shown or extra != self._extra):
+      self._show(key, True, extra) if extra is not None else self._show(key, True)
+      self.shown, self.key, self._extra = True, key, extra
+
+  def hide(self) -> None:
+    if self.shown:
+      self._show(self.key, False)
+    self.shown = False
+
+
+class Bookmarks:
+  """Bookmarks waiting to go up, and the shake that sends them (see the top)."""
+  def __init__(self, params, pending=None, show=_alert):
+    from openpilot.system.loggerd import bookmarks
+    self._bm = bookmarks
+    self._params = params
+    self._pending = pending or bookmarks.pending
+    self._show = show
+    self.waiting: list[str] = []
+    self.sending = False
+    self._shown_sending: str | None = None
+    self._checked = -1e9
+
+  def update(self, t: float) -> None:
+    if t - self._checked < BOOKMARKS_EVERY_S:
+      return
+    self._checked = t
+    self.waiting = self._pending()
+    self.sending = self._params.get_bool(self._bm.SEND_PARAM)
+    if self.sending and not self.waiting:  # all up: back to calibration
+      self._params.put_bool(self._bm.SEND_PARAM, False)
+      self.sending = False
+    left = str(len(self.waiting)) if self.sending else None
+    if left != self._shown_sending:
+      self._show(SENDING, left is not None, left) if left is not None else self._show(SENDING, False)
+      self._shown_sending = left
+
+  @property
+  def to_send(self) -> bool:
+    """A shake now would send them (they're waiting and not asked for yet)."""
+    return bool(self.waiting) and not self.sending
+
+  def send(self, t: float) -> None:
+    self._params.put_bool(self._bm.SEND_PARAM, True)
+    self._checked = -1e9
+    self.update(t)
 
 
 def out_of_car(sm, now: float, last_panda: list[float]) -> bool:
@@ -139,7 +196,7 @@ def main() -> None:
     return
   import openpilot.cereal.messaging as messaging
   sm = messaging.SubMaster(['pandaStates'])
-  det, hint = ShakeDetector(), Hint()
+  det, hint, marks = ShakeDetector(), Hint(), Bookmarks(params)
   checked, enabled, outside = -1e9, True, False
   last_panda, last_reset = [time.monotonic()], -1e9
   while True:
@@ -149,14 +206,23 @@ def main() -> None:
     try:
       sm.update(0)
       outside = out_of_car(sm, now, last_panda)
+      marks.update(now)
       if enabled:
         if det.update(now, *read_accel(sensor)):
-          cloudlog.event("shake_calibd: shaken, calibration reset")
-          reset_calibration(params)
-          hint.shown, last_reset = False, now
-        hint.update(now, det.moved, outside, now - last_reset < COOLDOWN_S)
+          if outside and marks.to_send:  # bookmarks first: this shake sends them
+            cloudlog.event("shake_calibd: shaken, sending bookmarks", n=len(marks.waiting))
+            hint.hide()
+            marks.send(now)
+          else:
+            cloudlog.event("shake_calibd: shaken, calibration reset")
+            hint.hide()
+            reset_calibration(params)
+          last_reset = now
+        bm = outside and marks.to_send
+        hint.update(now, det.moved, outside, now - last_reset < COOLDOWN_S, HINT_BOOKMARKS if bm else HINT,
+                    str(len(marks.waiting)) if bm else None)
       elif hint.shown:
-        hint.update(now, False, False, False)
+        hint.hide()
     except Exception as e:
       cloudlog.warning(f"shake_calibd: {e}")
       time.sleep(1.0)

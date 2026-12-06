@@ -356,6 +356,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShakeCalibReset", {PERSISTENT | BACKUP, BOOL, "1"}},  // shake_calibd: shaking the comma with the car off resets calibration
     {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    {"Offroad_ShakeToSendBookmarks", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    {"Offroad_BookmarksSending", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    {"BookmarksSend", {PERSISTENT, BOOL, "0"}},  // a shake asked for the bookmarked rlogs (bookmarks.py); cleared when all are up
     {"DashcamRedoFromDay", {PERSISTENT, INT, "2"}},  // sunnylink "redo qcamera": from 1 today, 2 yesterday, ... 7 six days ago
     {"DashcamRedoFromTime", {PERSISTENT, INT, "42"}},  // ... at this half hour (0 = 12:00 AM, 1 = 12:30 AM, ... 47 = 11:30 PM)
     {"DashcamRedoToDay", {PERSISTENT, INT, "0"}},  // to 0 now, 1 today, 2 yesterday, ...

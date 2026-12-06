@@ -23,3 +23,18 @@ def test_the_first_segment_has_nothing_before_it(tmp_path):
   root = tmp_path / 'realdata'
   (root / '000000c1--def--0').mkdir(parents=True)
   assert bookmarks.mark_current(str(root)) == ['000000c1--def--0']
+
+
+def test_pending_is_bookmarked_full_logs_not_up_yet(tmp_path):
+  import pytest
+  root = tmp_path / 'realdata'
+  (root / '000000c2--ghi--3').mkdir(parents=True)
+  rlog = root / '000000c2--ghi--3' / 'rlog.zst'
+  rlog.write_bytes(b'log')
+  bookmarks.mark_current(str(root))
+  assert bookmarks.pending(str(root)) == ['000000c2--ghi--3']
+  try:
+    os.setxattr(rlog, bookmarks.UPLOAD_ATTR_NAME, bookmarks.UPLOAD_ATTR_VALUE)  # the uploader sent it
+  except OSError:
+    pytest.skip("no xattrs here")
+  assert bookmarks.pending(str(root)) == []

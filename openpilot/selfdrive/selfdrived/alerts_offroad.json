@@ -32,6 +32,14 @@
     "text": "Calibration reset. Recalibrating starts onroad: drive normally for a few minutes before openpilot can engage.",
     "severity": -1
   },
+  "Offroad_ShakeToSendBookmarks": {
+    "text": "Shake to send bookmarks: %1 bookmarked moments to send to comma connect.",
+    "severity": -1
+  },
+  "Offroad_BookmarksSending": {
+    "text": "Sending bookmarks to comma connect: %1 to go. Shaking resets calibration now.",
+    "severity": -1
+  },
   "Offroad_ShakeToRecalibrate": {
     "text": "Shake to recalibrate: give the comma a few firm shakes to reset its calibration.",
     "severity": -1
