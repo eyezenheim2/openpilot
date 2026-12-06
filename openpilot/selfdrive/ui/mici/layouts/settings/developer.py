@@ -221,6 +221,10 @@ class DeveloperLayoutMici(NavScroller):
                                            "videos of that time are deleted on the comma; Google Drive's copies are " +
                                            "replaced as the new ones upload.")
     self._redo_btn.set_click_callback(redo_click)
+    self._shake_toggle = BigParamControl("shake to recalibrate", "ShakeCalibReset",
+                                         description="With the car off, shake the comma by hand (a few firm shakes) to " +
+                                                     "reset its calibration, like Device -> reset calibration. The home " +
+                                                     "screen says so; it recalibrates on the next drive.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Records the cabin's sound from a separate USB mic on the hub " +
                                                    "onto the front camera's videos (HD, low-res and the Google " +
@@ -272,6 +276,7 @@ class DeveloperLayoutMici(NavScroller):
       self._share_potholes_toggle,
       self._small_toggle,
       self._redo_btn,
+      self._shake_toggle,
       self._mic_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,

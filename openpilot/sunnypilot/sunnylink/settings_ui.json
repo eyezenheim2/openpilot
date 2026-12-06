@@ -2505,6 +2505,12 @@
               ]
             },
             {
+              "key": "ShakeCalibReset",
+              "widget": "toggle",
+              "title": "Shake to Recalibrate",
+              "description": "With the car off, a few firm shakes of the comma by hand reset its calibration (like Device -> Reset Calibration), and the home screen says so. It recalibrates on the next drive: drive normally for a few minutes before openpilot can engage."
+            },
+            {
               "key": "BlindspotMic",
               "widget": "toggle",
               "title": "Dashcam Mic",
