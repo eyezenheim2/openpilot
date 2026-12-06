@@ -7,7 +7,7 @@ biggest of 1920x1080 (~9 GB/hour), 1280x720 (~4 GB/hour) and 640x480 (~1.3 GB/ho
 time, or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour, in Frames/<Camera>/).
 They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel has no exFAT),
 mounted at /data/media/0/dashcam_card, kept until the card is 90% full; without one, to /data/media/0/dashcam (down
-to 15 GB free). The oldest minutes go first. The folders (dashcam.py; more in DASHCAM.md):
+to 10 GB free). The oldest minutes go first. The folders (dashcam.py; more in DASHCAM.md):
 
 ```
 HD/Front/2026-12-04_08-39-39_front.mp4              each minute in HD (the camera's own JPEGs, in an .mp4)

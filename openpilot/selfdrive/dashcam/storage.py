@@ -17,8 +17,9 @@ DATA_DIR = Path('/data/dashcam')  # the dashcam's own files outside the videos: 
 OLD_DATA_DIR = Path('/data/blindspot')  # its name before: moved over once (move_old_data)
 # the comma's own storage: the dashcam may use it down to this much free space (the oldest drives go first). It was a
 # 2 GB cap, which deleted a whole 45-minute three-camera drive (~15 GB) as soon as the next recording started.
-# Above openpilot's own deleter (which frees its drive logs below ~10% / 5 GB), so the two don't fight.
-INTERNAL_MIN_FREE = 15 * 1024 ** 3
+# Was 15 GB; 10 GB gives HD ~5 GB more. Still above openpilot's own deleter (which frees its drive logs below 10% of
+# /data, ~9 GB on an 89 GB drive, or 5 GB), so the dashcam trims its own videos before openpilot deletes drive logs.
+INTERNAL_MIN_FREE = 10 * 1024 ** 3
 CARD_FILL = 0.90  # keep 10% of the card free
 SYS_BLOCK = Path('/sys/block')
 

@@ -122,13 +122,14 @@ def drops_label(status: dict | None) -> str | None:
 
 
 def storage_tag(status: dict | None) -> tuple[str, bool] | None:
-  """(text, warn) beside the icon: "SD" when recording to the card; "FULL" (warn) when the oldest recordings are
-  being deleted to make room. None: internal storage with room to spare."""
+  """(text, warn) beside the icon: "SD" when recording to the card, "SD FULL" (warn) when the card's oldest recordings
+  are being deleted to make room. None on the comma's own storage: at its cap it just loops (oldest minutes go), which
+  is normal for a dashcam, not an error, so no tag."""
   status = status or {}
   card, full = status.get('storage') == 'card', bool(status.get('full'))
   if card:
     return ("SD FULL", True) if full else ("SD", False)
-  return ("FULL", True) if full else None
+  return None
 
 
 def camera_polygons(x: float, y: float, h: float) -> list[np.ndarray]:

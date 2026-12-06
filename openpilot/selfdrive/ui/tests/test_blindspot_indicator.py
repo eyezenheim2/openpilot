@@ -60,4 +60,4 @@ def test_storage_tag():
   assert storage_tag({'storage': 'internal'}) is None
   assert storage_tag({'storage': 'card'}) == ("SD", False)
   assert storage_tag({'storage': 'card', 'full': True}) == ("SD FULL", True)
-  assert storage_tag({'storage': 'internal', 'full': True}) == ("FULL", True)
+  assert storage_tag({'storage': 'internal', 'full': True}) is None  # looping on the comma: no tag

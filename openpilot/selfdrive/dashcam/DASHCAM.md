@@ -22,7 +22,7 @@ acceleration; the time and segment along the top. That re-encodes the small vide
 5 minutes, low priority, waiting while the comma is above 80 °C). Only drives from when this was first turned on are sent, and none older than a week (a mark from a wrong clock). To remake a time range, pick it in the developer settings ("redo qcamera").
 
 The qcamera videos are made and kept only on the comma, in /data/media/0/dashcam/qcamera (never on the card); the
-oldest go first when it's under 15 GB free. The newest drive is made first, one video at a time while driving, so
+oldest go first when it's under 10 GB free. The newest drive is made first, one video at a time while driving, so
 older drives never hold up the one just made; at park, after the card is put away, as many as fit in five minutes,
 the rest afterwards. openpilot starts a new route when it restarts (an update, a reboot); minutes less than 150 s
 apart are joined across routes, so a restart mid-drive doesn't leave short videos. A video cut off partway (`.part`)
@@ -33,7 +33,7 @@ after a reboot, when the comma's clock can be weeks off until GPS or the interne
 being recorded is a hidden working file in its HD folder, named once the time is known.
 
 An Upload video is five minutes in a row; a stop longer than 90 s, or the end of the drive, ends one early. When the
-card is 90% full (the comma: 15 GB free), the oldest minutes are deleted first.
+card is 90% full (the comma: 10 GB free), the oldest minutes are deleted first.
 
 ## In Google Drive
 
