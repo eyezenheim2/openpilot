@@ -144,3 +144,16 @@ def test_mic_file_kept_while_a_minute_still_needs_it(tmp_path):
   assert audio.done_with(front, now) == []
   works[0].unlink()
   assert audio.done_with(front, now) == [p]
+
+
+def test_arecord_lets_go_when_micd_is_waiting_for_the_usb_mic(tmp_path, monkeypatch):
+  """arecord started first (sentry) holds the USB-C mic, so micd can't open it and writes 'usb-wait': that alone must
+  make arecord let go, or Stella never hears anything."""
+  src = tmp_path / 'micd_source'
+  real_path = audio.Path
+  monkeypatch.setattr(audio, 'Path', lambda p: src if p == '/dev/shm/micd_source' else real_path(p))
+  m = audio.Mic(find=lambda: {})
+  src.write_text('off')
+  assert not m.micd_alive(0.0)
+  src.write_text('usb-wait')
+  assert m.micd_alive(0.0)
