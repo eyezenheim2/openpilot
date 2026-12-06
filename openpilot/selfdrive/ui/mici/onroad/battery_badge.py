@@ -8,7 +8,9 @@ charging isn't keeping up, and a low one at a stop (engine off, before the comma
   green   12.4 V and up   fine
   orange  12.0-12.4 V     low
   red     below 12.0 V    weak / not charging
-Hidden when the "car battery icon" toggle (ShowBatteryBadge) is off. Only drawn with a sane reading (between 6 and
+Hidden when the "car battery icon" toggle (ShowBatteryBadge) is off. A tap on the top right corner of the driving
+view (the temperature and the battery's spot, tap_rect) shows it, and the next tap there hides it again: it flips
+the same toggle, so the settings and sunnylink follow. Only drawn with a sane reading (between 6 and
 20 V), so it never shows garbage before the panda is up.
 Draws only rectangles: raylib_nb has no draw_triangle (calling it crashed the UI, see net_badge.py)."""
 import raylib_nb as rl
@@ -46,6 +48,13 @@ class BatteryBadge(Widget):
     self._param_checked = -10.0
     self.right: float | None = None  # where the temperature starts (None: the screen's right edge)
     self.left: float | None = None  # where it ends, for the Wi-Fi and upload icons drawn left of it
+    self.tap_rect: rl.Rectangle | None = None  # the top right corner a tap shows or hides it in (set while drawn)
+
+  def toggle(self) -> None:
+    """A tap on the corner: show it if hidden, hide it if shown, right away (not after the once-a-second read)."""
+    self._shown = not self._shown
+    self._param_checked = rl.get_time()
+    ui_state.params.put_bool("ShowBatteryBadge", self._shown)
 
   def _render(self, content: rl.Rectangle) -> None:
     self.left = self.right
@@ -53,6 +62,10 @@ class BatteryBadge(Widget):
     if now - self._param_checked > 1.0:
       self._param_checked = now
       self._shown = ui_state.params.get_bool("ShowBatteryBadge")
+    # the tap zone: from a little left of where the battery sits to the screen's right edge, top strip
+    edge = content.x + content.width
+    tap_left = (self.right if self.right is not None else edge) - GAP - 38 - 30
+    self.tap_rect = rl.Rectangle(tap_left, content.y, edge - tap_left, 80)
     v = battery_volts(ui_state.sm)
     if not self._shown or v is None:
       return
