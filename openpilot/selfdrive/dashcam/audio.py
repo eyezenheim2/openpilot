@@ -134,11 +134,15 @@ class Mic:
     self._micd_seen = -1e9
 
   def _micd_alive(self, now: float) -> bool:
-    """micd has the USB-C mic (Stella on, the car on) and its raw audio is arriving."""
+    """micd has the USB-C mic (Stella on, the car on) and its raw audio is arriving, or micd wants it and is waiting
+    for arecord to let go ('usb-wait'): then arecord stops and the sound comes from micd once it has the mic."""
     try:
-      if Path('/dev/shm/micd_source').read_text().strip() != 'usb':
-        return False
+      source = Path('/dev/shm/micd_source').read_text().strip()
     except OSError:
+      return False
+    if source == 'usb-wait':
+      return True
+    if source != 'usb':
       return False
     try:
       import openpilot.cereal.messaging as messaging

@@ -4,7 +4,7 @@
 Stella is the external mic: with the Stella toggle on and the USB-C mic plugged in, micd uses it; otherwise the comma's
 built-in mic only if its own setting (BuiltinMic) is on, which it isn't by default; otherwise no mic at all. Toggles
 and plugging in or out switch over within a few seconds. Which one is in use: /dev/shm/micd_source ("usb" / "int" /
-"off"). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
+"off", or "usb-wait": wanted but busy, so the dashcam's arecord lets go of it). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
 """
 import re
 import time
@@ -190,7 +190,9 @@ class Mic:
         stream = self.get_stream(sd, want)
       except Exception as e:  # the USB mic busy (the dashcam's arecord letting go of it) or gone: try again shortly
         cloudlog.warning(f"micd: {want} mic didn't open: {e}")
-        _write_source('off')
+        # 'usb-wait' tells the dashcam micd wants the USB-C mic, so its arecord lets go of it (a capture device opens
+        # only once: without this, an arecord started first, e.g. in sentry, kept the mic and Stella never heard anything)
+        _write_source('usb-wait' if want == 'usb' else 'off')
         time.sleep(USB_RETRY_S if want == 'usb' else CHECK_S)
         continue
       with stream:

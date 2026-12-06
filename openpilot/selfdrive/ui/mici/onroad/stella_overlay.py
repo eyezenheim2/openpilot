@@ -98,7 +98,8 @@ class StellaOverlay(Widget):
   def _chip(self, rect: rl.Rectangle, s: dict, now: float) -> None:
     plugged = s.get("mic") == "usb"
     ready = s.get("ready") and plugged
-    label = "Stella" if ready else "Stella: setup" if plugged else "Stella: plug in the mic"
+    waiting = s.get("mic") == "usb-wait"  # plugged in, micd waiting for the mic to be free
+    label = "Stella" if ready else "Stella: setup" if plugged else "Stella: mic busy" if waiting else "Stella: plug in the mic"
     tag = "USB" if plugged else ""
     size, h = 22, 34
     w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
