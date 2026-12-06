@@ -9,6 +9,9 @@ the LowRes minutes, sound included. The .raw files are deleted once their minute
 
 Which mic: a separate USB microphone. Never a recording camera's own: taking a webcam's sound starved its video (the
 cameras kept dropping), so the cameras' mics are left alone.
+While the car is on, micd owns the USB-C mic (it comes first there, for Stella and the logs), and a capture device
+can't be opened twice: then the sound is taken from micd's raw audio (rawAudioData, 16 kHz, the same samples) into
+the same .raw files. arecord only runs while micd doesn't (sentry, the car off).
 In California, recording a conversation generally needs everyone's consent: tell passengers, or turn it off.
 """
 import os
@@ -81,17 +84,66 @@ def stop(proc: subprocess.Popen | None) -> None:
     proc.kill()
 
 
-class Mic:
-  """The recorder's mic: started with a recording, restarted if arecord stops (once with sudo), stopped with it."""
-  RETRY_S = 10.0
+class MsgRecorder:
+  """Writes micd's raw audio (rawAudioData) to a .raw file, like arecord would; poll()/terminate()/wait() as a Popen."""
+  def __init__(self, out: Path):
+    import threading
+    self.out = out
+    self._stop = threading.Event()
+    self._t = threading.Thread(target=self._run, daemon=True)
+    self._t.start()
 
-  def __init__(self, find=None):
+  def _run(self) -> None:
+    try:
+      import openpilot.cereal.messaging as messaging
+      sock = messaging.sub_sock('rawAudioData', timeout=200)
+      with open(self.out, 'ab') as f:
+        while not self._stop.is_set():
+          for m in messaging.drain_sock(sock, wait_for_one=True):
+            f.write(bytes(m.rawAudioData.data))
+          f.flush()
+    except Exception:
+      pass
+
+  def poll(self):
+    return None if self._t.is_alive() else 0
+
+  def terminate(self) -> None:
+    self._stop.set()
+
+  def wait(self, timeout=None):
+    self._t.join(timeout)
+    return 0
+
+
+class Mic:
+  """The recorder's mic: started with a recording, restarted if arecord stops (once with sudo), stopped with it.
+  While micd runs (the car on) the sound comes from micd's raw audio instead (MsgRecorder), never arecord too."""
+  RETRY_S = 10.0
+  MICD_FRESH_S = 2.0
+
+  def __init__(self, find=None, micd_alive=None):
     self.proc: subprocess.Popen | None = None
     self.dir: Path | None = None
     self.next_try = 0.0
     self.sudo = False
     self.card: int | None = None
     self.find = find or mics
+    self.micd_alive = micd_alive or self._micd_alive
+    self._probe = None
+    self._micd_seen = -1e9
+
+  def _micd_alive(self, now: float) -> bool:
+    """micd's raw audio arriving (the car on): it has the USB-C mic."""
+    try:
+      import openpilot.cereal.messaging as messaging
+      if self._probe is None:
+        self._probe = messaging.sub_sock('rawAudioData', conflate=True, timeout=0)
+      if messaging.recv_one_or_none(self._probe) is not None:
+        self._micd_seen = now
+    except Exception:
+      return False
+    return now - self._micd_seen < self.MICD_FRESH_S
 
   def update(self, d: Path | None, on: bool, cam_ports, boot: str, now: float) -> None:
     """d: the front camera's HD folder while recording, else None. now: time.monotonic()."""
@@ -101,8 +153,13 @@ class Mic:
     if d != self.dir:
       self.close()
       self.dir = d
+    micd = self.micd_alive(now)
     if self.proc is not None and self.proc.poll() is None:
-      return
+      if micd != isinstance(self.proc, MsgRecorder):  # micd came or went: switch over
+        stop(self.proc)
+        self.proc, self.next_try = None, 0.0
+      else:
+        return
     if self.proc is not None and not self.sudo:
       self.sudo = True  # it stopped: maybe /dev/snd isn't ours, try once with sudo
       self.next_try = 0.0
@@ -113,7 +170,10 @@ class Mic:
     self.card = pick(self.find(), cam_ports)
     if self.card is not None:
       d.mkdir(parents=True, exist_ok=True)
-      self.proc = start(mic_path(d, boot, time.monotonic()), self.card, self.sudo)
+      if micd:
+        self.proc = MsgRecorder(mic_path(d, boot, time.monotonic()))
+      else:
+        self.proc = start(mic_path(d, boot, time.monotonic()), self.card, self.sudo)
 
   @property
   def recording(self) -> bool:

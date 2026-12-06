@@ -1,0 +1,160 @@
+"""Stella on the driving screen (selfdrive/stella/STELLA.md), from the state stellad writes to /dev/shm/stella.json:
+
+  REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
+  chip      "Stella" with the mic in use (USB / INT) at the bottom right while she's on; it glows while she listens
+            after her name, and reads "Stella: setup" until the recognizer is installed
+  caption   her answer, at the bottom (her name in yellow), for a few seconds
+  prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
+  warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
+
+The file is read at most five times a second; a state older than 2 s (stellad stopped) shows nothing.
+"""
+import json
+import math
+import time
+
+import raylib_nb as rl
+
+from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+
+STATE_PATH = '/dev/shm/stella.json'
+READ_S = 0.2
+STALE_S = 2.0
+RED = rl.Color(255, 45, 45, 255)
+YELLOW = rl.Color(255, 214, 0, 255)
+GREEN = rl.Color(60, 220, 110, 255)
+GREY = rl.Color(150, 150, 150, 255)
+BLUE = rl.Color(54, 149, 255, 255)
+WHITE = rl.Color(255, 255, 255, 255)
+BACK = rl.Color(15, 15, 18, 205)
+PROMPT_S = 5.0
+
+
+def rec_time(since: float | None, now: float) -> str:
+  if since is None:
+    return ""
+  s = max(0, int(now - since))
+  return f"{s // 60}:{s % 60:02d}"
+
+
+class StellaOverlay(Widget):
+  def __init__(self):
+    super().__init__()
+    self._state: dict = {}
+    self._read_at = 0.0
+
+  def _read(self) -> None:
+    now = time.monotonic()
+    if now - self._read_at < READ_S:
+      return
+    self._read_at = now
+    try:
+      with open(STATE_PATH) as f:
+        s = json.load(f)
+      self._state = s if now - float(s.get("t", 0)) < STALE_S else {}
+    except (OSError, ValueError, TypeError):
+      self._state = {}
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    self._read()
+    s = self._state
+    if not s or not s.get("on"):
+      return
+    now = time.monotonic()
+    if s.get("rec"):
+      self._rec(rect, rec_time(s.get("rec_since"), now), now)
+    self._chip(rect, s, now)
+    if s.get("caption"):
+      self._caption(rect, s["caption"])
+    if s.get("prompt"):
+      self._prompt(rect, s["prompt"])
+    if s.get("warn"):
+      self._warning(rect, s["warn"])
+
+  # ---------------------------------------------------------------- pieces
+  @staticmethod
+  def _text_w(text: str, size: int, weight=FontWeight.BOLD) -> float:
+    return measure_text_cached(gui_app.font(weight), text, size, 0).x
+
+  def _rec(self, rect: rl.Rectangle, elapsed: str, now: float) -> None:
+    size, h = 30, 44
+    w = 34 + 14 + self._text_w("REC", size) + 14 + self._text_w(elapsed, 24, FontWeight.SEMI_BOLD) + 20
+    x = rect.x + rect.width * 0.30 - w / 2
+    y = rect.y + 10
+    r = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(r, 1.0, 16, BACK)
+    rl.draw_rectangle_rounded_lines_ex(r, 1.0, 16, 3, RED)
+    pulse = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(now * 2 * math.pi * 1.2))
+    cx, cy = x + 26, y + h / 2
+    rl.draw_circle(int(cx), int(cy), 16 * (0.8 + 0.4 * pulse), rl.Color(255, 45, 45, int(70 * pulse)))  # the glow
+    rl.draw_circle(int(cx), int(cy), 11, RED)
+    tx = cx + 22
+    rl.draw_text_ex(gui_app.font(FontWeight.BOLD), "REC", rl.Vector2(tx, cy - size / 2), size, 0, WHITE)
+    tx += self._text_w("REC", size) + 12
+    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), elapsed, rl.Vector2(tx, cy - 12), 24, 0, rl.Color(255, 205, 205, 255))
+
+  def _chip(self, rect: rl.Rectangle, s: dict, now: float) -> None:
+    ready = s.get("ready")
+    label = "Stella" if ready else "Stella: setup"
+    tag = {"usb": "USB", "int": "INT"}.get(s.get("mic", ""), "")
+    size, h = 22, 34
+    w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
+    x, y = rect.x + rect.width - w - 14, rect.y + rect.height - h - 12
+    r = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(r, 1.0, 16, BACK)
+    if s.get("listening"):  # after her name: she's listening
+      a = int(160 + 95 * (0.5 + 0.5 * math.sin(now * 2 * math.pi * 2)))
+      rl.draw_rectangle_rounded_lines_ex(r, 1.0, 16, 3, rl.Color(YELLOW.r, YELLOW.g, YELLOW.b, a))
+    col = WHITE if ready else GREY
+    mx, my = x + 14 + 8, y + h / 2  # a small mic
+    rl.draw_rectangle_rounded(rl.Rectangle(mx - 5, my - 11, 10, 15), 1.0, 8, col)
+    rl.draw_line_ex(rl.Vector2(mx, my + 6), rl.Vector2(mx, my + 11), 2, col)
+    tx = mx + 18
+    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), label, rl.Vector2(tx, my - size / 2), size, 0, col)
+    if tag and ready:
+      tx += self._text_w(label, size, FontWeight.SEMI_BOLD) + 10
+      tw = self._text_w(tag, 16) + 12
+      rl.draw_rectangle_rounded(rl.Rectangle(tx, my - 11, tw, 22), 0.4, 8, BLUE)
+      rl.draw_text_ex(gui_app.font(FontWeight.BOLD), tag, rl.Vector2(tx + 6, my - 8), 16, 0, WHITE)
+
+  def _caption(self, rect: rl.Rectangle, text: str) -> None:
+    size, h = 24, 40
+    name = "Stella:  "
+    w = self._text_w(name, size) + self._text_w(text, size, FontWeight.SEMI_BOLD) + 36
+    w = min(w, rect.width * 0.7)
+    x, y = rect.x + (rect.width - w) / 2, rect.y + rect.height - h - 12
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.5, 12, BACK)
+    rl.draw_text_ex(gui_app.font(FontWeight.BOLD), name, rl.Vector2(x + 18, y + (h - size) / 2), size, 0, YELLOW)
+    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), text, rl.Vector2(x + 18 + self._text_w(name, size), y + (h - size) / 2),
+                    size, 0, WHITE)
+
+  def _prompt(self, rect: rl.Rectangle, p: dict) -> None:
+    text, state = str(p.get("text", "")), p.get("state")
+    size = 28
+    w = max(self._text_w(text, size) + 48, rect.width * 0.5)
+    h = 74 if state == "wait" else 56
+    x, y = rect.x + (rect.width - w) / 2, rect.y + rect.height * 0.40 - h / 2
+    color = YELLOW if state == "wait" else GREEN if state == "done" else GREY
+    r = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(r, 0.3, 12, rl.Color(10, 10, 12, 225))
+    rl.draw_rectangle_rounded_lines_ex(r, 0.3, 12, 3, color)
+    rl.draw_text_ex(gui_app.font(FontWeight.BOLD), text, rl.Vector2(x + (w - self._text_w(text, size)) / 2, y + 12), size, 0, color)
+    if state == "wait":  # the countdown
+      frac = max(0.0, min(1.0, float(p.get("left", 0.0)) / PROMPT_S))
+      bar = rl.Rectangle(x + 24, y + h - 20, (w - 48), 8)
+      rl.draw_rectangle_rounded(bar, 1.0, 8, rl.Color(60, 60, 60, 255))
+      rl.draw_rectangle_rounded(rl.Rectangle(bar.x, bar.y, bar.width * frac, bar.height), 1.0, 8, color)
+
+  def _warning(self, rect: rl.Rectangle, text: str) -> None:
+    from openpilot.system.ui.lib.wrap_text import wrap_text
+    size = 22
+    lines = wrap_text(gui_app.font(FontWeight.SEMI_BOLD), text, size, int(rect.width * 0.86))
+    h = 16 + len(lines) * (size + 4)
+    x, w = rect.x + rect.width * 0.06, rect.width * 0.88
+    y = rect.y + 62
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.25, 12, rl.Color(120, 70, 0, 235))
+    for i, line in enumerate(lines):
+      lw = self._text_w(line, size, FontWeight.SEMI_BOLD)
+      rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), line, rl.Vector2(x + (w - lw) / 2, y + 8 + i * (size + 4)), size, 0, WHITE)

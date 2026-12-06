@@ -1,7 +1,31 @@
 # Stella: voice commands for the comma
 
 Talk to the comma Alexa-style: **"Stella, …"**. Stella does what you ask and answers in the narrator's voice.
-This is the design for version 1. Nothing is built yet.
+Version 1 is built: `stellad.py` (listening and commands), `intents.py` (what she was asked), `cabin.py`
+(the cabin recording for the overlay videos), micd (the USB-C mic first) and `selfdrive/ui/mici/onroad/stella_overlay.py`.
+
+## Setup (once, on the comma, while it's online)
+
+```bash
+pip install vosk
+mkdir -p /data/stella && cd /data/stella
+curl -LO https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip && unzip -q vosk-model-small-en-us-0.15.zip && rm vosk-model-small-en-us-0.15.zip
+cd /data/openpilot && python3 -m openpilot.selfdrive.stella.stellad check
+```
+`check` says whether the model is there and whether it knows all of Stella's words (her name included). Then reboot.
+Until the setup is done her chip reads **"Stella: setup"** and nothing listens.
+
+## What version 1 does and doesn't do yet
+- **Does:** everything in sections 3–5 except the "maybe later" ones; the chip (USB / INT), her captions, the big REC with
+  its timer, the hold-the-wheel prompt with its countdown, the recording warning once, the Stella toggle (Settings →
+  Device, and sunnylink), the cabin's sound in the overlay videos, and the USB-C mic first in micd.
+- **Her voice:** lines that have narrator clips are spoken ("Experimental mode on.", "Chill mode.", "Closer follow.",
+  "Farther follow.", steer ratio numbers like "16 point 1"); the others are a chime plus her caption on screen, until
+  the clip maker makes the new lines (section 7).
+- **Not yet:** voice A–D, "how's the drive?", debug and camera-view commands, the small REC dot on the home screen.
+- **The dashcam's mic:** with the car on, micd has the USB-C mic, so the front camera's videos take their sound from
+  micd (the same samples) instead of their own `arecord`; with the car off (sentry) `arecord` as before.
+- **Hands on the wheel** is read from the car's "steering pressed": a light turning force, as when nudging the wheel.
 
 ---
 

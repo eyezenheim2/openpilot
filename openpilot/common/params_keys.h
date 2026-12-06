@@ -357,6 +357,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"DashcamQcamRedo", {PERSISTENT, STRING, ""}},
     {"ShakeCalibReset", {PERSISTENT | BACKUP, BOOL, "1"}},  // shake_calibd: shaking the comma with the car off resets calibration
+    {"StellaEnabled", {PERSISTENT | BACKUP, BOOL, "1"}},  // stellad: "Stella, …" voice commands (selfdrive/stella/STELLA.md)
     {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"DashcamRedoFromDay", {PERSISTENT, INT, "2"}},  // sunnylink "redo qcamera": from 1 today, 2 yesterday, ... 7 six days ago

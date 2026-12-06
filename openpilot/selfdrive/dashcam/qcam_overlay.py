@@ -757,8 +757,16 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   timing = {} if timing is None else timing  # seconds drawing and encoding, for the log
   tmp = out.with_name(out.name + '.part')
   o = av.open(str(tmp), 'w', format='mp4', options={'movflags': '+faststart'})
-  # the narrator's voice: its own sound track, if it said anything in these minutes (the stream must exist up front)
+  # the narrator's voice: its own sound track, if it said anything in these minutes (the stream must exist up front);
+  # with the cabin's sound under it for the minutes Stella was told to record (selfdrive/stella/cabin.py)
   said = any(tr is not None and tr.speech for _, tr in parts)
+  try:
+    from openpilot.selfdrive.stella import cabin as stella_cabin
+    with_cabin = stella_cabin.has_cabin([(0, tr.frame_times, None) for _, tr in parts if tr is not None])
+  except Exception:
+    stella_cabin, with_cabin = None, False
+  said = said or with_cabin
+  cabin_parts: list = []
   # the time of day from GPS: a minute without a fix of its own takes one from its route's other minutes (same boot,
   # same monotonic clock), so the clock is right from the first frame, before the comma's own clock was set
   route_gps = {tr.name.rpartition('--')[0]: tr.gps_offset for _, tr in parts if tr is not None and tr.gps_offset is not None}
@@ -791,6 +799,8 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
         vs = i.streams.video[0]
         vs.thread_type = 'AUTO'
         start = track.frame_times[0] if track.frame_times else (track.times[0] if track.times else 0)
+        if with_cabin:
+          cabin_parts.append((base, track.frame_times, track.gps_offset))
         for at, voice, said_parts in track.speech:  # log time -> the video's time, by the frame shown then
           k = bisect.bisect_left(track.frame_times, at) if track.frame_times else int((at - start) * FPS / 1e9)
           lines.append(((base + k) / FPS, voice, said_parts))
@@ -836,6 +846,14 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
       if track_audio is None:
         import numpy as np
         track_audio = np.zeros(int(n_out / FPS * AUDIO_RATE), np.float32)  # the stream is there: silence
+      if with_cabin and stella_cabin is not None:
+        try:
+          cab = stella_cabin.cabin_track(cabin_parts, n_out / FPS, AUDIO_RATE)
+          if cab is not None:
+            n = min(len(cab), len(track_audio))
+            track_audio[:n] = np.clip(track_audio[:n] + cab[:n] * 0.8, -1.0, 1.0)  # the cabin under the narrator
+        except Exception as e:
+          timing.setdefault('skipped', []).append(f"cabin audio: {e}")
       _mux_audio(o, astream, track_audio, av)
   finally:
     o.close()

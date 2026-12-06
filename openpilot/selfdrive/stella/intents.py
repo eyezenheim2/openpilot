@@ -1,0 +1,178 @@
+"""What Stella was asked: words heard -> one command, by keywords (STELLA.md, "How talking to Stella works").
+
+Filler words don't matter, word order doesn't matter much, synonyms count. When the words don't add up to exactly one
+command (nothing matches, or "on" and "off" both said) there's no command: Stella asks again.
+"""
+from dataclasses import dataclass
+
+WAKE = "stella"
+
+ON = {"on", "start", "enable", "enabled", "begin"}
+OFF = {"off", "stop", "disable", "disabled", "kill", "end"}
+MIC = {"mic", "microphone", "mike"}
+NUMBER_WORDS = {
+  "zero": 0, "oh": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+  "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+  "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+}
+
+# every word Stella listens for (the recognizer's grammar); anything else is heard as unknown
+VOCABULARY = sorted({
+  WAKE, "hey", "okay", "please", "the", "a", "can", "you", "to", "is", "what", "whats", "what's", "it", "me", "this",
+  "my", "i'm", "im", "turn", "switch", "set", "change", "go", "back", "that's", "thats", "enough", "yes", "no", "yeah",
+  "nope", "record", "recording", "mute", "status", "experimental", "mode", "chill", "follow", "closer", "tighter",
+  "farther", "further", "more", "room", "give", "line", "assist", "rolling", "stops", "full", "match", "matching",
+  "fairy", "tale", "green", "light", "alert", "alerts", "lead", "car", "show", "hide", "battery", "quiet", "be",
+  "talk", "move", "scoot", "bit", "left", "right", "offset", "camera", "where", "am", "i", "steer", "steering",
+  "ratio", "looser", "up", "down", "range", "fixed", "learned", "point",
+} | ON | OFF | MIC | set(NUMBER_WORDS))
+
+
+@dataclass(frozen=True)
+class Command:
+  name: str
+  value: float | None = None
+  sure: bool = True  # False: a number she isn't sure of (ask "Did you say ...?")
+
+
+def _has(words: set[str], *any_of: set[str] | str) -> bool:
+  return all((w in words) if isinstance(w, str) else bool(words & w) for w in any_of)
+
+
+def _switch(words: set[str]) -> bool | None:
+  """True for on, False for off, None if neither or both."""
+  on, off = bool(words & ON), bool(words & OFF)
+  return on if on != off else None
+
+
+def parse_number(tokens: list[str]) -> float | None:
+  """'sixteen point one' -> 16.1, 'sixteen point one zero' / 'sixteen ten' -> 16.1, 'nineteen point five' -> 19.5,
+  '16.10' -> 16.1. None without one."""
+  for t in tokens:  # digits, if the recognizer wrote them as such
+    try:
+      if any(c.isdigit() for c in t):
+        return round(float(t), 2)
+    except ValueError:
+      pass
+  nums = [(i, NUMBER_WORDS[t]) for i, t in enumerate(tokens) if t in NUMBER_WORDS]
+  if not nums:
+    return None
+  i0, whole = nums[0]
+  rest = [(i, n) for i, n in nums[1:]]
+  if whole == 20 and rest and rest[0][1] < 10 and rest[0][0] == i0 + 1:  # "twenty three"
+    whole += rest[0][1]
+    rest = rest[1:]
+  if not rest:
+    return float(whole)
+  decimals = "".join(str(n) for _, n in rest)
+  try:
+    return round(whole + float("0." + decimals), 2)
+  except ValueError:
+    return None
+
+
+def parse(tokens: list[str]) -> Command | None:
+  """The command in the words heard after "Stella", or None."""
+  t = [w.lower().strip(".,?!") for w in tokens if w]
+  w = set(t)
+  sw = _switch(w)
+
+  # recording the cabin into the overlay videos (only ever started by voice)
+  if "record" in w or "recording" in w:
+    if w & MIC:
+      pass  # "turn the mic on, start recording": the mic command below
+    elif w & OFF or "enough" in w:
+      return Command("record_stop")
+    else:
+      return Command("record_start")
+  if "enough" in w and ("that's" in w or "thats" in w):
+    return Command("record_stop")
+
+  # the mic (comma connect's audio, RecordAudio)
+  if w & MIC or "mute" in w:
+    if "is" in w or "status" in w or ("what" in w or "what's" in w or "whats" in w):
+      return Command("mic_status")
+    if "mute" in w:
+      return Command("mic_off")
+    return Command("mic_on") if sw is True else Command("mic_off") if sw is False else None
+
+  # steer ratio
+  if _has(w, {"steer", "steering"}) and ("ratio" in w or w & {"tighter", "looser", "up", "down"}):
+    if "range" in w:
+      return Command("ratio_range")
+    if "fixed" in w:
+      return Command("ratio_fixed_on") if sw is True else Command("ratio_fixed_off") if sw is False else None
+    if "learned" in w:
+      return Command("ratio_fixed_off")
+    n = parse_number(t)
+    if n is not None:
+      return Command("ratio_set", n)
+    if "tighter" in w or "down" in w:
+      return Command("ratio_down")
+    if "looser" in w or "up" in w:
+      return Command("ratio_up")
+    if w & {"what", "what's", "whats", "is"}:
+      return Command("ratio_status")
+    return None
+
+  # camera offset: one cm a command (no "center")
+  if "offset" in w and w & {"what", "what's", "whats", "where", "is"} and not (w & {"left", "right"}):
+    return Command("offset_status")
+  if "where" in w and "am" in w:
+    return Command("offset_status")
+  if w & {"left", "right"} and (w & {"move", "scoot", "bit", "offset", "camera"}):
+    if "left" in w and "right" in w:
+      return None
+    return Command("offset_left") if "left" in w else Command("offset_right")
+
+  # driving
+  if "experimental" in w:
+    return Command("experimental_off") if sw is False else Command("experimental_on")
+  if "chill" in w:
+    return Command("experimental_off")
+  if "follow" in w or "room" in w or ("back" in w and "off" in w):
+    if w & {"closer", "tighter"}:
+      return Command("follow_closer")
+    if w & {"farther", "further"} or "room" in w or ("back" in w and "off" in w):
+      return Command("follow_farther")
+    return None
+  if "line" in w and "assist" in w:
+    sw = _switch(w - {"stop"})  # "stop" is part of the name here
+    return Command("stop_line_on") if sw is True else Command("stop_line_off") if sw is False else None
+  if "rolling" in w:
+    return Command("rolling_on") if sw is True else Command("rolling_off") if sw is False else None
+  if "match" in w or "matching" in w or ("fairy" in w and "tale" in w):
+    return Command("match_on") if sw is True else Command("match_off") if sw is False else None
+  if "green" in w and "light" in w:
+    return Command("green_alert_on") if sw is True else Command("green_alert_off") if sw is False else None
+  if "lead" in w and "car" in w:
+    return Command("lead_alert_on") if sw is True else Command("lead_alert_off") if sw is False else None
+
+  # screen
+  if "battery" in w:
+    if "show" in w or sw is True:
+      return Command("battery_show")
+    if "hide" in w or sw is False:
+      return Command("battery_hide")
+    return None
+
+  # Stella herself
+  if "quiet" in w:
+    return Command("voice_off")
+  if "talk" in w or (("i'm" in w or "im" in w) and "back" in w):
+    return Command("voice_on")
+  return None
+
+
+def yes_no(tokens: list[str]) -> bool | None:
+  w = {x.lower().strip(".,?!") for x in tokens}
+  yes, no = bool(w & {"yes", "yeah"}), bool(w & {"no", "nope"})
+  return yes if yes != no else None
+
+
+def after_wake(tokens: list[str]) -> list[str] | None:
+  """The words after "Stella" (an empty list if she was only called), or None if she wasn't called."""
+  low = [x.lower().strip(".,?!") for x in tokens]
+  if WAKE not in low:
+    return None
+  return tokens[low.index(WAKE) + 1:]

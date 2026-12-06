@@ -1,0 +1,57 @@
+import pytest
+
+from openpilot.selfdrive.stella.intents import Command, after_wake, parse, parse_number, yes_no
+
+
+def p(text):
+  return parse(text.split())
+
+
+@pytest.mark.parametrize("text,name", [
+  ("record", "record_start"), ("start recording", "record_start"), ("record this please", "record_start"),
+  ("stop recording", "record_stop"), ("that's enough", "record_stop"),
+  ("turn on the mic", "mic_on"), ("can you switch on the microphone please", "mic_on"), ("mic off", "mic_off"),
+  ("kill the mic", "mic_off"), ("mute", "mic_off"), ("is the mic on", "mic_status"), ("mic status", "mic_status"),
+  ("experimental mode on", "experimental_on"), ("go experimental", "experimental_on"),
+  ("experimental off", "experimental_off"), ("chill mode", "experimental_off"),
+  ("follow closer", "follow_closer"), ("tighter follow", "follow_closer"), ("give me more room", "follow_farther"),
+  ("back off", "follow_farther"), ("farther follow", "follow_farther"),
+  ("stop line assist on", "stop_line_on"), ("stop line assist off", "stop_line_off"),
+  ("rolling stops on", "rolling_on"), ("rolling stops off", "rolling_off"),
+  ("match fairy tale on", "match_on"), ("matching off", "match_off"),
+  ("green light alert on", "green_alert_on"), ("lead car alert off", "lead_alert_off"),
+  ("show the battery", "battery_show"), ("hide the battery", "battery_hide"),
+  ("be quiet", "voice_off"), ("talk to me", "voice_on"), ("i'm back", "voice_on"),
+  ("move left", "offset_left"), ("a bit right", "offset_right"), ("scoot left", "offset_left"),
+  ("what's the offset", "offset_status"), ("where am i", "offset_status"),
+  ("steering tighter", "ratio_down"), ("steering looser", "ratio_up"), ("what's the steer ratio", "ratio_status"),
+  ("what's the steer ratio range", "ratio_range"), ("fixed steer ratio on", "ratio_fixed_on"),
+  ("fixed steer ratio off", "ratio_fixed_off"), ("learned steer ratio", "ratio_fixed_off"),
+])
+def test_natural_phrases(text, name):
+  c = p(text)
+  assert c is not None and c.name == name, (text, c)
+
+
+@pytest.mark.parametrize("text,value", [
+  ("change steer ratio to sixteen point one", 16.1), ("steer ratio sixteen ten", 16.1),
+  ("set steer ratio sixteen point one zero", 16.1), ("steer ratio nineteen point five", 19.5),
+  ("steer ratio twenty three", 23.0), ("change steer ratio to 16.10", 16.1),
+])
+def test_steer_ratio_numbers(text, value):
+  assert p(text) == Command("ratio_set", value)
+
+
+def test_nonsense_or_conflicts_give_nothing():
+  assert p("the weather is nice") is None
+  assert p("mic on off") is None  # both: ask again
+  assert p("move left right") is None
+  assert p("") is None
+
+
+def test_wake_and_yes_no():
+  assert after_wake("hey Stella mic on".split()) == ["mic", "on"]
+  assert after_wake("Stella".split()) == []
+  assert after_wake("mic on".split()) is None  # no wake word: nothing
+  assert yes_no(["yes"]) is True and yes_no(["no"]) is False and yes_no(["yes", "no"]) is None
+  assert parse_number(["nothing"]) is None
