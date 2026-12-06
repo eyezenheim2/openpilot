@@ -410,3 +410,15 @@ def test_qcamera_named_by_the_gps_logged_in_the_drive_when_the_comma_s_clock_was
   close.write_bytes(b'v')
   tr.gps_offset = T0 + 3600 + 30 - 100.0  # within a minute and a half: left as it is
   assert dashcam._qcam_name_by_gps(close, [(None, tr)]) == close
+
+
+def test_the_screen_is_told_while_a_video_goes_up(tmp_path, monkeypatch):
+  import json
+  status = tmp_path / 'uploading.json'
+  monkeypatch.setattr(dashcam, 'UPLOADING_PATH', str(status))
+  d = tmp_path / 'qcamera'
+  d.mkdir()
+  (d / '2026-12-04_08-39-39_qcamera_5minute.mp4').write_bytes(b'v')
+  seen = []
+  assert dashcam.upload_waiting(tmp_path, run=lambda cmd: seen.append(json.loads(status.read_text())['file']) or 0) == 1
+  assert seen == ['2026-12-04_08-39-39_qcamera_5minute.mp4'] and not status.exists()  # up while it ran, gone after

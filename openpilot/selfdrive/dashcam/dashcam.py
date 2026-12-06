@@ -708,6 +708,25 @@ def qcam_ts_to_mp4(root: Path) -> list[Path]:
   return made
 
 
+UPLOADING_PATH = '/dev/shm/dashcam_uploading.json'  # while a video goes up to Google Drive: the screen's upload icon
+
+
+def _uploading(name: str | None, path: str | None = None) -> None:
+  """Tell the screen a video is going up (name), or that it's done (None)."""
+  path = path or UPLOADING_PATH
+  try:
+    if name is None:
+      os.unlink(path)
+      return
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, 'w') as f:
+      json.dump({'file': name, 'pid': os.getpid(), 'time': time.monotonic()}, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
 UPLOAD_CAMERAS = False  # the Front / Left / Right 5-minute videos aren't sent (and not made: MAKE_SMALL); only qcamera
 
 
@@ -745,7 +764,12 @@ def upload_waiting(root: Path, run=None) -> int | None:
   for p in todo:
     dest = f"{upload.REMOTE}:{REMOTE_FOLDER}/{p.parent.name}/{p.name}"
     cmd = [str(upload.RCLONE), 'copyto', str(p), dest, '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
-    if run(cmd):
+    _uploading(p.name)
+    try:
+      failed = run(cmd)
+    finally:
+      _uploading(None)
+    if failed:
       break
     _add_to_list(p.parent / UPLOADED, [p.name])  # kept on the card too (deleted only when it fills up)
     done += 1
