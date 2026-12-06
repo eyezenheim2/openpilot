@@ -651,7 +651,7 @@ class DriveNarrator(Widget):
     elif now - self._loaded_at >= GREETING_DELAY:
       if self._weather_on and self._weather.busy and now - self._loaded_at < GREETING_DELAY + WEATHER_WAIT:
         return
-      t = gps_clock.gps_now(GREETING_TZ)  # None until a GPS fix: the time isn't said before (not even the internet's)
+      t = gps_clock.now(GREETING_TZ)  # GPS time, or the internet's before a fix; None with neither
       if t is None and self._time_on and now - self._loaded_at < GREETING_DELAY + GPS_TIME_WAIT:
         return  # wait a little for a fix, so the greeting can have the right time
       if now < self._speaking_until + TIME_AFTER_LINE_S:  # let a line still playing finish
@@ -685,9 +685,9 @@ class DriveNarrator(Widget):
     (no recent line, no openpilot alert, after the greeting)."""
     if not (self._voice and self._time_on and (self._greeted or not self._greeting)):
       return
-    t = gps_clock.gps_now(GREETING_TZ)
+    t = gps_clock.now(GREETING_TZ)
     if t is None:
-      return  # no GPS time yet: never a wrong time
+      return  # no GPS or internet time yet: never a wrong time
     key = (t.toordinal(), t.hour, t.minute // 15)
     if key == self._time_announced or now - self._last_said_at < TIME_QUIET_S:
       return
@@ -880,7 +880,7 @@ class DriveNarrator(Widget):
         self._time_pending_since = None
       return
     self._time_pending_since = None
-    t = gps_clock.gps_now(GREETING_TZ)
+    t = gps_clock.now(GREETING_TZ)
     if t is None:
       return
     self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
