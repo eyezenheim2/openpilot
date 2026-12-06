@@ -18,10 +18,11 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
 G = 9.81
-SHAKE_G = 0.7  # g: a swing counts at this far from the slow average (gravity, however the comma is tilted)
+SHAKE_G = 0.35  # g: a swing counts at this far from the slow average (gravity, however the comma is tilted);
+                # half the old 0.7, so a gentler shake does it
 LP_S = 0.5  # s: that slow average's time constant
 SHAKE_PEAKS = 6  # swings ...
-SHAKE_WINDOW_S = 2.0  # ... within this long
+SHAKE_WINDOW_S = 1.2  # ... within this long (quick swings: a shake by hand is ~3 a second; carried while walking, slower)
 PEAK_GAP_S = 0.08  # s: one swing per peak (a peak's samples above the line count once)
 COOLDOWN_S = 30.0  # s after a reset before another
 MOVE_G = 0.12  # g from the slow average: picked up (resting: noise, a fan, a bump of the table stay under it) ...
