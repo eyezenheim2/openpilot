@@ -8,6 +8,28 @@ It works on the comma itself. Before each minute of road video (`qcamera.ts`) is
 the overlay, and comma's uploader waits for that. Nothing changes on comma's servers, so comma connect plays it like
 any other drive.
 
+## Why: it saves bandwidth
+
+Since the overlay went away, many people upload HD video (fcamera) just to render the overlay in replay. That's the
+expensive way to do it. This draws the overlay on the small qcamera video instead, so there's no HD upload.
+
+What it costs, measured on a test drive:
+
+| | Per minute | Per hour of driving |
+|---|---|---|
+| Plain qcamera | about 2.3 MB | about 138 MB |
+| qcamera with the overlay | about 2.5 MB | about 151 MB |
+| **Extra for the overlay** | **about 0.2 MB** | **about 13 MB (roughly 10%)** |
+
+What the HD way costs: openpilot records the road camera at 5 to 10 Mbps depending on the device
+(`system/loggerd/loggerd.h`), so **five minutes of HD is about 190 to 375 MB**.
+
+One five-minute HD upload costs as much as **15 to 30 hours** of the extra overlay data. If all you want is to see what
+openpilot was doing, the overlay on qcamera is much cheaper for comma's servers and for your own data plan. HD is
+still there when you need the full resolution.
+
+*The overlay sizes come from one minute of driving, so a busier drive can change them a little.*
+
 ---
 
 ## 1. Install the fork
