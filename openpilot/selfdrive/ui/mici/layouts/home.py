@@ -21,6 +21,14 @@ HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
 
 # wake animation: (start, duration, slide distance) in seconds and px
+# shake_calibd's messages, across the whole screen for CARD_S when they come up (they also stay in the alerts)
+CARD_S = 4.0
+CARDS = {
+  "Offroad_ShakeToRecalibrate": ("Shake to recalibrate", "Give the comma a few firm shakes to reset its calibration.",
+                                 rl.Color(54, 149, 255, 255)),
+  "Offroad_CalibrationReset": ("Calibration reset", "Recalibrating starts onroad. Drive normally for a few minutes.",
+                               rl.Color(51, 171, 76, 255)),
+}
 WAKE_TITLE = (0.0, 0.8, 44)
 WAKE_VERSION = (0.2, 0.8, 22)
 WAKE_ICONS_START = 0.7
@@ -175,8 +183,50 @@ class MiciHomeLayout(Widget):
 
     self._wake_pending = True  # greet on boot
     self._wake_start: float | None = None
+    self._card: tuple[str, str, rl.Color] | None = None
+    self._card_start = 0.0
+    self._cards_up: set[str] = set()
+    self._cards_checked = 0.0
+
+  def _update_cards(self):
+    now = time.monotonic()
+    if now - self._cards_checked < 0.25:
+      return
+    self._cards_checked = now
+    for key, card in CARDS.items():
+      up = ui_state.params.get(key) is not None
+      if up and key not in self._cards_up:
+        self._card, self._card_start = card, now
+        from openpilot.selfdrive.ui.ui_state import device
+        device.set_override_interactive_timeout(None)  # wake the screen for it
+      (self._cards_up.add if up else self._cards_up.discard)(key)
+
+  def _render_card(self):
+    if self._card is None:
+      return
+    t = time.monotonic() - self._card_start
+    if t > CARD_S:
+      self._card = None
+      return
+    a = min(1.0, t / 0.2, (CARD_S - t) / 0.3)
+    title, body, color = self._card
+    rl.draw_rectangle_rec(self.rect, rl.Color(0, 0, 0, int(240 * a)))
+    pad = 24
+    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(self.rect.x + 8, self.rect.y + 8, self.rect.width - 16, self.rect.height - 16),
+                                       0.12, 10, 4, rl.Color(color.r, color.g, color.b, int(255 * a)))
+    title_rect = rl.Rectangle(self.rect.x + pad, self.rect.y + self.rect.height * 0.16, self.rect.width - 2 * pad, 64)
+    gui_label(title_rect, title, 46, rl.Color(color.r, color.g, color.b, int(255 * a)), FontWeight.BOLD,
+              alignment=TextAlignment.CENTER)
+    from openpilot.system.ui.lib.wrap_text import wrap_text
+    f = gui_app.font(FontWeight.MEDIUM)
+    y = title_rect.y + 70
+    for line in wrap_text(f, body, 36, self.rect.width - 2 * pad):
+      gui_label(rl.Rectangle(self.rect.x + pad, y, self.rect.width - 2 * pad, 44), line, 36, rl.Color(255, 255, 255, int(255 * a)),
+                FontWeight.MEDIUM, alignment=TextAlignment.CENTER)
+      y += 44
 
   def _update_state(self):
+    self._update_cards()
     if self.is_pressed and not self._is_pressed_prev:
       self._mouse_down_t = time.monotonic()
     elif not self.is_pressed and self._is_pressed_prev:
@@ -320,3 +370,5 @@ class MiciHomeLayout(Widget):
         self._fade_in(rect, self._wake_progress(WAKE_ICONS_START + i * WAKE_ICON_STAGGER, WAKE_ICON_DURATION))
       if self._wake_progress(WAKE_ICONS_START + len(icons) * WAKE_ICON_STAGGER, WAKE_ICON_DURATION) >= 1.0:
         self._wake_start = None
+
+    self._render_card()  # shake_calibd's message over everything
