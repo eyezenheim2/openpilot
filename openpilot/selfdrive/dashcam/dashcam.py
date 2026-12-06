@@ -488,13 +488,15 @@ def qcam_clear_parts(root: Path) -> list[Path]:
   return gone
 
 
-def _qcam_groups(segs: list[tuple[str, Path, float]], done: set[str], now: float) -> list[list[tuple[str, Path, float]]]:
-  """openpilot's minutes (key, qcamera.ts, written up to), oldest first, into the five-minute videos: five in a row
+def _qcam_groups(segs: list[tuple[str, Path, float]], done: set[str], now: float,
+                 writing_keys: set[str] | None = None) -> list[list[tuple[str, Path, float]]]:
+  """openpilot's minutes (key, qcamera.ts, real end time), oldest first, into the five-minute videos: five in a row
   each, across openpilot's routes too (a restart mid-drive starts a new route); a gap longer than QCAM_GAP_S, or a
-  minute made already, ends one early. The minute being written waits, and so does the last group until it's over."""
+  minute made already, ends one early. The minute being written waits, and so does the last group until it's over
+  (writing_keys: the minutes still being written; None: judged by t against now)."""
   out, cur = [], []
   for i, (key, q, t) in enumerate(segs):
-    writing = i == len(segs) - 1 and now - t <= QCAM_DONE_S
+    writing = key in writing_keys if writing_keys is not None else (i == len(segs) - 1 and now - t <= QCAM_DONE_S)
     if cur and (key in done or t - cur[-1][2] > QCAM_GAP_S):
       out.append(cur)
       cur = []
@@ -534,17 +536,19 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
     since = now
   since = max(since, now - QCAM_BACKLOG_S)  # a stale mark (a wrong clock) sends two days at most
   done = _read_list(out_dir / JOINED)
-  segs = []
-  for route, rsegs in qcam_segments(realdata).items():
-    for n, q in rsegs:
-      try:
-        t = q.stat().st_mtime
-      except OSError:
-        continue
-      if t >= since:
-        segs.append((f"{route}--{n}", q, t))
-  segs.sort(key=lambda s: s[2])
-  todo = sorted(_qcam_groups(segs, done, now), key=lambda g: g[0][2], reverse=True)  # the newest first
+  # the minutes in the order they were filmed: by the route's GPS clock (segment_times), not the files' times. Minutes
+  # written before the comma's clock was set carry a wrong file time, which put them among other drives' minutes:
+  # a video jumped from the drive to a parking lot hours away, and the drive came out in short pieces.
+  times = segment_times(realdata)
+  paths = {f"{route}--{n}": q for route, rsegs in qcam_segments(realdata).items() for n, q in rsegs}
+  segs, writing = [], set()
+  for key, (real, mt) in times.items():
+    if key in paths and real >= since:
+      segs.append((key, paths[key], real))
+      if now - mt <= QCAM_DONE_S:
+        writing.add(key)
+  segs.sort(key=lambda s: (s[2], s[0]))
+  todo = sorted(_qcam_groups(segs, done, now, writing), key=lambda g: g[0][2], reverse=True)  # the newest first
   if not final:
     todo = todo[:1]
   started = time.monotonic()
