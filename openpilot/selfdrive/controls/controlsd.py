@@ -13,6 +13,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
+from openpilot.selfdrive.controls.lib.steer_ratio_ease import SteerRatioEase
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
@@ -70,6 +71,7 @@ class Controls(ControlsExt):
     self._fixed_steer_ratio = None
     self._fixed_steer_ratio_poll_time = 0.0
     self._fixed_steer_ratio_logged = None
+    self._steer_ratio_ease = SteerRatioEase()  # any change goes in one 0.1 step at a time
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.LaC = LatControlAngle(self.CP, self.CP_SP, self.CI, DT_CTRL)
@@ -151,6 +153,7 @@ class Controls(ControlsExt):
 
     if self._fixed_steer_ratio is not None:
       sr = self._fixed_steer_ratio
+    sr = self._steer_ratio_ease.update(sr, now)  # one value at a time toward it
     self.VM.update_params(x, sr)
 
     steer_angle_without_offset = math.radians(CS.steeringAngleDeg - lp.angleOffsetDeg)

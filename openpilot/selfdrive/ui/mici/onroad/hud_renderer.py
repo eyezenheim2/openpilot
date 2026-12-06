@@ -146,10 +146,9 @@ class HudRenderer(Widget):
       self._read_fixed_steer_ratio()
 
   def steer_ratio_adjustment_allowed(self) -> bool:
+    """At a standstill, engaged or not (controlsd eases any change in one 0.1 step at a time)."""
     sm = ui_state.sm
-    return (sm.valid["carState"] and sm.valid["carControl"] and
-            abs(sm["carState"].vEgo) <= STEER_RATIO_MAX_ADJUST_SPEED and
-            not sm["carControl"].enabled)
+    return sm.valid["carState"] and abs(sm["carState"].vEgo) <= STEER_RATIO_MAX_ADJUST_SPEED
 
   def _read_fixed_steer_ratio(self) -> None:
     self._fixed_steer_ratio_read_time = time.monotonic()
