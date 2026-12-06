@@ -5,13 +5,14 @@
   Upload/Front/2026-12-04_08-39-39_front_5minute.mp4   five LowRes minutes joined, for Google Drive
   (Left, Right, Rear alike; a single unnamed camera counts as Front)
 
-  qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4     five minutes of the comma's own road camera (its qcamera.ts,
+  qcamera/GH014301.MP4                                five minutes of the comma's own road camera (its qcamera.ts,
                                                       openpilot's small video), joined, with openpilot's data drawn
                                                       on (qcam_overlay.py); uploaded, and kept. Only on the
                                                       comma (/data/media/0/dashcam/qcamera), never the card;
-                                                      the newest drive first
+                                                      the newest drive first. GoPro-style names in filming
+                                                      order: GH + drive (route counter) + part (GOPRO_RE)
 
-Google Drive gets only these: Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4 (the Front / Left /
+Google Drive gets only these: Comma-Dashcam/qcamera/GH014301.MP4 (the Front / Left /
 Right 5-minute videos stay on the card: UPLOAD_CAMERAS) (an .mp4, not openpilot's
 .ts, so Google Drive and phones play it).
 
@@ -51,6 +52,11 @@ QCAM_BACKLOG_S = 7 * 86400.0  # drives older than this aren't made (the start ma
 REDO_PARAM = 'DashcamQcamRedo'
 QCAM_FINAL_S = 300.0  # at park, qcamera videos for this long at most before the card is put away (the rest later)
 QCAM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.mp4$')
+# GoPro-style names, in filming order by name: GH + the drive (openpilot's route counter, 4 digits) + the part (2):
+# GH014301.MP4, GH014302.MP4, ... GH014401.MP4. (A real GoPro puts the part first, which sorts drives apart.)
+GOPRO_RE = re.compile(r'^GH(\d{4})(\d{2})(?:_\d+)?\.MP4$')
+GOPRO = storage.DATA_DIR / 'gopro.json'  # {'routes': {route: drive}, 'offset': n, 'top': [drive, real time]}
+VIDEOS = '.videos.json'  # in qcamera/: {video: [its minutes]}, so a redo deletes exactly the videos of its minutes
 QCAM_TS_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')  # made before: .mp4 now
 MP4_OPTIONS = {'movflags': '+faststart'}  # the index at the front: Google Drive and phones start playing right away
 CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Right', 'rear': 'Rear'}
@@ -441,17 +447,14 @@ def _qcam_name_by_gps(out: Path, parts) -> Path:
     return out
 
 
-def _qcam_date(out: Path) -> None:
-  """The file's date = when it was filmed (its name, GPS time), not when it was made: newest drives are made first and
-  redos come later, so by made-time they're out of order. rclone carries the date to Google Drive ("Modified"), so
-  Drive, Explorer and editors (Filmora) that sort by date put them in the order they were filmed."""
-  m = QCAM_RE.match(out.name)
-  if m:
-    try:
-      t = parse_stamp(m.group(1))
-      os.utime(out, (t, t))
-    except (OSError, ValueError):
-      pass
+def _qcam_date(out: Path, t: float) -> None:
+  """The file's date = when it was filmed (GPS time), not when it was made: newest drives are made first and redos
+  come later, so by made-time they're out of order. rclone carries the date to Google Drive ("Modified"), so Drive,
+  Explorer and editors (Filmora) that sort by date put them in the order they were filmed, like by name."""
+  try:
+    os.utime(out, (t, t))
+  except OSError:
+    pass
 
 
 def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
@@ -462,7 +465,7 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
     t1, timing = time.monotonic(), {}
     ok = qcam_overlay.render(parts, out, timing=timing)
     if ok:
-      _qcam_date(_qcam_name_by_gps(out, parts))
+      _qcam_name_by_gps(out, parts)  # the old date names only: a GoPro name isn't a time
     for skipped in timing.get('skipped', []):
       cloudlog.warning(f"dashcam: {out.name}: left out {skipped}")
     cloudlog.info(f"dashcam: {out.name}: {time.monotonic() - t0:.0f} s (logs {t1 - t0:.0f} s, drawing {timing.get('draw', 0):.0f} s, "
@@ -486,6 +489,63 @@ def qcam_clear_parts(root: Path) -> list[Path]:
     except OSError:
       pass
   return gone
+
+
+def is_qcam(name: str) -> bool:
+  return bool(QCAM_RE.match(name) or GOPRO_RE.match(name))
+
+
+def drive_number(route: str, real: float, path: Path | None = None) -> int:
+  """The drive's number in the GoPro names: openpilot's route counter (route "0000008f--9a85": 143), which goes up
+  each time openpilot starts, so the names sort in filming order however late a video is made. Kept per route, so a
+  remade video gets the same name. If the counter went back (the comma reset), the numbers carry on from the top for
+  drives from then on (resets: [time, offset]); an older drive made late keeps its own number."""
+  path = path or GOPRO
+  try:
+    st = json.loads(path.read_text())
+  except (OSError, ValueError):
+    st = {}
+  routes, resets, top = st.get('routes', {}), st.get('resets', []), st.get('top')
+  if route in routes:
+    return int(routes[route])
+  offset = max([int(o) for t, o in resets if float(t) <= real] or [0])
+  try:
+    d = int(route.split('--')[0], 16) + offset
+  except ValueError:
+    d = (int(top[0]) + 1) if top else 1
+  if top and d <= int(top[0]) and real > float(top[1]):  # newer than the top drive, but a lower number: a reset
+    resets.append([real, offset + int(top[0]) + 1 - d])
+    d = int(top[0]) + 1
+  if not top or d > int(top[0]):
+    top = [d, real]
+  routes[route] = d
+  try:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'routes': dict(list(routes.items())[-500:]), 'resets': resets[-20:], 'top': top}))
+  except OSError:
+    pass
+  return d
+
+
+def gopro_name(key: str, real: float, path: Path | None = None) -> str:
+  """GH<drive><part>.MP4 for the video starting with this minute (route--n): the part is its five-minute block in
+  the route (01 for minutes 0-4, 02 for 5-9, ...); past 99 (8 h in one go) it stays 99 (then _2, _3: still in order)."""
+  route, _, n = key.rpartition('--')
+  part = min(99, int(n) // CHUNK + 1) if n.isdigit() else 1
+  return f"GH{drive_number(route, real, path) % 10000:04d}{part:02d}.MP4"
+
+
+def _qcam_videos_add(out_dir: Path, name: str, keys: list[str]) -> None:
+  f = out_dir / VIDEOS
+  try:
+    v = json.loads(f.read_text())
+  except (OSError, ValueError):
+    v = {}
+  v[name] = keys
+  try:
+    f.write_text(json.dumps(dict(list(v.items())[-2000:])))
+  except OSError:
+    pass
 
 
 def _qcam_groups(segs: list[tuple[str, Path, float]], done: set[str], now: float,
@@ -515,7 +575,7 @@ def _qcam_groups(segs: list[tuple[str, Path, float]], done: set[str], now: float
 
 def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, overlay: bool = True,
               hot: bool = False, clock_known: bool = True, final: bool = False, budget_s: float | None = None) -> list[Path]:
-  """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.mp4 (with the
+  """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/GH<drive><part>.MP4 (with the
   overlay; without one, the minutes copied into the .mp4 as they are). The newest drive first, so a backlog never
   holds up the drive just made. While driving one video a pass (the uploads go between them); at park
   (final) as many as fit in budget_s, the rest later. openpilot's own files aren't touched."""
@@ -556,8 +616,8 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
   for g in todo:
     if final and budget_s is not None and time.monotonic() - started > budget_s:
       break
-    start = g[0][2] - 60  # the file is written to the end of its minute
-    out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.mp4")
+    start = g[0][2] - 60  # the minute's real end, so its start
+    out = _unique(out_dir / gopro_name(g[0][0], start))
     tmp = out.with_name(out.name + '.part')
     parts = [(int(k.rpartition('--')[2]), q) for k, q, _ in g]
     try:
@@ -571,6 +631,9 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
         continue
       cloudlog.warning(f"dashcam: {out.name} given up after {tries} tries: {e}")  # never stuck on it: the rest go on
     _add_to_list(out_dir / JOINED, [k for k, _, _ in g])
+    if out.exists():
+      _qcam_date(out, start)
+      _qcam_videos_add(out_dir, out.name, [k for k, _, _ in g])
     made.append(out)
   return made
 
@@ -703,13 +766,21 @@ def qcam_redo(root: Path, start: float, end: float, realdata: Path = REALDATA) -
     ts = [times[k][i] - 60 for k in redo]
     if ts:
       spans.append((min(ts), max(ts) + 60))
+  try:
+    videos = json.loads((q / VIDEOS).read_text())
+  except (OSError, ValueError):
+    videos = {}
   gone = []  # only the videos of minutes being made again: one whose minutes are gone from the comma stays
   for p in sorted(q.iterdir()):
     m = QCAM_RE.match(p.name)
-    if not m:
+    if GOPRO_RE.match(p.name):
+      ours = bool(redo & set(videos.get(p.name, [])))  # a GoPro name: by the minutes it was made from
+    elif m:
+      t = parse_stamp(m.group(1))
+      ours = any(t < hi and t + CHUNK * 60 > lo for lo, hi in spans)  # an old date name: the video overlaps them
+    else:
       continue
-    t = parse_stamp(m.group(1))
-    if any(t < hi and t + CHUNK * 60 > lo for lo, hi in spans):  # the video overlaps them
+    if ours:
       try:
         p.unlink()
       except OSError:
@@ -836,7 +907,7 @@ def waiting_uploads(root: Path) -> list[Path]:
   q = root / QCAM
   if q.is_dir():
     done = _read_list(q / UPLOADED)
-    out += [p for p in sorted(q.glob('*.mp4')) if QCAM_RE.match(p.name) and p.name not in done]
+    out += [p for p in sorted(q.iterdir()) if is_qcam(p.name) and p.name not in done]
   return sorted(out, key=lambda p: p.name)
 
 
@@ -881,7 +952,7 @@ def trim(root: Path, on_card: bool, is_full=None) -> list[Path]:
     for d in (root / top).glob('*') if (root / top).is_dir() else []:
       files += [p for p in d.iterdir() if MINUTE_RE.match(p.name) or UPLOAD_RE.match(p.name)]
   if (root / QCAM).is_dir():
-    files += [p for p in (root / QCAM).iterdir() if QCAM_RE.match(p.name)]
+    files += [p for p in (root / QCAM).iterdir() if is_qcam(p.name)]
   files.sort(key=lambda p: p.name)
   gone = []
   for p in files:
