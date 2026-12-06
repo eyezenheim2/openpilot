@@ -52,6 +52,6 @@ A change made in settings or sunnylink shows up on the driving screen within abo
 
 ## Changes
 
-1. `16a0ac6`: car battery icon and its on/off switch on the comma (on by default).
-2. `2057889`: the same switch added to sunnylink's Developer page.
-3. `156c5d8`: tap the top right corner to show or hide it.
+1. Car battery icon and its on/off switch on the comma (on by default).
+2. The same switch added to sunnylink's Developer page.
+3. Tap the top right corner to show or hide it.
