@@ -98,6 +98,8 @@ class LongitudinalPlannerSP:
       if comma != self.comma_boost:
         self.comma_boost = comma
         self.accel_boost = CommaAccelBoost() if comma else AccelBoost()
+      if isinstance(self.accel_boost, AccelBoost):  # "Learn Boost From Gas Presses": off, the fork's boost adds nothing
+        self.accel_boost.learn = self.boost_params.get_bool("AccelBoostLearn")
 
     self.events_sp.clear()
     self.e2e_alerts_helper.update(sm, self.events_sp)

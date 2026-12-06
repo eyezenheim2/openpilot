@@ -634,6 +634,19 @@
               ]
             },
             {
+              "key": "AccelBoostLearn",
+              "widget": "toggle",
+              "title": "Learn Boost From Gas Presses",
+              "description": "With Comma Acceleration Boost off: in Experimental mode, each gas press while openpilot holds back adds a little extra acceleration (up to 0.2 m/s\u00b2, reset when you disengage). Off: nothing is learned and there's no boost, just openpilot's own acceleration.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "IntelligentCruiseButtonManagement",
               "widget": "toggle",
               "title": "Intelligent Cruise Button Management (ICBM) (Alpha)",

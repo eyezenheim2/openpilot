@@ -36,6 +36,12 @@ sections:
     description: "Use comma's per-personality acceleration boost: a push on a clear road, stronger in Aggressive, none in Relaxed. Off (default): the boost this fork had before, which learns a little extra acceleration from your gas presses."
     enablement:
     - $ref: '#/macros/longitudinal'
+  - key: AccelBoostLearn
+    widget: toggle
+    title: Learn Boost From Gas Presses
+    description: "With Comma Acceleration Boost off: in Experimental mode, each gas press while openpilot holds back adds a little extra acceleration (up to 0.2 m/s², reset when you disengage). Off: nothing is learned and there's no boost, just openpilot's own acceleration."
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: IntelligentCruiseButtonManagement
     widget: toggle
     title: Intelligent Cruise Button Management (ICBM) (Alpha)
