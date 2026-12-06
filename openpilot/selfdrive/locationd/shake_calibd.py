@@ -23,7 +23,10 @@ SHAKE_PEAKS = 6  # swings ...
 SHAKE_WINDOW_S = 2.0  # ... within this long
 PEAK_GAP_S = 0.08  # s: one swing per peak (a peak's samples above the line count once)
 COOLDOWN_S = 30.0  # s after a reset before another
-MOVE_G = 0.04  # g from the slow average: picked up / moved at all (resting on a table: ~0.005 g of noise)
+MOVE_G = 0.12  # g from the slow average: picked up (resting: noise, a fan, a bump of the table stay under it) ...
+MOVE_N = 4  # ... in this many readings ...
+MOVE_WINDOW_S = 0.5  # ... within this long
+SETTLE_S = 3.0  # s after starting before anything counts (the sensor and the slow average settle)
 HINT_S = 120.0  # s the hint stays after the last movement
 OUT_OF_CAR_S = 5.0  # s without a panda's state, or with no harness connected: on a wall socket
 RATE_HZ = 50.0
@@ -42,10 +45,17 @@ class ShakeDetector:
     self._lp: list[float] | None = None
     self._t: float | None = None
     self.dev = 0.0  # g from the slow average, the last reading
+    self._t0: float | None = None
+    self._moves: deque[float] = deque()
+    self.moved = False  # picked up: MOVE_N readings of MOVE_G within MOVE_WINDOW_S
 
   def update(self, t: float, ax: float, ay: float, az: float) -> bool:
     """One reading (m/s^2) at time t (s): True when it completes a shake."""
     a = (ax, ay, az)
+    if not 0.5 * G < math.sqrt(ax * ax + ay * ay + az * az) < 3.0 * G:
+      return False  # not a real reading (the sensor not ready: zeros)
+    if self._t0 is None:
+      self._t0 = t
     if self._lp is None or self._t is None:
       self._lp = list(a)
     else:
@@ -53,6 +63,13 @@ class ShakeDetector:
       self._lp = [lp + (v - lp) * k for lp, v in zip(self._lp, a, strict=True)]
     self._t = t
     dev = self.dev = math.sqrt(sum((v - lp) ** 2 for v, lp in zip(a, self._lp, strict=True))) / G
+    if t - self._t0 < SETTLE_S:
+      return False
+    if dev >= MOVE_G:
+      self._moves.append(t)
+    while self._moves and t - self._moves[0] > MOVE_WINDOW_S:
+      self._moves.popleft()
+    self.moved = len(self._moves) >= MOVE_N
     above = dev >= SHAKE_G
     if above and not self._above and t - self._last_peak >= PEAK_GAP_S:
       self._peaks.append(t)
@@ -137,7 +154,7 @@ def main() -> None:
           cloudlog.event("shake_calibd: shaken, calibration reset")
           reset_calibration(params)
           hint.shown, last_reset = False, now
-        hint.update(now, det.dev >= MOVE_G, outside, now - last_reset < COOLDOWN_S)
+        hint.update(now, det.moved, outside, now - last_reset < COOLDOWN_S)
       elif hint.shown:
         hint.update(now, False, False, False)
     except Exception as e:

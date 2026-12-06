@@ -3,7 +3,14 @@ import math
 from openpilot.selfdrive.locationd.shake_calibd import COOLDOWN_S, G, RATE_HZ, ShakeDetector
 
 
-def _run(det, seconds, accel, t0=0.0):
+def _settled():
+  det = ShakeDetector()
+  for i in range(int(4.5 * RATE_HZ)):  # at rest first: the sensor and the slow average settle
+    det.update(i / RATE_HZ, 0.0, 0.0, G)
+  return det
+
+
+def _run(det, seconds, accel, t0=5.0):
   hits = []
   for i in range(int(seconds * RATE_HZ)):
     t = t0 + i / RATE_HZ
@@ -13,13 +20,13 @@ def _run(det, seconds, accel, t0=0.0):
 
 
 def test_a_few_firm_shakes_by_hand_reset_calibration_once():
-  det = ShakeDetector()
+  det = _settled()
   hits = _run(det, 4.0, lambda t: (1.2 * G * math.sin(2 * math.pi * 3 * t), 0.0, G))  # 3 shakes a second
-  assert len(hits) == 1 and hits[0] < 2.5  # within about two seconds, and once (cooldown)
+  assert len(hits) == 1 and hits[0] < 5.0 + 2.5  # within about two seconds, and once (cooldown)
 
 
 def test_sitting_still_a_door_slam_or_someone_getting_in_dont():
-  det = ShakeDetector()
+  det = _settled()
   assert _run(det, 5.0, lambda t: (0.02 * G, 0.0, G)) == []  # still
   slam = lambda t: (1.5 * G * math.exp(-t / 0.05) * math.sin(2 * math.pi * 12 * t), 0.0, G)  # noqa: E731
   assert _run(det, 2.0, slam) == []  # a door slam rings briefly
@@ -28,25 +35,34 @@ def test_sitting_still_a_door_slam_or_someone_getting_in_dont():
 
 
 def test_after_a_reset_another_shake_waits_for_the_cooldown():
-  det = ShakeDetector()
+  det = _settled()
   shake = lambda t: (1.2 * G * math.sin(2 * math.pi * 3 * t), 0.0, G)  # noqa: E731
   assert len(_run(det, 3.0, shake)) == 1
-  assert _run(det, 3.0, shake, t0=5.0) == []  # too soon
-  assert len(_run(det, 3.0, shake, t0=5.0 + COOLDOWN_S)) == 1
+  assert _run(det, 3.0, shake, t0=10.0) == []  # too soon
+  assert len(_run(det, 3.0, shake, t0=10.0 + COOLDOWN_S)) == 1
 
 
-def test_out_of_the_car_the_slightest_movement_shows_the_hint_until_it_rests():
-  from openpilot.selfdrive.locationd.shake_calibd import HINT, HINT_S, MOVE_G, Hint
+def test_out_of_the_car_picking_it_up_shows_the_hint_but_resting_noise_doesnt():
+  import random
+  from openpilot.selfdrive.locationd.shake_calibd import HINT, HINT_S, Hint
   shown = []
   h = Hint(show=lambda key, on: shown.append((key, on)))
   det = ShakeDetector()
-  _run(det, 1.0, lambda t: (0.0, 0.0, G))
-  h.update(1.0, det.dev >= MOVE_G, True, False)
-  assert shown == []  # resting on the table
-  det.update(1.02, 0.08 * G, 0.0, G)  # picked up
-  h.update(1.02, det.dev >= MOVE_G, True, False)
+  rnd = random.Random(1)
+  det.update(0.0, 0.0, 0.0, 0.0)  # the sensor not ready yet: ignored
+  for i in range(int(20 * RATE_HZ)):  # resting, with noise and a fan's buzz
+    t = i / RATE_HZ
+    det.update(t, rnd.gauss(0, 0.01 * G) + 0.03 * G * math.sin(2 * math.pi * 23 * t), rnd.gauss(0, 0.01 * G), G)
+    h.update(t, det.moved, True, False)
+  det.update(20.0, 0.6 * G, 0.0, G)  # one bump of the table
+  h.update(20.0, det.moved, True, False)
+  assert shown == []
+  for i in range(int(1.0 * RATE_HZ)):  # picked up
+    t = 21.0 + i / RATE_HZ
+    det.update(t, 0.3 * G * math.sin(2 * math.pi * 1.5 * (t - 21.0)), 0.2 * G, G)
+    h.update(t, det.moved, True, False)
   assert shown == [(HINT, True)]
-  h.update(1.02 + HINT_S + 1, False, True, False)
-  assert shown[-1] == (HINT, False)  # still a while: gone
-  h.update(200.0, True, False, False)
-  assert shown[-1] == (HINT, False) and len(shown) == 2  # in the car: never
+  h.update(22.0 + HINT_S + 1, False, True, False)
+  assert shown[-1] == (HINT, False)  # set down a while: gone
+  h.update(300.0, True, False, False)
+  assert len(shown) == 2  # in the car: never
