@@ -40,6 +40,7 @@ class KnockDetector:
     self._pending: float | None = None  # a double knock's second knock ended here; waiting for the quiet after
     self._last_double = -1e9
     self.dev = 0.0
+    self.why, self.why_t = '', -1e9
 
   def update(self, t: float, ax: float, ay: float, az: float) -> bool:
     """One reading (m/s^2) at time t (s): True when it completes a double knock."""
@@ -63,7 +64,7 @@ class KnockDetector:
       if self._knock_start is None:
         self._knock_start = t
       elif t - self._knock_start > KNOCK_MAX_S:
-        self._reset(t)  # too long for a knock: a bump
+        self._reset(t, 'too long for a knock (a bump)')
       return False
 
     if self._knock_start is not None:  # a knock just ended
@@ -74,7 +75,7 @@ class KnockDetector:
     # between knocks: ringing right after a knock is fine; anything else loud spoils it
     recent_end = self._knocks[-1][1] if self._knocks else -1e9
     if dev >= QUIET_G and t - recent_end > SETTLE_GAP_S:
-      self._reset(t)
+      self._reset(t, 'shaking between knocks')
       return False
 
     while self._knocks and t - self._knocks[0][0] > KNOCK_GAP_S[1] + QUIET_AFTER_S:
@@ -89,11 +90,11 @@ class KnockDetector:
 
   def _on_knock(self, start: float, end: float) -> None:
     if self._pending is not None:  # a third knock: not a double knock
-      self._reset(end)
+      self._reset(end, 'a third knock')
       return
     if not self._knocks:
       if start - self._last_loud < QUIET_BEFORE_S:
-        self._reset(end)  # not steady before it
+        self._reset(end, 'not steady before the first knock')
         return
       self._knocks.append((start, end))
       return
@@ -102,9 +103,10 @@ class KnockDetector:
       self._knocks.append((start, end))
       self._pending = end
     else:
-      self._reset(end)
+      self._reset(end, f'knocks {gap:.2f} s apart (counts {KNOCK_GAP_S[0]}-{KNOCK_GAP_S[1]} s)')
 
-  def _reset(self, t: float) -> None:
+  def _reset(self, t: float, why: str = '') -> None:
+    self.why, self.why_t = why, t  # for the tap recorder (knock_rec.py): why the last double knock didn't count
     self._last_loud = t
     self._knock_start = None
     self._knocks.clear()
