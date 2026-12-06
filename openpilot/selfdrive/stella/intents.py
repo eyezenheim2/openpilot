@@ -111,12 +111,11 @@ def parse(tokens: list[str]) -> Command | None:
       return Command("ratio_down")
     if "looser" in w or "up" in w:
       return Command("ratio_up")
-    if w & {"what", "what's", "whats", "is"}:
-      return Command("ratio_status")
-    return None
+    return Command("ratio_status")  # "show steer ratio", "what's the steer ratio", "steer ratio"
 
-  # camera offset: one cm a command (no "center")
-  if "offset" in w and w & {"what", "what's", "whats", "where", "is"} and not (w & {"left", "right"}):
+  # camera offset: one cm a command (no "center"); the offset said without left / right ("show camera offset",
+  # "what's the offset", "camera offset") is its status
+  if "offset" in w and not (w & {"left", "right"}):
     return Command("offset_status")
   if "where" in w and "am" in w:
     return Command("offset_status")

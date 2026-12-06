@@ -24,6 +24,8 @@ def p(text):
   ("be quiet", "voice_off"), ("talk to me", "voice_on"), ("i'm back", "voice_on"),
   ("move left", "offset_left"), ("a bit right", "offset_right"), ("scoot left", "offset_left"),
   ("what's the offset", "offset_status"), ("where am i", "offset_status"),
+  ("show camera offset", "offset_status"), ("camera offset", "offset_status"), ("offset status", "offset_status"),
+  ("show steer ratio", "ratio_status"), ("steer ratio", "ratio_status"),
   ("steering tighter", "ratio_down"), ("steering looser", "ratio_up"), ("what's the steer ratio", "ratio_status"),
   ("what's the steer ratio range", "ratio_range"), ("fixed steer ratio on", "ratio_fixed_on"),
   ("fixed steer ratio off", "ratio_fixed_off"), ("learned steer ratio", "ratio_fixed_off"),
