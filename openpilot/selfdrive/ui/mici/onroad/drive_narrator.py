@@ -983,8 +983,8 @@ class DriveNarrator(Widget):
     if state == self._logged and now - self._logged_at < 1.0:
       return
     try:
+      from openpilot.cereal import messaging  # every time: needed below too, not only for the first PubMaster
       if self._pm is None:
-        from openpilot.cereal import messaging
         self._pm = messaging.PubMaster(['customReservedRawData0'])
       title, sub, accent = shown if shown else ('', '', (0, 0, 0))
       payload = json.dumps({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign})
@@ -993,7 +993,9 @@ class DriveNarrator(Widget):
       self._pm.send('customReservedRawData0', msg)
       self._logged, self._logged_at = state, now
     except Exception as e:  # never in the way of driving
-      cloudlog.warning(f"narrator: caption not logged: {e}")
+      if now - getattr(self, '_log_warned', -1e9) > 60.0:  # once a minute, not every frame
+        self._log_warned = now
+        cloudlog.warning(f"narrator: caption not logged: {e}")
       self._logged_at = now
 
   @staticmethod
