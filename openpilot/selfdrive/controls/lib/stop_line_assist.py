@@ -16,7 +16,13 @@ Two triggers, both only with no lead car at or before the stop:
 Full stops (lights) use the same tapered profile, aiming STOP_MARGIN short of the model's stop only up to a comfortable
 decel (see LIGHT_COMFORT_DECEL) and never letting the car reach the model's own stop point.
 
-Only ever adds braking, never throttle: the output is min(model accel, assist command). The assist command is capped
+Matching the reference (stop_reference.py): with any model other than the reference (Fairy Tale, from the stop
+recorder's saved stops), lights and latched stop-sign stops follow the reference's coast and braking instead: the
+model's own braking may then be eased (by at most SOFTEN_MAX, so it coasts where Fairy Tale coasted) as well as firmed,
+always enough to stop before the model's own stop point, and only with no lead before the stop. The reference model
+itself keeps the assist exactly as below.
+
+Otherwise only ever adds braking, never throttle: the output is min(model accel, assist command). The assist command is capped
 (speed-dependent, -3.0 m/s2 at speed easing to -1.8 near standstill) and jerk-limited. Gas, a lead appearing before the
 stop, leaving Experimental Mode or disengaging cancels it. Any internal error disables it for the drive.
 """
@@ -24,6 +30,7 @@ import numpy as np
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.stop_reference import ReferenceWatch, active_model_name, match_accel
 
 STOP_V = 0.3  # m/s: model speed treated as a planned full stop
 STOP_FRACTION = 0.90  # aim for 90% of the model's stopping distance ...
@@ -74,6 +81,9 @@ SIGN_STOP_MARGIN = 2.25  # m
 TAIL_V = 3.0  # m/s (~7 mph)
 TAIL_A = (0.7, 1.6)  # m/s2 of braking at standstill, at TAIL_V (enough at the end to settle, not creep)
 _TAIL_K = (TAIL_A[1] - TAIL_A[0]) / TAIL_V
+SOFTEN_MAX = 1.0  # m/s2: matching the reference eases a model's braking by at most this
+MATCH_GAP = 0.3  # m: matched light stops aim this much short of the model's point (the car's lag)
+MATCH_DONE = 0.05  # m/s2: after a matched stop, back on the model's own accel once this close to it
 
 
 def _floor(v_ego: float) -> float:
@@ -126,6 +136,12 @@ class StopLineAssist:
     self.t = 0.0
     self.sign_seen_t = -1e9
     self.tsr_mono = 0
+    self.ref_watch = ReferenceWatch()
+    self.ref = None
+    self.model_name = ''
+    self.matching = False  # this model isn't the reference: its stops follow the reference
+    self.match_now = False  # this frame's target is a matched one
+    self.match_mode = False  # the command is a matched one (may be softer than the model)
 
   # ------------------------------------------------------------ triggers
   @staticmethod
@@ -152,6 +168,20 @@ class StopLineAssist:
     stop_x = float(x[stopped[0]])
     if self._lead_before(sm, stop_x):
       return None
+    curve = self.ref.curve('light') if self.matching and self.ref is not None else None
+    if curve is not None:
+      k = int(stopped[0])
+      if k > 0 and v[k - 1] > v[k]:  # where the plan crosses STOP_V, between its points (they're metres apart)
+        stop_x = float(x[k - 1] + (x[k] - x[k - 1]) * (v[k - 1] - STOP_V) / (v[k - 1] - v[k]))
+      # stop like the reference, at the model's stop point (less this model's offset: one that stops past the line)
+      a = match_accel(curve, v_ego, stop_x - self.ref.offset(self.model_name) - MATCH_GAP)
+      # the safety net: always enough to stop before the model's own point. It only bites once that needs more than
+      # the reference's firmest braking, so the coast before the brake comes in stays (the curve brakes in time).
+      need = v_ego * v_ego / (2.0 * max(stop_x - LIGHT_HARD_GAP, MIN_TARGET_DIST))
+      if v_ego > TAIL_V and need > curve.peak:
+        a = min(a, -need)
+      self.match_now = True
+      return max(a, _floor(v_ego))
     target = max(MIN_TARGET_DIST, STOP_FRACTION * stop_x - STOP_MARGIN)
     if -v_ego * v_ego / (2.0 * target) > ENGAGE_DECEL:
       return None
@@ -221,7 +251,7 @@ class StopLineAssist:
           return None
         return HOLD_ACCEL
       self.hold_t = 0.0
-      return _sign_decel(v_ego, remaining)
+      return self._sign_accel(v_ego, remaining)
 
     full = self._full_stop_target(sm, v_ego, v, x)
     if full is not None:
@@ -232,19 +262,47 @@ class StopLineAssist:
       if dist is not None:
         self.sign_stop_at = self.odo + dist
         self.hold_t = self.latch_t = 0.0
-        return _sign_decel(v_ego, dist)
+        return self._sign_accel(v_ego, dist)
     return None
+
+  def _sign_accel(self, v_ego: float, remaining: float) -> float:
+    curve = self.ref.curve('sign') if self.matching and self.ref is not None else None
+    if curve is None:
+      return _sign_decel(v_ego, remaining)
+    self.match_now = True
+    a = match_accel(curve, v_ego, remaining)
+    need = v_ego * v_ego / (2.0 * max(remaining, MIN_TARGET_DIST))
+    if v_ego > TAIL_V and need > curve.peak:  # the safety net, as for lights
+      a = min(a, -need)
+    return max(a, _floor(v_ego))
+
+  def _update_reference(self, sm) -> None:
+    """Which model drives, and whether its stops follow the reference (every ~2.5 s)."""
+    self.ref = self.ref_watch.get()
+    self.model_name = active_model_name(self.params, bool(getattr(sm['modelV2'], 'big', False)))
+    matching = bool(self.ref.enabled and self.ref.model and self.model_name and self.model_name != self.ref.model
+                    and self.ref.curves)
+    if matching != self.matching:
+      cloudlog.event("stop_line_assist: stops follow the reference" if matching else "stop_line_assist: own stops",
+                     model=self.model_name, reference=self.ref.model)
+    self.matching = matching
 
   def update(self, sm, v_ego: float, a_e2e: float) -> float:
     """Returns the e2e acceleration with the assist applied (never higher than a_e2e)."""
     if self.counter % 50 == 0:
       self.enabled = self.params.get_bool("StopLineAssist")
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
+      try:
+        self._update_reference(sm)
+      except Exception:
+        cloudlog.exception("stop_line_assist: reference not loaded")
+        self.matching = False
     self.counter += 1
     self.t += self.dt
     self.odo += max(v_ego, 0.0) * self.dt
 
     target = None
+    self.match_now = False
     if self.enabled and not self.failed:
       try:
         self._update_sign(sm)
@@ -254,16 +312,26 @@ class StopLineAssist:
         self.failed = True
         self.sign_stop_at = None
 
+    if target is not None and self.match_now:
+      target = min(target, a_e2e + SOFTEN_MAX)  # ease the model's braking by at most SOFTEN_MAX
     if target is not None:
       if not self.active:
         self.active, self.cmd = True, a_e2e  # start from where the model is, then firm up smoothly
+      self.match_mode = self.match_now
       self.cmd = float(np.clip(target, self.cmd - JERK * self.dt, self.cmd + RELEASE_JERK * self.dt))
     elif self.active:
-      self.cmd += RELEASE_JERK * self.dt  # let go smoothly
-      if self.cmd >= a_e2e:
-        self.active = False
+      if self.match_mode:  # back to the model's own accel smoothly, from either side
+        self.cmd = float(np.clip(a_e2e, self.cmd - JERK * self.dt, self.cmd + RELEASE_JERK * self.dt))
+        if abs(self.cmd - a_e2e) < MATCH_DONE:
+          self.active = self.match_mode = False
+      else:
+        self.cmd += RELEASE_JERK * self.dt  # let go smoothly
+        if self.cmd >= a_e2e:
+          self.active = False
 
     if not self.active:
       return a_e2e
     self.cmd = max(self.cmd, A_MIN)
+    if self.match_mode:
+      return min(self.cmd, a_e2e + SOFTEN_MAX)  # the reference: softer or firmer than the model
     return min(a_e2e, self.cmd)  # never less braking than the model asked for
