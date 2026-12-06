@@ -1,0 +1,155 @@
+import json
+
+from openpilot.selfdrive.stella.cabin import CabinRecorder
+from openpilot.selfdrive.stella.intents import Command
+from openpilot.selfdrive.stella.stellad import CHIME, Stella, ratio_list
+
+
+class FakeParams:
+  def __init__(self, **v):
+    self.v = dict(v)
+
+  def get_bool(self, k):
+    return bool(self.v.get(k, False))
+
+  def put_bool(self, k, x):
+    self.v[k] = bool(x)
+
+  def get(self, k, return_default=False):
+    return self.v.get(k)
+
+  def put(self, k, x):
+    self.v[k] = x
+
+  def remove(self, k):
+    self.v.pop(k, None)
+
+
+def _stella(tmp_path, **params):
+  said = []
+  s = Stella(FakeParams(**params), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'),
+             warned_file=tmp_path / 'warned', reference_cfg=tmp_path / 'reference.json')
+  return s, said
+
+
+def test_nothing_happens_without_her_name(tmp_path):
+  s, said = _stella(tmp_path, ExperimentalMode=False)
+  assert s.hear("experimental mode on".split(), 0.0) is None and not s.params.get_bool("ExperimentalMode") and said == []
+
+
+def test_name_then_command_and_name_alone_then_command(tmp_path):
+  s, said = _stella(tmp_path, ExperimentalMode=False)
+  assert s.hear("stella experimental mode on".split(), 0.0).name == "experimental_on"
+  assert s.params.get_bool("ExperimentalMode") and said[-1] == ["Experimental mode on."]
+  s.hear(["stella"], 10.0)  # her name alone: chime, listening
+  assert said[-1] == [CHIME] and s.state(10.5)["listening"]
+  assert s.hear("chill mode".split(), 11.0).name == "experimental_off"
+  assert s.hear("experimental mode on".split(), 20.0) is None  # the window is over
+
+
+def test_not_understood_asks_again(tmp_path):
+  s, said = _stella(tmp_path)
+  assert s.hear("stella the weather".split(), 0.0) is None and s.state(0.1)["caption"] == "Sorry, say that again?"
+
+
+def test_recording_starts_only_by_voice_with_the_one_time_warning(tmp_path):
+  s, said = _stella(tmp_path)
+  assert not s.state(0.0)["rec"]
+  s.hear("stella record".split(), 1.0)
+  st = s.state(1.1)
+  assert st["rec"] and st["rec_since"] == 1.0 and "California" in st["warn"]
+  s.cabin.add(10**9, b'\x01\x00' * 800)
+  s.hear("stella stop recording".split(), 2.0)
+  assert not s.state(2.1)["rec"] and len(list((tmp_path / 'cabin').iterdir())) == 1
+  s.hear("stella record".split(), 30.0)
+  assert s.state(30.1)["warn"] == ""  # the warning only once
+
+
+def test_camera_offset_waits_for_the_wheel_one_cm_at_a_time(tmp_path):
+  s, said = _stella(tmp_path, CameraOffset=0.02)
+  car = {"v_ego": 15.0, "steering_pressed": False, "learned_ratio": 15.3}
+  s.hear("stella move left".split(), 0.0)
+  s.tick(0.5, car)
+  st = s.state(0.5)
+  assert st["prompt"]["state"] == "wait" and "Hold the wheel" in st["prompt"]["text"] and s.params.get("CameraOffset") == 0.02
+  s.hear("stella move left".split(), 1.0)  # while one is waiting
+  assert s.state(1.0)["caption"] == "One at a time"
+  s.tick(2.0, dict(car, steering_pressed=True))  # hands on the wheel: one step
+  assert s.params.get("CameraOffset") == 0.03 and s.state(2.0)["prompt"]["text"] == "Moved: 3 centimeters left"
+  s.hear("stella move right".split(), 3.0)  # within 2 s of the change
+  assert s.state(3.0)["caption"] == "One at a time"
+  s.hear("stella move right".split(), 9.0)
+  for k in range(60):  # no hands: no change
+    s.tick(9.0 + k * 0.1, car)
+  assert s.params.get("CameraOffset") == 0.03 and s.state(15.0)["caption"].startswith("No change")
+
+
+def test_camera_offset_limit(tmp_path):
+  s, _ = _stella(tmp_path, CameraOffset=0.35)
+  s.hear("stella move left".split(), 0.0)
+  assert s.prompt is None and s.state(0.0)["caption"] == "That's as far as it goes"
+
+
+def test_steer_ratio_standstill_only_from_the_list(tmp_path):
+  s, said = _stella(tmp_path)
+  s.tick(0.0, {"v_ego": 12.0, "steering_pressed": False, "learned_ratio": 15.3})
+  s.hear("stella change steer ratio to sixteen point one".split(), 0.0)
+  assert s.params.get("FixedSteerRatio") is None and "while driving" in s.state(0.0)["warn"]
+  s.tick(1.0, {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3})
+  s.hear("stella change steer ratio to sixteen point one".split(), 1.0)
+  assert s.params.get_bool("FixedSteerRatioEnabled") and s.params.get("FixedSteerRatio") == 16.1
+  assert s.params.get("FixedSteerRatioBase") == 15.3 and said[-1] == [CHIME, "16", "point", "1"]
+  s.hear("stella steer ratio twenty three".split(), 2.0)  # 125% of 15.3 is 19.1
+  assert s.params.get("FixedSteerRatio") == 16.1 and "isn't in range" in s.state(2.0)["caption"]
+  s.hear("stella steering tighter".split(), 3.0)
+  assert s.params.get("FixedSteerRatio") == 16.0
+  s.hear("stella learned steer ratio".split(), 4.0)
+  assert not s.params.get_bool("FixedSteerRatioEnabled") and s.params.get("FixedSteerRatioBase") is None
+
+
+def test_an_unsure_number_is_asked_back(tmp_path):
+  s, said = _stella(tmp_path)
+  s.tick(0.0, {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3})
+  s.hear("stella steer ratio sixteen point one".split(), 0.0, min_conf=0.4)
+  assert s.params.get("FixedSteerRatio") is None and s.state(0.0)["caption"].startswith("Did you say 16.1")
+  s.hear(["yes"], 2.0)
+  assert s.params.get("FixedSteerRatio") == 16.1
+
+
+def test_toggles_follow_and_match(tmp_path):
+  s, _ = _stella(tmp_path, LongitudinalPersonality=1, ShowBatteryBadge=True)
+  s.hear("stella hide the battery".split(), 0.0)
+  s.hear("stella give me more room".split(), 1.0)
+  s.hear("stella give me more room".split(), 2.0)
+  assert s.state(2.0)["caption"] == "That's as far as it goes"
+  s.hear("stella match fairy tale off".split(), 3.0)
+  s.hear("stella stop line assist off".split(), 4.0)
+  p = s.params
+  assert not p.get_bool("ShowBatteryBadge") and p.get("LongitudinalPersonality") == 2 and not p.get_bool("StopLineAssist")
+  assert json.loads((tmp_path / 'reference.json').read_text())["enabled"] is False
+
+
+def test_ratio_list():
+  v = ratio_list(15.3)
+  assert v[0] == 11.5 and v[-1] == 19.1 and 16.1 in v and len(v) == 77
+  assert ratio_list(20.0)[-1] == 23.3
+
+
+def test_cabin_chunks_land_at_their_frames_in_the_video(tmp_path):
+  import numpy as np
+  from openpilot.selfdrive.stella.cabin import cabin_track, has_cabin
+  d = tmp_path / 'cabin'
+  rec = CabinRecorder(d, clock=lambda: 1_000_100)
+  rec.start()
+  t0 = 500 * 10**9  # log time of the minute's first frame
+  for k in range(40):  # 2 s of a loud tone, starting 1 s into the minute
+    rec.add(t0 + 10**9 + (k + 1) * 50_000_000, (np.full(800, 8000, np.int16)).tobytes())
+  rec.stop()
+  frames = [t0 + i * 50_000_000 for i in range(1200)]  # a minute at 20 fps
+  parts = [(100, frames, 1_000_100 - 501.0)]  # second in the video; the time of day agrees
+  assert has_cabin(parts, d)
+  out = cabin_track(parts, 70.0, 24000, d)
+  loud = np.nonzero(np.abs(out) > 0.1)[0]
+  assert abs(loud[0] / 24000 - (100 / 20 + 1.0)) < 0.1 and abs(loud[-1] / 24000 - (100 / 20 + 3.0)) < 0.1
+  # the same log times from another boot (time of day far off): left out
+  assert cabin_track([(0, frames, 1_000_100 - 501.0 + 86400)], 70.0, 24000, d) is None

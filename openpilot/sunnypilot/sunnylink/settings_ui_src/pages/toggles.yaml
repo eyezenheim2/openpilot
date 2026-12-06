@@ -47,3 +47,8 @@ sections:
     title: Record and Upload Microphone Audio
     description: Record and store microphone audio while driving. The audio will be included in the dashcam video in comma
       connect.
+  - key: StellaEnabled
+    widget: toggle
+    title: Stella Voice Commands
+    description: Say "Stella, …" to change settings by voice. Listens through the USB-C mic, or the built-in one without
+      it. Nothing is saved unless you say "Stella, record".

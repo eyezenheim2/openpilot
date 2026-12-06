@@ -79,6 +79,33 @@ def test_mic_records_only_while_recording(tmp_path, monkeypatch):
   assert started[-1] == 'stop' and not m.recording
 
 
+def test_with_the_car_on_the_sound_comes_from_micd_never_arecord_too(tmp_path, monkeypatch):
+  started = []
+
+  class P:
+    def poll(self):
+      return None
+
+    def terminate(self):
+      started.append('stop')
+
+    def wait(self, timeout=None):
+      return 0
+
+  class FakeMsg(P):
+    def __init__(self, out):
+      started.append(('micd', out.parent))
+
+  monkeypatch.setattr(audio, 'start', lambda out, card, sudo=False: started.append(('arecord', out.parent)) or P())
+  monkeypatch.setattr(audio, 'MsgRecorder', FakeMsg)
+  alive = [False]
+  m = audio.Mic(find=lambda: {"3-1.4.2": 3}, micd_alive=lambda now: alive[0])
+  m.update(tmp_path, True, ["3-1.1"], 'abcd1234', 0.0)  # car off (sentry): arecord
+  alive[0] = True
+  m.update(tmp_path, True, ["3-1.1"], 'abcd1234', 1.0)  # car on: micd has the mic, arecord lets go
+  assert started == [('arecord', tmp_path), 'stop', ('micd', tmp_path)]
+
+
 def test_front_minutes_get_the_sound_in_hd_lowres_and_upload(tmp_path):
   import av
   _record(tmp_path, 'front', 2)  # two 2 s "minutes" at monotonic 1000 and 1060

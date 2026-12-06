@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
+"""The mic: sound level for openpilot, and the raw audio (16 kHz) for the logs and Stella.
+
+The USB-C mic comes first, like the dashcam's SD card: whenever one is plugged in it's used, else the comma's built-in
+mic; plugging it in or pulling it out switches over within a few seconds. Which one is in use: /dev/shm/micd_source
+("usb" / "int"). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
+"""
+import re
+import time
 import numpy as np
 from functools import cache
+from pathlib import Path
 import threading
 
 from openpilot.cereal import messaging
@@ -13,6 +22,37 @@ FFT_SAMPLES = 1600 # 100ms
 REFERENCE_SPL = 2e-5  # newtons/m^2
 SAMPLE_RATE = 16000
 SAMPLE_BUFFER = 800  # 50ms
+USB_MIC_RE = re.compile(r'type-c|usb', re.I)  # the USB-C mic's name ("Type-C Microphone: USB Audio (hw:1,0)")
+SOURCE_FILE = Path('/dev/shm/micd_source')
+CARDS = Path('/proc/asound/cards')
+CHECK_S = 3.0  # s between looks for the USB mic coming or going
+USB_RETRY_S = 10.0  # s on the built-in mic before trying a busy USB mic again ...
+USB_RETRIES = 6  # ... this many times
+
+
+def usb_card_present(cards: str) -> bool:
+  """A USB audio card in /proc/asound/cards (no need to restart the audio library to look)."""
+  return bool(USB_MIC_RE.search(cards))
+
+
+def pick_input(devices) -> tuple[int | None, float]:
+  """(device index, its sample rate) of the USB-C mic if one is there, else (None: the default, SAMPLE_RATE)."""
+  for i, d in enumerate(devices):
+    name = str(d.get('name', ''))
+    if d.get('max_input_channels', 0) > 0 and USB_MIC_RE.search(name) and name not in ('default', 'sysdefault'):
+      return i, float(d.get('default_samplerate') or 44100.0)
+  return None, float(SAMPLE_RATE)
+
+
+def to_16k(x: np.ndarray, rate: float) -> np.ndarray:
+  """One block at `rate` -> SAMPLE_RATE: a light average against aliasing, then linear interpolation."""
+  if abs(rate - SAMPLE_RATE) < 1:
+    return x
+  k = max(1, int(round(rate / SAMPLE_RATE)))
+  if k > 1:
+    x = np.convolve(x, np.ones(k) / k, mode='same')
+  n = int(round(len(x) * SAMPLE_RATE / rate))
+  return np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x)
 
 
 def patch_sounddevice(sd):
@@ -62,6 +102,8 @@ class Mic:
     self.sound_pressure_level_weighted = 0
 
     self.lock = threading.Lock()
+    self.rate = float(SAMPLE_RATE)
+    self.on_usb = False
 
   def update(self):
     with self.lock:
@@ -84,14 +126,15 @@ class Mic:
 
     Logged A-weighted equivalents are rough approximations of the human-perceived loudness.
     """
+    samples = to_16k(indata[:, 0].astype(np.float64), self.rate)
     msg = messaging.new_message('rawAudioData', valid=True)
-    audio_data_int_16 = (indata[:, 0] * 32767).astype(np.int16)
+    audio_data_int_16 = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
     msg.rawAudioData.data = audio_data_int_16.tobytes()
     msg.rawAudioData.sampleRate = SAMPLE_RATE
     self.pm.send('rawAudioData', msg)
 
     with self.lock:
-      self.measurements = np.concatenate((self.measurements, indata[:, 0]))
+      self.measurements = np.concatenate((self.measurements, samples))
 
       while self.measurements.size >= FFT_SAMPLES:
         measurements = self.measurements[:FFT_SAMPLES]
@@ -107,17 +150,57 @@ class Mic:
     # reload sounddevice to reinitialize portaudio
     sd._terminate()
     sd._initialize()
-    return sd.InputStream(channels=1, samplerate=SAMPLE_RATE, callback=self.callback, blocksize=SAMPLE_BUFFER)
+    device, rate = pick_input(sd.query_devices())
+    try:
+      self.rate = rate
+      stream = sd.InputStream(device=device, channels=1, samplerate=rate, callback=self.callback,
+                              blocksize=int(round(SAMPLE_BUFFER * rate / SAMPLE_RATE)))
+    except Exception:
+      if device is None:
+        raise
+      cloudlog.exception("micd: the USB mic didn't open, using the built-in one")
+      device, self.rate = None, float(SAMPLE_RATE)
+      stream = sd.InputStream(channels=1, samplerate=SAMPLE_RATE, callback=self.callback, blocksize=SAMPLE_BUFFER)
+    self.on_usb = device is not None
+    _write_source('usb' if self.on_usb else 'int')
+    return stream
 
   def micd_thread(self):
     # sounddevice must be imported after forking processes
     import sounddevice as sd
     patch_sounddevice(sd)
 
-    with self.get_stream(sd) as stream:
-      cloudlog.info(f"micd stream started: {stream.samplerate=} {stream.channels=} {stream.dtype=} {stream.device=}, {stream.blocksize=}")
-      while True:
-        self.update()
+    retries = 0
+    while True:
+      usb = _usb_present()
+      with self.get_stream(sd) as stream:
+        cloudlog.info(f"micd stream started: {stream.samplerate=} {stream.channels=} {stream.dtype=} {stream.device=}, {stream.blocksize=}")
+        opened = checked = time.monotonic()
+        retries = 0 if self.on_usb or not usb else retries + 1
+        while True:
+          self.update()
+          if time.monotonic() - checked > CHECK_S:
+            checked = time.monotonic()
+            if _usb_present() != usb:  # the USB mic plugged in or pulled out: reopen on the right one
+              cloudlog.event("micd: switching mic", usb=not usb)
+              break
+            # the USB mic is there but was busy (the dashcam's arecord letting go of it): try it again, a few times
+            if usb and not self.on_usb and retries <= USB_RETRIES and time.monotonic() - opened > USB_RETRY_S:
+              break
+
+
+def _usb_present() -> bool:
+  try:
+    return usb_card_present(CARDS.read_text())
+  except OSError:
+    return False
+
+
+def _write_source(source: str) -> None:
+  try:
+    SOURCE_FILE.write_text(source)
+  except OSError:
+    pass
 
 
 def main():

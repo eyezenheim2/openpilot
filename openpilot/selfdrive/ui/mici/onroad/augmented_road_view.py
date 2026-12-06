@@ -17,6 +17,7 @@ from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
 from openpilot.selfdrive.ui.mici.onroad.net_badge import NetBadge
 from openpilot.selfdrive.ui.mici.onroad.battery_badge import BatteryBadge
+from openpilot.selfdrive.ui.mici.onroad.stella_overlay import StellaOverlay
 from openpilot.selfdrive.ui.mici.onroad.drive_narrator import DriveNarrator
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
@@ -228,6 +229,7 @@ class AugmentedRoadView(CameraView):
     self._temp_badge = TempBadge()  # the comma's temperature, top right
     self._battery_badge = BatteryBadge()  # the car's 12 V battery, left of the temperature
     self._net_badge = NetBadge()  # Wi-Fi and the dashcam uploading, left of the battery
+    self._stella = StellaOverlay()  # "Stella, …": REC, her chip, captions and the hold-the-wheel prompt (STELLA.md)
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()
@@ -489,6 +491,7 @@ class AugmentedRoadView(CameraView):
     self._battery_badge.render(self._content_rect)
     self._net_badge.right = self._battery_badge.left
     self._net_badge.render(self._content_rect)
+    self._stella.render(self._content_rect)
     # Keep alert popups above the HUD text and background.
     self._alert_renderer.render(self._content_rect)
     self._draw_camera_and_steer_controls()
