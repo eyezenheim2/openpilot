@@ -3,7 +3,7 @@
 The recorder (blindspotd) holds the camera, so it does the moving: a command is a small file it picks up within a
 fraction of a second, and it answers in another. On the comma:
 
-  python -m openpilot.selfdrive.blindspot.ptz left      (or right, up, down, zoom_in, zoom_out, center)
+  python -m openpilot.selfdrive.dashcam.ptz left      (or right, up, down, zoom_in, zoom_out, center)
 
 It moves the camera that can (with several, the rear one first), 15 degrees a step across, 10 up or down, a fifth of
 the zoom range. The recorder points it straight ahead again whenever it (re)opens the camera. The voice assistant
@@ -205,7 +205,7 @@ class Sweep:
 def main(argv=None) -> int:
   argv = sys.argv[1:] if argv is None else argv
   if len(argv) != 1:
-    print(f"usage: python -m openpilot.selfdrive.blindspot.ptz {{{','.join(PTZ_ACTIONS)}}}")
+    print(f"usage: python -m openpilot.selfdrive.dashcam.ptz {{{','.join(PTZ_ACTIONS)}}}")
     return 2
   res = send(argv[0])
   print(res['msg'])

@@ -3,7 +3,7 @@ import io
 import numpy as np
 from PIL import Image
 
-from openpilot.selfdrive.blindspot.glare import CELL, GRID, BesideGlare, brightness, glare_says_car
+from openpilot.selfdrive.dashcam.glare import CELL, GRID, BesideGlare, brightness, glare_says_car
 
 
 def _night(fill=None):

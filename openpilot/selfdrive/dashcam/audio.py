@@ -166,7 +166,7 @@ def pcm(d: Path, boot: str, start_s: float, dur_s: float) -> bytes | None:
 def done_with(d: Path, now: float | None = None, active_s: float = 20.0) -> list[Path]:
   """Delete mic files no longer needed: nothing being recorded into them, and no front minute of their boot waiting
   to be made from them. Returns those deleted."""
-  from openpilot.selfdrive.blindspot import dashcam
+  from openpilot.selfdrive.dashcam import dashcam
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
   waiting: dict[str, int] = {}  # boot -> the earliest working file still there (ms)
   for w in d.glob('.rec_*.avi') if d.is_dir() else []:

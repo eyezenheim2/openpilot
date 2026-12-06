@@ -1,4 +1,4 @@
-"""Small camera icon by the speedometer while the blind-spot camera test (selfdrive/blindspot/blindspotd.py, or
+"""Small camera icon by the speedometer while the blind-spot camera test (selfdrive/dashcam/blindspotd.py, or
 tools/blindspot/uvc_grab.py run by hand) is recording, and the camera's side view while the left blinker is on.
 
 The grabber writes /dev/shm/blindspot_status.json every half second. The icon blinks red while video is coming in;
@@ -22,7 +22,7 @@ import time
 import numpy as np
 import raylib_nb as rl
 
-from openpilot.selfdrive.blindspot.resets import ResetWatch, read_reset, BACK_TEXT
+from openpilot.selfdrive.dashcam.resets import ResetWatch, read_reset, BACK_TEXT
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached

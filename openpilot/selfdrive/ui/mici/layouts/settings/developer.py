@@ -196,7 +196,7 @@ class DeveloperLayoutMici(NavScroller):
       return "queued" if ui_state.params.get("DashcamQcamRedo") else "pick a time range"
 
     def redo_click():
-      from openpilot.selfdrive.blindspot import dashcam
+      from openpilot.selfdrive.dashcam import dashcam
       try:
         drives = dashcam.qcam_drives()
       except Exception:
@@ -370,7 +370,7 @@ class DeveloperLayoutMici(NavScroller):
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
     # like sunnypilot's notes beside a toggle: what the Google Drive upload still needs, else "ready"
-    from openpilot.selfdrive.blindspot import small
+    from openpilot.selfdrive.dashcam import small
     needed = small.setup_needed(ui_state.params.get_bool("BlindspotCam"))
     self._small_toggle.set_value(needed or "ready")
 

@@ -27,10 +27,10 @@ from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import storage
-from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
-from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import audio, dashcam, ptz, resets, restart
+from openpilot.selfdrive.dashcam import storage
+from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
+from openpilot.selfdrive.dashcam import cameras
+from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -271,7 +271,7 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
 def start_finish(out_dir: Path, unmount: bool) -> subprocess.Popen | None:
   """The drive's last minutes into the HD, LowRes and Upload folders, uploaded if online (dashcam.py), in the
   background, then the card put away (unmount)."""
-  cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.dashcam', 'finish', str(out_dir)] + (['--unmount'] if unmount else [])
+  cmd = [sys.executable, '-m', 'openpilot.selfdrive.dashcam.dashcam', 'finish', str(out_dir)] + (['--unmount'] if unmount else [])
   try:
     return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)

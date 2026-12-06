@@ -18,7 +18,7 @@ Right 5-minute videos stay on the card: UPLOAD_CAMERAS) (an .mp4, not openpilot'
 The recorder (blindspotd.py) writes each minute to a hidden working file in HD/<Camera>/
 (.rec_<camera>_<boot>_<monotonic ms>_<wall s>.avi). smalld.py, all the time it runs, turns finished ones into the HD
 and LowRes videos, joins every five LowRes minutes into an Upload video and, while the comma is online, uploads
-those. When you park, `python -m openpilot.selfdrive.blindspot.dashcam finish <folder>` does the rest of the drive
+those. When you park, `python -m openpilot.selfdrive.dashcam.dashcam finish <folder>` does the rest of the drive
 (the last minute, a shorter last Upload video), uploads it if online, and puts the card away.
 
 Names are the minute's real start. After a reboot the comma's clock can be weeks off until GPS or the internet sets
@@ -37,8 +37,8 @@ from fractions import Fraction
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import audio, storage
-from openpilot.selfdrive.blindspot.avi import read_avi
+from openpilot.selfdrive.dashcam import audio, storage
+from openpilot.selfdrive.dashcam.avi import read_avi
 
 INTERNAL_ROOT = storage.INTERNAL_DIR  # /data/media/0/dashcam
 OLD_DIRS = (Path('/data/media/0/blindspot'),)  # the old rec_... layout, removed (and the card's blindspot/)
@@ -190,14 +190,14 @@ def minute_start(work: Path, offset: float | None, final: bool) -> float | None:
 # ---------------------------------------------------------------- the videos
 
 def _av():
-  from openpilot.selfdrive.blindspot import small
+  from openpilot.selfdrive.dashcam import small
   return small._av()
 
 
 def hd_mp4(avi: Path, out: Path, sound: bytes | None = None) -> None:
   """The camera's JPEGs, as they are, in an .mp4 (plays in more players than .avi). Read straight from the file,
   so a minute cut off by a power loss (no index) converts too. sound: the mic's for this minute (audio.py)."""
-  from openpilot.selfdrive.blindspot import audio
+  from openpilot.selfdrive.dashcam import audio
   av = _av()
   (w, h, fps), frames = read_avi(avi)
   tmp = out.with_name(out.name + '.part')
@@ -290,7 +290,7 @@ def convert(root: Path, offset: float | None, final: bool = False, now: float | 
   written (and, before the time is known, this boot's) wait. Returns the minutes made (LowRes ones if made, else
   HD)."""
   small_copies = MAKE_SMALL if small_copies is None else small_copies
-  from openpilot.selfdrive.blindspot import small
+  from openpilot.selfdrive.dashcam import small
   encode = encode or small.encode
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
   made = []
@@ -415,7 +415,7 @@ def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]
 
 def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
   try:
-    from openpilot.selfdrive.blindspot import qcam_overlay
+    from openpilot.selfdrive.dashcam import qcam_overlay
     t0 = time.monotonic()
     parts = [(q, qcam_overlay.read_qlog(q.parent)) for _, q in group]
     t1, timing = time.monotonic(), {}
@@ -677,7 +677,7 @@ def waiting_uploads(root: Path) -> list[Path]:
 def upload_waiting(root: Path, run=None) -> int | None:
   """Each Upload video not in Google Drive yet -> Comma-Dashcam/<Camera>/. Stops at the first failure (no internet
   after all). Returns how many went up (None: nothing waiting)."""
-  from openpilot.selfdrive.blindspot import upload
+  from openpilot.selfdrive.dashcam import upload
   todo = waiting_uploads(root)
   if not todo:
     return None
@@ -768,7 +768,7 @@ def finish_running(pid_path: str = RUNNING_PATH) -> bool:
 def finish(root: Path, unmount: bool) -> None:
   """The drive's last minutes (the recorder has stopped): HD, LowRes, the last Upload video, uploaded if online; then
   the card is put away; then the drive's qcamera videos on the comma (QCAM_FINAL_S at most, the rest afterwards)."""
-  from openpilot.selfdrive.blindspot import small, upload
+  from openpilot.selfdrive.dashcam import small, upload
   Path(RUNNING_PATH).write_text(str(os.getpid()))
   card = unmount
   write_status('saving', card)

@@ -3,7 +3,7 @@ import struct
 import threading
 import types
 
-from openpilot.selfdrive.blindspot import ptz
+from openpilot.selfdrive.dashcam import ptz
 from openpilot.tools.blindspot import uvc_grab as u
 
 LO, HI = (-468000, -324000, 0), (468000, 324000, 100)  # +-130 deg pan, +-90 tilt, zoom 0-100

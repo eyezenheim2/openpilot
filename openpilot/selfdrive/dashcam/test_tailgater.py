@@ -1,6 +1,6 @@
 import json
 
-from openpilot.selfdrive.blindspot import tailgater as tg
+from openpilot.selfdrive.dashcam import tailgater as tg
 
 DT = 0.2  # ~5 detector results a second
 HWY = 29.0  # m/s, 65 mph

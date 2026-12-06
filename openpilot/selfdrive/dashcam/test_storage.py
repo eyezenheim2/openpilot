@@ -1,6 +1,6 @@
 import os
 
-from openpilot.selfdrive.blindspot import storage
+from openpilot.selfdrive.dashcam import storage
 
 
 def _disk(sys_block, name, size, usb=True, parts=()):
@@ -35,7 +35,7 @@ def _rec(out_dir, name, size):
 def test_is_full(tmp_path, monkeypatch):
   import shutil
   from collections import namedtuple
-  from openpilot.selfdrive.blindspot import storage
+  from openpilot.selfdrive.dashcam import storage
   Usage = namedtuple('Usage', 'total used free')
   monkeypatch.setattr(shutil, 'disk_usage', lambda p: Usage(100, 95, 5))
   assert storage.is_full(tmp_path, True)  # card over 90% used

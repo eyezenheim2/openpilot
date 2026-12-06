@@ -70,11 +70,11 @@ def honda_objects(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and CP is not None and CP.carFingerprint == "HONDA_ACCORD_11G"
 
 def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # USB blind-spot camera test (selfdrive/blindspot): records and feeds the screen's side view; never feeds driving.
+  # USB blind-spot camera test (selfdrive/dashcam): records and feeds the screen's side view; never feeds driving.
   # Sentry mode keeps it recording after the car turns off, until the car battery runs low or the time limit.
   if not params.get_bool("BlindspotCam"):
-    # its own off-and-on restart cut short by a power cut leaves it off: back on (selfdrive/blindspot/restart.py)
-    from openpilot.selfdrive.blindspot import restart
+    # its own off-and-on restart cut short by a power cut leaves it off: back on (selfdrive/dashcam/restart.py)
+    from openpilot.selfdrive.dashcam import restart
     if not restart.restore(params):
       return False
   return started or (params.get_bool("BlindspotCamSentry") and not params.get_bool("BlindspotSentryStopped"))
@@ -175,8 +175,8 @@ procs = [
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", honda_objects),
-  PythonProcess("blindspotd", "openpilot.selfdrive.blindspot.blindspotd", blindspot_cam),
-  PythonProcess("blindspot_smalld", "openpilot.selfdrive.blindspot.smalld", blindspot_small),
+  PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
+  PythonProcess("blindspot_smalld", "openpilot.selfdrive.dashcam.smalld", blindspot_small),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),

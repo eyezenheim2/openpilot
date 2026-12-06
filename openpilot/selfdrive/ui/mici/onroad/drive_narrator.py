@@ -31,7 +31,7 @@ from openpilot.selfdrive.ui.ui_state import ChestnutState, ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
-from openpilot.selfdrive.blindspot.resets import ResetWatch
+from openpilot.selfdrive.dashcam.resets import ResetWatch
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
                                                                CHILL_MODE, EXPERIMENTAL_ON, EXPERIMENTAL_OFF, CAMERAS_BACK, CAMERAS_RESETTING,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
@@ -751,11 +751,11 @@ class DriveNarrator(Widget):
 
   def _update_cameras(self, now: float) -> None:
     """The dashcam's cameras being reset (stuck, the recorder reconnects them): "Cameras resetting.", then "Cameras
-    back." once every camera has a picture again (selfdrive/blindspot/resets.py)."""
+    back." once every camera has a picture again (selfdrive/dashcam/resets.py)."""
     if now - self._cams_checked < 1.0:
       return
     self._cams_checked = now
-    from openpilot.selfdrive.blindspot import resets
+    from openpilot.selfdrive.dashcam import resets
     from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import RECORDING, camera_letters, classify
     t = time.monotonic()  # the recorder's notes are on CLOCK_MONOTONIC
     status = self._cam_status()

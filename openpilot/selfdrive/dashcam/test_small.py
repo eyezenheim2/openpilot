@@ -2,8 +2,8 @@ from io import BytesIO
 
 from PIL import Image
 
-from openpilot.selfdrive.blindspot import small
-from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
+from openpilot.selfdrive.dashcam import small
+from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 
 
 def _jpeg(w, h, shade):

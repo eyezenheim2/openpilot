@@ -4,8 +4,8 @@ import time
 import numpy as np
 import pytest
 
-from openpilot.selfdrive.blindspot import audio, dashcam
-from openpilot.selfdrive.blindspot.test_dashcam import T0, _record
+from openpilot.selfdrive.dashcam import audio, dashcam
+from openpilot.selfdrive.dashcam.test_dashcam import T0, _record
 
 R = audio.RATE
 

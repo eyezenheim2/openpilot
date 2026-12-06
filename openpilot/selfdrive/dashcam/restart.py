@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from openpilot.selfdrive.blindspot import storage
+from openpilot.selfdrive.dashcam import storage
 
 NOTE = storage.DATA_DIR / 'restart_pending'
 STALE_S = 15.0  # the off-and-on takes 4 s: a note older than this was cut short

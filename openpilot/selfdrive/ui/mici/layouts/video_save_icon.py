@@ -16,7 +16,7 @@ import time
 
 import raylib_nb as rl
 
-from openpilot.selfdrive.blindspot.dashcam import STATUS_PATH
+from openpilot.selfdrive.dashcam.dashcam import STATUS_PATH
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import SAVE_HIDDEN as HIDDEN, SAVED, SAVING, camera_polygons
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import STATUS_PATH as CAM_STATUS_PATH
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import classify_save as classify

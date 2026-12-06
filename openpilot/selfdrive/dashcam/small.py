@@ -12,8 +12,8 @@ from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 
-from openpilot.selfdrive.blindspot import storage, upload
-from openpilot.selfdrive.blindspot.avi import read_avi
+from openpilot.selfdrive.dashcam import storage, upload
+from openpilot.selfdrive.dashcam.avi import read_avi
 
 PARAM = "BlindspotSmall"
 HEIGHT = 270
@@ -93,7 +93,7 @@ def encode(segs: list[Path], out: Path, sound: bytes | None = None) -> bool:
   renamed when done: a power cut never leaves a half file that looks finished."""
   av = _av()
   from PIL import Image
-  from openpilot.selfdrive.blindspot import audio
+  from openpilot.selfdrive.dashcam import audio
   tmp = out.with_name(out.name + '.part')
   container = av.open(str(tmp), 'w', format='mp4', options={'movflags': 'frag_keyframe+empty_moov+default_base_moof'})
   stream = None

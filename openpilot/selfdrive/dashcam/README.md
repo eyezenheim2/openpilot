@@ -29,7 +29,7 @@ powered with the car off. The card is unmounted when going offroad: pull it only
 With one camera plugged in, it records into the Front folders. With two or more, each records into its own (Left,
 Right, Rear). With several cameras the sides and the rear record at 720p, and a front camera at 1080p. A front camera (say a
 gimbal OBSBOT, the one the camera commands and "camera follows" turn) is set by hand:
-`python -m openpilot.selfdrive.blindspot.cameras set front <port>` (`cameras list` shows the ports). The left blinker shows the left camera full screen, and the right blinker the right one.
+`python -m openpilot.selfdrive.dashcam.cameras set front <port>` (`cameras list` shows the ports). The left blinker shows the left camera full screen, and the right blinker the right one.
 Flashing the high beams (pulling the stalk toward you) shows the rear camera full screen for 10 seconds; flash again to
 close it sooner. A blinker takes over. (Read from the car's STALK_STATUS message, 0x374 byte 5 bit 5.)
 
@@ -38,8 +38,8 @@ with the car off and sentry mode off (so the recorder isn't using them):
 
 ```
 cd /data/openpilot
-python -m openpilot.selfdrive.blindspot.cameras list            # what's plugged in, and which is which
-python -m openpilot.selfdrive.blindspot.cameras identify left   # cover the LEFT camera with your hand first
+python -m openpilot.selfdrive.dashcam.cameras list            # what's plugged in, and which is which
+python -m openpilot.selfdrive.dashcam.cameras identify left   # cover the LEFT camera with your hand first
 ```
 
 `identify` grabs a second of video from each camera, and the dark one is the covered one. With two cameras, the other
@@ -49,9 +49,9 @@ forgets them all.
 
 ## Moving the OBSBOT
 
-A gimbal camera (OBSBOT) can be turned while recording: `python -m openpilot.selfdrive.blindspot.ptz left` (or right,
+A gimbal camera (OBSBOT) can be turned while recording: `python -m openpilot.selfdrive.dashcam.ptz left` (or right,
 up, down, zoom_in, zoom_out, center). The recorder does it (it holds the camera), 15 degrees a step across, 10 up or
-down; it points the camera straight ahead again whenever it reopens it. selfdrive/blindspot/ptz.py.
+down; it points the camera straight ahead again whenever it reopens it. selfdrive/dashcam/ptz.py.
 It can also turn on its own ("camera follows", BlindspotCamFollow): blinker, 60 degrees toward the side you signal and
 back ahead 2 s after; steering, with the steering wheel (1 degree per 1.5 of the wheel, at most 90 degrees, straight
 ahead when nearly straight), like headlights that follow the steering; both, the blinker while it's on, the steering
@@ -115,7 +115,7 @@ comma four (USB-C)
 ```
 
 - Sonix 0c45:636b UVC webcams, MJPEG 1920x1080, else 1280x720, else 640x480. AGNOS has no uvcvideo, so they're read over libusb
-  (`tools/blindspot/uvc_grab.py`, `selfdrive/blindspot/blindspotd.py`).
+  (`tools/blindspot/uvc_grab.py`, `selfdrive/dashcam/blindspotd.py`).
 - Unpowered, the camera reset when streaming started and when the car started: power the hub.
 - The 12V socket should switch off with the car (check the splitter's display goes dark after parking).
 

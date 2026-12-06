@@ -617,7 +617,7 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as an .mp4 (plays on Google Drive). The picture
   is blended with numpy and only where something is drawn; the header and panel are redrawn only when they change."""
   import numpy as np
-  from openpilot.selfdrive.blindspot import small
+  from openpilot.selfdrive.dashcam import small
   av = small._av()
   timing = {} if timing is None else timing  # seconds drawing and encoding, for the log
   tmp = out.with_name(out.name + '.part')

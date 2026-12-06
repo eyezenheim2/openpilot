@@ -3,7 +3,7 @@ import struct
 
 from PIL import Image
 
-from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
+from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 
 
 def _jpeg(color, odd=False):
@@ -53,7 +53,7 @@ def test_avi_structure(tmp_path):
 
 
 def test_sync_then_cut_keeps_frames(tmp_path):
-  from openpilot.selfdrive.blindspot import avi
+  from openpilot.selfdrive.dashcam import avi
   p = tmp_path / "a.avi"
   w = MjpegAviWriter(p, 64, 48, 10)
   frames = [_jpeg((i * 40, 0, 0)) for i in range(5)]
@@ -85,7 +85,7 @@ def test_fractional_fps(tmp_path):
 
 
 def test_measured_fps_is_written(tmp_path, monkeypatch):
-  import openpilot.selfdrive.blindspot.avi as avi
+  import openpilot.selfdrive.dashcam.avi as avi
   clock = [100.0]
   monkeypatch.setattr(avi.time, 'monotonic', lambda: clock[0])
   p = tmp_path / "m.avi"

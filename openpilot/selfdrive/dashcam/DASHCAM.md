@@ -51,12 +51,12 @@ Google Drive plays them in the browser. About 2 MB a minute per camera at most: 
 
 | File | Job |
 |---|---|
-| `selfdrive/blindspot/blindspotd.py` | records each camera's minutes into HD/<Camera>/ |
-| `selfdrive/blindspot/dashcam.py` | the folders: names the minutes, HD .mp4, LowRes, Upload videos, uploads, deletes the oldest |
-| `selfdrive/blindspot/smalld.py` | runs dashcam.py every 15 s, onroad and off; works out the time (GPS, internet) |
-| `selfdrive/blindspot/small.py` | the low-res encoding |
+| `selfdrive/dashcam/blindspotd.py` | records each camera's minutes into HD/<Camera>/ |
+| `selfdrive/dashcam/dashcam.py` | the folders: names the minutes, HD .mp4, LowRes, Upload videos, uploads, deletes the oldest |
+| `selfdrive/dashcam/smalld.py` | runs dashcam.py every 15 s, onroad and off; works out the time (GPS, internet) |
+| `selfdrive/dashcam/small.py` | the low-res encoding |
 
-At park, `python -m openpilot.selfdrive.blindspot.dashcam finish <folder> [--unmount]` does the drive's last
+At park, `python -m openpilot.selfdrive.dashcam.dashcam finish <folder> [--unmount]` does the drive's last
 minutes, uploads them if online, and puts the card away. Made at low priority on one core; no new LowRes while the
 comma is above 80 °C.
 

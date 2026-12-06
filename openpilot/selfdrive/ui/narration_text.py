@@ -212,7 +212,7 @@ CHESTNUT_CONNECTED = "Chestnut connected."
 EXPERIMENTAL_ON = "Experimental mode on."
 CHILL_MODE = "Chill mode."
 EXPERIMENTAL_OFF = "Experimental mode off."
-# the dashcam's cameras being reset by the recorder (selfdrive/blindspot/resets.py), then all back
+# the dashcam's cameras being reset by the recorder (selfdrive/dashcam/resets.py), then all back
 CAMERAS_RESETTING = "Cameras resetting."
 CAMERAS_BACK = "Cameras back."
 # the chestnut drops out mid-drive and modeld falls back to the small model: say which one it's driving on now

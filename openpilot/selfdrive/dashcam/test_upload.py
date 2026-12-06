@@ -1,5 +1,5 @@
 
-from openpilot.selfdrive.blindspot import upload
+from openpilot.selfdrive.dashcam import upload
 
 
 def test_configured(tmp_path):

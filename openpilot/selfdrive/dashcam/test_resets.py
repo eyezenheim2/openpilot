@@ -1,4 +1,4 @@
-from openpilot.selfdrive.blindspot import resets
+from openpilot.selfdrive.dashcam import resets
 
 
 def test_resetting_then_back_once_each(tmp_path):

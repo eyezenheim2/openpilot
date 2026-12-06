@@ -3,7 +3,7 @@ import struct
 
 from PIL import Image
 
-from openpilot.selfdrive.blindspot import blindspotd as b
+from openpilot.selfdrive.dashcam import blindspotd as b
 
 
 def test_find_usb_node(tmp_path):

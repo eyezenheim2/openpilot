@@ -1,7 +1,7 @@
 import os
 import sys
 
-from openpilot.selfdrive.blindspot import restart
+from openpilot.selfdrive.dashcam import restart
 
 
 class _Params(dict):

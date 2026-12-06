@@ -7,10 +7,10 @@ own video (drive_<time>_left.avi, ...).
 
 Telling them apart, once (car off, sentry mode off, so the recorder isn't using the cameras):
 
-  python -m openpilot.selfdrive.blindspot.cameras list            # what's plugged in, and which is which
-  python -m openpilot.selfdrive.blindspot.cameras identify left   # cover the LEFT camera with your hand first
-  python -m openpilot.selfdrive.blindspot.cameras set right 3-1.3 # or by port, by hand
-  python -m openpilot.selfdrive.blindspot.cameras clear
+  python -m openpilot.selfdrive.dashcam.cameras list            # what's plugged in, and which is which
+  python -m openpilot.selfdrive.dashcam.cameras identify left   # cover the LEFT camera with your hand first
+  python -m openpilot.selfdrive.dashcam.cameras set right 3-1.3 # or by port, by hand
+  python -m openpilot.selfdrive.dashcam.cameras clear
 
 identify grabs a second of video from every camera; the darkest one is the covered one. With two cameras, the other
 one gets the other side (identify left: the other is right). Cameras not set up yet are named in port order.

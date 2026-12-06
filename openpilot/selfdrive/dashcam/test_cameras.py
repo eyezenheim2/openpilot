@@ -1,4 +1,4 @@
-from openpilot.selfdrive.blindspot import cameras
+from openpilot.selfdrive.dashcam import cameras
 
 
 def test_one_camera_is_unnamed_as_always():

@@ -4,8 +4,8 @@ import types
 
 import pytest
 
-from openpilot.selfdrive.blindspot import dashcam, smalld
-from openpilot.selfdrive.blindspot.test_small import _seg
+from openpilot.selfdrive.dashcam import dashcam, smalld
+from openpilot.selfdrive.dashcam.test_small import _seg
 
 T0 = time.mktime((2026, 12, 4, 8, 39, 39, 0, 0, -1))  # a made-up drive start, local time
 
@@ -180,7 +180,7 @@ def _qseg(realdata, route, n, mtime, data=None):
   d.mkdir(parents=True, exist_ok=True)
   q = d / 'qcamera.ts'
   if data is None:
-    from openpilot.selfdrive.blindspot.test_qcam_overlay import _qcam
+    from openpilot.selfdrive.dashcam.test_qcam_overlay import _qcam
     _qcam(q, frames=10, w=64, h=48)  # a real MPEG-TS video, like openpilot's
   else:
     q.write_bytes(data)
@@ -243,7 +243,7 @@ def test_old_mount_folder_removed_only_when_empty(tmp_path, monkeypatch):
 
 
 def test_old_qcamera_ts_made_into_mp4_and_sent_again(tmp_path):
-  from openpilot.selfdrive.blindspot.test_qcam_overlay import _qcam
+  from openpilot.selfdrive.dashcam.test_qcam_overlay import _qcam
   root = tmp_path / 'card'
   (root / 'qcamera').mkdir(parents=True)
   old = _qcam(root / 'qcamera' / '2026-01-02_03-04-05_qcamera_5minute.ts', frames=10, w=64, h=48)
@@ -326,7 +326,7 @@ def test_qcamera_only_on_the_comma_and_after_the_card_is_put_away(tmp_path, monk
   calls = []
   monkeypatch.setattr(dashcam, 'qcam_join', lambda root, **k: calls.append(('qcam', root, k['final'])) or [])
   monkeypatch.setattr(dashcam.storage, 'unmount_card', lambda: calls.append(('unmount',)), raising=False)
-  from openpilot.selfdrive.blindspot import small
+  from openpilot.selfdrive.dashcam import small
   monkeypatch.setattr(small, 'enabled', lambda: False)  # offline: nothing to upload
   dashcam.process(card, 0.0)  # smalld's pass on the card: no qcamera there
   dashcam.process(home, 0.0)

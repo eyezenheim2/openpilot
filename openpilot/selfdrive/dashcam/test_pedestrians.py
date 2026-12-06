@@ -1,6 +1,6 @@
 import numpy as np
 
-from openpilot.selfdrive.blindspot import pedestrians as p
+from openpilot.selfdrive.dashcam import pedestrians as p
 
 
 def test_letterbox_keeps_the_shape_and_ratio():

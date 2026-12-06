@@ -141,7 +141,7 @@ def test_knows_when_the_recorder_has_the_camera(tmp_path):
   (tmp_path / '1' / 'cmdline').write_bytes(b'python\0-m\0openpilot.selfdrive.ui.ui\0')
   assert not recorder_running(tmp_path)
   (tmp_path / '8625').mkdir()
-  (tmp_path / '8625' / 'cmdline').write_bytes(b'openpilot.selfdrive.blindspot.blindspotd\0')
+  (tmp_path / '8625' / 'cmdline').write_bytes(b'openpilot.selfdrive.dashcam.blindspotd\0')
   assert recorder_running(tmp_path)
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a recorded rear-camera drive through the tailgater logic (selfdrive/blindspot/tailgater.py), on a PC.
+"""Replay a recorded rear-camera drive through the tailgater logic (selfdrive/dashcam/tailgater.py), on a PC.
 
   replay_tailgater.py drive_111812.avi --start 2026-12-01T11:18:12 rlog0.zst rlog1.zst ... [--out overlay.mp4]
 
@@ -16,7 +16,7 @@ import sys
 
 import numpy as np
 
-from openpilot.selfdrive.blindspot.tailgater import TailgaterTracker
+from openpilot.selfdrive.dashcam.tailgater import TailgaterTracker
 
 VEHICLES = [2, 3, 5, 7]  # COCO: car, motorcycle, bus, truck
 FPS = 10.0

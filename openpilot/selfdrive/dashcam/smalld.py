@@ -13,7 +13,7 @@ import os
 import time
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import dashcam, small, storage, upload
+from openpilot.selfdrive.dashcam import dashcam, small, storage, upload
 
 CHECK_EVERY_S = 15.0
 

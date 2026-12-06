@@ -3,7 +3,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from openpilot.selfdrive.blindspot import qcam_overlay as q
+from openpilot.selfdrive.dashcam import qcam_overlay as q
 
 
 def _qcam(path, frames=40, w=526, h=330):
@@ -72,7 +72,7 @@ def test_the_wheel_turns_left_for_a_left_angle():
 def test_the_planned_path_is_drawn_on_the_road_ahead():
   import types
   import numpy as np
-  from openpilot.selfdrive.blindspot import qcam_overlay as q
+  from openpilot.selfdrive.dashcam import qcam_overlay as q
   t = np.array(q.T_IDXS)
   x = 15.0 * t
   c = np.polynomial.polynomial.polyfit(t, np.stack([x, 0 * x, 0 * x], 1), 4)  # straight ahead, fitted like modeld
@@ -88,7 +88,7 @@ def test_the_planned_path_is_drawn_on_the_road_ahead():
 
 
 def test_the_path_reddens_the_harder_openpilot_plans_to_brake():
-  from openpilot.selfdrive.blindspot.qcam_overlay import path_color
+  from openpilot.selfdrive.dashcam.qcam_overlay import path_color
   speed_up, hold, gentle, firm, hard = path_color(1.0), path_color(0.0), path_color(-0.5), path_color(-1.0), path_color(-2.5)
   assert speed_up == hold and hold[1] > hold[0] and hold[1] > hold[2]  # green, holding speed too
   assert gentle[0] > 200 and gentle[1] > 200 and gentle[2] < 80  # yellow
@@ -97,7 +97,7 @@ def test_the_path_reddens_the_harder_openpilot_plans_to_brake():
 
 
 def test_the_header_and_panel_draw_with_and_without_the_segments_info():
-  from openpilot.selfdrive.blindspot import qcam_overlay as q
+  from openpilot.selfdrive.dashcam import qcam_overlay as q
   s = q.Sample(wall=1764921669.0, blinker_r=True, accel_out=-0.85, dm_seen=True, dm_active=True, dm_face=True)
   info = dict(device='mici', car='HONDA_ACCORD_11G', dongle='6504a94602f1de53', remote='https://github.com/x/openpilot.git',
               branch='planted_steering2', commit='a806cbee0f', commit_date="'2026-12-05 09:05:00 -0800'", dirty=False)
