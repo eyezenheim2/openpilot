@@ -5,7 +5,7 @@
 - with BlindspotCamRecord on, records each camera's video a minute at a time (the camera's JPEGs stored as they are,
   so almost no CPU) into HD/<Camera>/ on the USB card (FAT32 or ext4, see storage.py) if there is one, else
   /data/media/0/dashcam; dashcam.py and smalld.py name them, make the LowRes and Upload videos and upload those.
-  Oldest videos deleted to stay under the cap (card: 90% full, the comma: 15 GB free). BlindspotCamFormat 1: 2 JPEG
+  Oldest videos deleted to stay under the cap (card: 90% full, the comma: 10 GB free). BlindspotCamFormat 1: 2 JPEG
   frames a second into Frames/<Camera>/ instead, for offline detector tests
 - with BlindspotCamView on, writes a mirrored preview (320x240 RGBA) to /dev/shm for the driving screen
 - publishes its state for the screen's camera icon (/dev/shm/blindspot_status.json)
