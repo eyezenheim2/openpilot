@@ -26,6 +26,10 @@ CONF_W = 52
 HEADER_H = 70
 BORDER = 6  # the video's frame, like the driving screen's
 BORDER_RGB = (172, 182, 184)
+# the border's colour by openpilot's state, like the driving screen: green engaged, white-grey while the driver
+# overrides (gas or steering), openpilot's dark blue disengaged
+BORDER_COLORS = {'engaged': (23, 134, 68), 'override': (215, 218, 220), 'off': (23, 51, 73)}
+OVERRIDE_HOLD_NS = int(0.3e9)  # override shown this long after it ends, so a flapping override shows steady (status.py)
 DEVICES = {'mici': 'mici (comma 4)', 'tizi': 'tizi (comma 3X)', 'tici': 'tici (comma 3)'}
 MS_TO_MPH = 2.23694
 HEIGHT_INIT = 1.22  # the camera above the road until calibration says (openpilot's HEIGHT_INIT)
@@ -78,6 +82,7 @@ class Sample:
   dm_distracted: bool = False
   dm_pitch: float = 0.0  # radians, + up
   dm_yaw: float = 0.0  # radians, + left as the UI draws it
+  status: str = 'off'  # 'engaged', 'override' (the driver on the gas or steering) or 'off': the border's colour
   wall: float | None = None  # the time of day, if known
 
 
@@ -112,6 +117,8 @@ def read_track(msgs, name: str = '') -> Track:
   carState (10 a second in a qlog) with the latest of everything else."""
   tr = Track(name=name)
   cur = Sample()
+  sd_enabled = sd_override = False
+  last_override = None
   frames: list[tuple[int, int]] = []
   for m in msgs:
     w = m.which()
@@ -122,6 +129,14 @@ def read_track(msgs, name: str = '') -> Track:
       cur.v_cruise = getattr(cs, 'vCruise', 0.0) or cs.cruiseState.speed * 3.6
       cur.steering_pressed, cur.gas, cur.brake = cs.steeringPressed, cs.gasPressed, cs.brakePressed
       cur.blinker_l, cur.blinker_r = bool(getattr(cs, 'leftBlinker', False)), bool(getattr(cs, 'rightBlinker', False))
+      engaged = sd_enabled or cur.lat_active or cur.long_active  # lateral alone counts (sunnypilot's MADS)
+      overriding = sd_override or (engaged and (cur.gas or (cur.lat_active and cur.steering_pressed)))
+      if overriding:
+        last_override = t
+      if overriding or (engaged and last_override is not None and t - last_override < OVERRIDE_HOLD_NS):
+        cur.status = 'override'
+      else:
+        cur.status = 'engaged' if engaged else 'off'
       s = Sample(**vars(cur))
       tr.times.append(t)
       tr.samples.append(s)
@@ -182,6 +197,8 @@ def read_track(msgs, name: str = '') -> Track:
     elif w == 'selfdriveState':
       sd = m.selfdriveState
       cur.alert, cur.experimental = sd.alertText1, sd.experimentalMode
+      sd_enabled = bool(getattr(sd, 'enabled', False))
+      sd_override = str(getattr(sd, 'state', '')) in ('overriding', 'preEnabled')
     elif w in ('gpsLocation', 'gpsLocationExternal') and tr.gps_offset is None:
       g = getattr(m, w)
       try:
@@ -642,14 +659,15 @@ def header(width: int, s: Sample, name: str, t_in: float, info: dict | None = No
 
 
 @lru_cache(maxsize=4)
-def video_frame(w: int, h: int) -> tuple:
-  """The video's frame, like the driving screen's: a light border with rounded corners, the dark background outside
-  them. As (rows, columns, colours) of the pixels it covers, set over each frame."""
+@lru_cache(maxsize=8)
+def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB) -> tuple:
+  """The video's frame, like the driving screen's: a border with rounded corners (rgb: BORDER_COLORS by openpilot's
+  state), the dark background outside them. As (rows, columns, colours) of the pixels it covers, set over each frame."""
   import numpy as np
   im = Image.new('RGBA', (w, h), (*BG, 255))
   d = ImageDraw.Draw(im)
   d.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(0, 0, 0, 0))
-  d.rounded_rectangle((BORDER // 2, BORDER // 2, w - 1 - BORDER // 2, h - 1 - BORDER // 2), radius=22, outline=(*BORDER_RGB, 255),
+  d.rounded_rectangle((BORDER // 2, BORDER // 2, w - 1 - BORDER // 2, h - 1 - BORDER // 2), radius=22, outline=(*rgb, 255),
                       width=BORDER)
   a = np.asarray(im)
   ys, xs = np.nonzero(a[:, :, 3] >= 128)
@@ -798,7 +816,7 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
             cache['hkey'] = hk
             canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9, track.info))
           canvas[HEADER_H:HEADER_H + vh, :vw] = img
-          fy, fx, fc = video_frame(vw, vh)
+          fy, fx, fc = video_frame(vw, vh, BORDER_COLORS.get(s.status, BORDER_RGB))
           canvas[HEADER_H + fy, fx] = fc
           for y0, y1, x0, x1, rgb_a, al in cache['regions']:
             view = canvas[HEADER_H + y0:HEADER_H + y1, x0:x1]
