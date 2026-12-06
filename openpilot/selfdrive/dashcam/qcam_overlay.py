@@ -24,7 +24,10 @@ FPS = 20
 PANEL_W = 350  # the telemetry, and the confidence column at its right edge
 CONF_W = 52
 HEADER_H = 70
-BORDER = 9  # the video's frame, like the driving screen's (thick enough to cover the picture's edge)
+BORDER = 9  # the video's frame at the qcamera's own size (526 px wide): ~1.8% of the width, like op-replay-clipper's
+BORDER_SHARE = BORDER / 526  # the frame's thickness for any width (border())
+VIDEO_SCALE = 1.5  # the Drive videos show the road this much larger than the qcamera (790 x 496), so the picture and
+                   # its frame fill ~70% of the width beside the telemetry, as op-replay-clipper's ui-alt does
 BORDER_RGB = (172, 182, 184)
 # the border's colour by openpilot's state, like the driving screen: green engaged, white-grey while the driver
 # overrides (gas or steering), openpilot's dark blue disengaged
@@ -374,23 +377,23 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
   k = 3.6 if metric else MS_TO_MPH
   # MAX box
   bw, bh = int(h * 0.2), int(h * 0.24)
-  m0 = BORDER + 10
+  m0 = border(w) + int(h * 0.03)
   d.rounded_rectangle((m0, m0, m0 + bw, m0 + bh), radius=10, fill=(20, 20, 24, 200), outline=(200, 200, 200, 140), width=2)
   _text_c(d, (m0 + bw / 2, m0 + 4), 'MAX', font(int(bh * 0.22), 'SemiBold'), GREY)
   set_ok = 0 < s.v_cruise < 250
   set_v = (s.v_cruise if metric else s.v_cruise / 1.609344) if set_ok else None
   _text_c(d, (m0 + bw / 2, m0 + 4 + bh * 0.3), f"{set_v:.0f}" if set_v is not None else '–', font(int(bh * 0.45)), WHITE)
   # the narrator's caption on top, then the speed
-  top = BORDER + 6
+  top = border(w) + int(h * 0.02)
   if s.caption:
     top = draw_caption(d, w, top, *s.caption) + 2
   _text_c(d, (w / 2, top), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
   _text_c(d, (w / 2, top + h * 0.27), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (220, 220, 220))
-  # Experimental mode: openpilot's atom
-  if s.experimental:
-    r = int(h * 0.105)
-    atom = experimental_mark(r)
-    o.alpha_composite(atom, (w - m0 - 2 * r, m0))
+  # the driving mode at the top right, as on the driving screen: openpilot's atom in Experimental mode, the steering
+  # wheel on a dark disc in Chill mode
+  r = int(h * 0.105)
+  mark = experimental_mark(r) if s.experimental else chill_mark(r)
+  o.alpha_composite(mark, (w - m0 - 2 * r, m0))
   if s.stop_sign:  # the car sees a stop sign: a sign pops up under the Experimental mark
     r = int(h * 0.09)
     draw_stop_sign(d, (w - m0 - int(h * 0.105), m0 + int(h * 0.21) + 10 + r), r)
@@ -402,7 +405,7 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
     tw = d.textlength(s.alert, font=f)
     ah = int(h * 0.17)
     x0, x1 = max(8, w / 2 - tw / 2 - 30), min(w - 8, w / 2 + tw / 2 + 30)
-    yb = h - BORDER - 10
+    yb = h - border(w) - int(h * 0.03)
     d.rounded_rectangle((x0, yb - ah, x1, yb), radius=10, fill=(24, 24, 26, 225))
     _text_c(d, (w / 2, yb - ah + (ah - f.size) / 2 - 2), s.alert, f, WHITE)
   return o
@@ -590,6 +593,17 @@ def confidence_column(p: Image.Image, x0: int, height: int, s: Sample) -> None:
   p.paste(grad, (int(cx - r), int(y - r)), ball)
 
 
+@lru_cache(maxsize=4)
+def chill_mark(r: int) -> Image.Image:
+  """Chill mode's mark on the driving screen: a white steering wheel on a dark disc."""
+  im = Image.new('RGBA', (2 * r, 2 * r), (0, 0, 0, 0))
+  ImageDraw.Draw(im).ellipse((0, 0, 2 * r - 1, 2 * r - 1), fill=(14, 14, 16, 235))
+  wr = int(r * 0.72)
+  wheel = steering_wheel(wr, 0.0)
+  im.alpha_composite(wheel, (r - wr, r - wr))
+  return im
+
+
 @lru_cache(maxsize=256)
 def steering_wheel(r: int, angle: float) -> Image.Image:
   """A white steering wheel with three openings (a long one over the top, two ovals below), turned by angle
@@ -658,7 +672,16 @@ def header(width: int, s: Sample, name: str, t_in: float, info: dict | None = No
   return hd
 
 
-@lru_cache(maxsize=4)
+def scaled(im: Image.Image, size: tuple[int, int]) -> Image.Image:
+  """The panel or header drawn at the qcamera's size, brought up to the larger video's (VIDEO_SCALE)."""
+  return im if im.size == size else im.resize(size, Image.LANCZOS)
+
+
+def border(w: int) -> int:
+  """The frame's thickness for a picture w px wide."""
+  return max(BORDER, int(round(w * BORDER_SHARE)))
+
+
 @lru_cache(maxsize=8)
 def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB) -> tuple:
   """The video's frame, like the driving screen's: a border with rounded corners (rgb: BORDER_COLORS by openpilot's
@@ -666,9 +689,10 @@ def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB) -> tuple:
   import numpy as np
   im = Image.new('RGBA', (w, h), (*BG, 255))
   d = ImageDraw.Draw(im)
-  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(0, 0, 0, 0))
+  b, radius = border(w), int(round(w * 0.05))  # rounded corners like op-replay-clipper's
+  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=(0, 0, 0, 0))
   # from the very edge: drawn inset, a few pixels of picture showed outside the border (comma connect)
-  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, outline=(*rgb, 255), width=BORDER)
+  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, outline=(*rgb, 255), width=b)
   a = np.asarray(im)
   ys, xs = np.nonzero(a[:, :, 3] >= 128)
   return ys, xs, a[ys, xs, :3]
@@ -805,10 +829,13 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           k = bisect.bisect_left(track.frame_times, at) if track.frame_times else int((at - start) * FPS / 1e9)
           lines.append(((base + k) / FPS, voice, said_parts))
         for n, frame in enumerate(_frames(i, vs, timing, ts_path)):
-          img = frame.to_ndarray(format='rgb24')
+          sw, sh = int(frame.width * VIDEO_SCALE) // 2 * 2, int(frame.height * VIDEO_SCALE) // 2 * 2
+          img = (frame.reformat(width=sw, height=sh, format='rgb24', interpolation='BICUBIC').to_ndarray()
+                 if (sw, sh) != (frame.width, frame.height) else frame.to_ndarray(format='rgb24'))
           vh, vw = img.shape[:2]
           if stream is None:
-            W, H = (vw + PANEL_W + 1) // 2 * 2, (vh + HEADER_H + 1) // 2 * 2
+            pw, hh = int(PANEL_W * VIDEO_SCALE) // 2 * 2, int(HEADER_H * VIDEO_SCALE) // 2 * 2  # all of it larger
+            W, H = vw + pw, vh + hh
             stream = o.add_stream('libx264', rate=FPS, options=dict(CODEC_OPTIONS))
             stream.width, stream.height, stream.pix_fmt = W, H, 'yuv420p'
             stream.codec_context.thread_count = ENCODE_THREADS
@@ -820,16 +847,16 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           k = _key(s)
           if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
             cache.update(key=k, regions=_alpha_regions(video_overlay((vw, vh), s, metric)))
-            canvas[HEADER_H:HEADER_H + vh, vw:vw + PANEL_W] = np.asarray(panel(vh, s, track.info.get('steer', '')))[:, :canvas.shape[1] - vw]
+            canvas[hh:hh + vh, vw:vw + pw] = np.asarray(scaled(panel(int(vh / VIDEO_SCALE), s, track.info.get('steer', '')), (pw, vh)))
           hk = (int((t - start) / 1e9), int(s.wall / 60) if s.wall else None, track.name)
           if cache.get('hkey') != hk:
             cache['hkey'] = hk
-            canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9, track.info))
-          canvas[HEADER_H:HEADER_H + vh, :vw] = img
+            canvas[:hh] = np.asarray(scaled(header(int(W / VIDEO_SCALE), s, track.name, (t - start) / 1e9, track.info), (W, hh)))
+          canvas[hh:hh + vh, :vw] = img
           fy, fx, fc = video_frame(vw, vh, BORDER_COLORS.get(s.status, BORDER_RGB))
-          canvas[HEADER_H + fy, fx] = fc
+          canvas[hh + fy, fx] = fc
           for y0, y1, x0, x1, rgb_a, al in cache['regions']:
-            view = canvas[HEADER_H + y0:HEADER_H + y1, x0:x1]
+            view = canvas[hh + y0:hh + y1, x0:x1]
             view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
           t1 = time.monotonic()
           vf = av.VideoFrame.from_ndarray(canvas, format='rgb24')
