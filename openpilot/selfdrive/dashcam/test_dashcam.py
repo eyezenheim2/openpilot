@@ -458,3 +458,23 @@ def test_qcamera_dated_when_filmed_not_when_made(tmp_path):
   before = other.stat().st_mtime
   dashcam._qcam_date(other)
   assert other.stat().st_mtime == before
+
+
+def test_qcamera_minutes_ordered_by_the_gps_not_the_file_times_so_a_drive_doesnt_jump(tmp_path, monkeypatch):
+  monkeypatch.setattr(dashcam, 'ROUTE_CLOCKS', tmp_path / 'route_clocks.json')
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  for n in range(10):  # the drive home, clock right
+    _qseg(realdata, '000000c1--home', n, T0 + 3600 + 60 * (n + 1), data=b'x')
+  for n in range(2):  # parked at work an hour before, the comma's clock not set yet: file times land mid-drive
+    _qseg(realdata, '000000c0--park', n, T0 + 3600 + 60 * (n + 3) + 30, data=b'x')
+  monkeypatch.setattr(dashcam, '_first_fix', lambda d: (
+    (500.0, T0 - 500.0) if d.name.startswith('000000c0') and d.name.endswith('--0') else
+    (2000.0, T0 + 3600 - 2000.0) if d.name.startswith('000000c1') and d.name.endswith('--0') else None))
+  joined = []
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join(joined))
+  made = dashcam.qcam_join(home, realdata, now=T0 + 9000, overlay=False, final=True)
+  assert sorted(joined) == [['000000c0--park--0', '000000c0--park--1'],
+                            [f'000000c1--home--{n}' for n in range(5)], [f'000000c1--home--{n}' for n in range(5, 10)]]
+  assert sorted(p.name for p in made) == sorted(f"{dashcam.stamp(t)}_qcamera_5minute.mp4" for t in (T0, T0 + 3600, T0 + 3900))
