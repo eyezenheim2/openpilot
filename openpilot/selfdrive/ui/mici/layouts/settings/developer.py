@@ -187,11 +187,11 @@ class DeveloperLayoutMici(NavScroller):
                                                               "that follow the steering.\n" +
                                                               "both: the blinker while it's on, else the steering.")
     self._small_toggle = BigParamControl("google drive", "BlindspotSmall",
-                                         description="Uploads 5-minute low-res dashcam videos to Google Drive " +
-                                                     "(Comma-Dashcam/Front, Left, Right), plus the comma's road " +
-                                                     "video with a telemetry overlay (speed, steering, gas, brake, " +
-                                                     "alerts) in qcamera, while the comma has internet, a phone " +
-                                                     "hotspot too. HD stays on the card. Needs rclone.")
+                                         description="Uploads the comma's road video with a telemetry overlay " +
+                                                     "(speed, steering, gas, brake, alerts) to Google Drive " +
+                                                     "(Comma-Dashcam/qcamera), while the comma has internet, a phone " +
+                                                     "hotspot too. The dashcam's own videos stay on the card. " +
+                                                     "Needs rclone.")
     def redo_value() -> str:
       return "queued" if ui_state.params.get("DashcamQcamRedo") else "pick a time range"
 

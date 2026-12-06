@@ -37,12 +37,9 @@ card is 90% full (the comma: 15 GB free), the oldest minutes are deleted first.
 
 ## In Google Drive
 
-Only the Upload and qcamera videos, nothing else:
+Only the qcamera videos, nothing else (the Front / Left / Right 5-minute videos stay on the card):
 
 ```
-Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4
-Comma-Dashcam/Left/2026-12-04_08-39-39_left_5minute.mp4
-Comma-Dashcam/Right/2026-12-04_08-39-39_right_5minute.mp4
 Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4
 ```
 

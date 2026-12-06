@@ -91,17 +91,14 @@ def test_upload_videos_join_lowres_minutes_and_go_up_once(tmp_path):
   with av.open(str(made[0])) as c:
     assert len(list(c.decode(c.streams.video[0]))) == 5 * 30  # five minutes (2 s each here) at 15 fps
   assert dashcam.join_ready(tmp_path, final=True) == []  # each minute joined once
-  sent = []
-  assert dashcam.upload_waiting(tmp_path, run=lambda cmd: sent.append(cmd[3]) or 0) == 2
-  assert sent[0] == 'gdrive:Comma-Dashcam/Right/2026-12-04_08-39-39_right_5minute.mp4'
-  assert dashcam.upload_waiting(tmp_path, run=lambda cmd: 0) is None  # all up
+  assert dashcam.upload_waiting(tmp_path, run=lambda cmd: 0) is None  # the cameras' videos aren't sent: only qcamera
   assert sorted(p.name for p in (tmp_path / 'Upload' / 'Right').glob('*.mp4')) == [p.name for p in made]
 
 
 def test_no_internet_nothing_marked(tmp_path):
-  d = tmp_path / 'Upload' / 'Front'
+  d = tmp_path / 'qcamera'
   d.mkdir(parents=True)
-  (d / '2026-12-04_08-39-39_front_5minute.mp4').write_bytes(b'v')
+  (d / '2026-12-04_08-39-39_qcamera_5minute.mp4').write_bytes(b'v')
   assert dashcam.upload_waiting(tmp_path, run=lambda cmd: 1) == 0
   assert len(dashcam.waiting_uploads(tmp_path)) == 1
 

@@ -11,8 +11,8 @@
                                                       comma (/data/media/0/dashcam/qcamera), never the card;
                                                       the newest drive first
 
-Google Drive gets only these: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4 (Left, Right, Rear) and
-Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4 (an .mp4, not openpilot's
+Google Drive gets only these: Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4 (the Front / Left /
+Right 5-minute videos stay on the card: UPLOAD_CAMERAS) (an .mp4, not openpilot's
 .ts, so Google Drive and phones play it).
 
 The recorder (blindspotd.py) writes each minute to a hidden working file in HD/<Camera>/
@@ -650,10 +650,13 @@ def qcam_ts_to_mp4(root: Path) -> list[Path]:
   return made
 
 
+UPLOAD_CAMERAS = False  # the Front / Left / Right 5-minute videos aren't sent (kept on the card); only qcamera
+
+
 def waiting_uploads(root: Path) -> list[Path]:
   out = []
   up_root = root / UPLOAD
-  for d in sorted(up_root.glob('*')) if up_root.is_dir() else []:
+  for d in (sorted(up_root.glob('*')) if UPLOAD_CAMERAS and up_root.is_dir() else []):
     done = _read_list(d / UPLOADED)
     out += [p for p in sorted(d.glob('*.mp4')) if UPLOAD_RE.match(p.name) and p.name not in done]
   q = root / QCAM
