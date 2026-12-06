@@ -57,10 +57,12 @@ def test_renders_the_video_with_the_panel_beside_it(tmp_path):
   with av.open(str(out)) as c:
     st = c.streams.video[0]
     frames = list(c.decode(st))
-    assert (st.codec_context.width, st.codec_context.height) == (526 + q.PANEL_W, 330 + q.HEADER_H)
+    k = q.VIDEO_SCALE  # the road, panel and header all VIDEO_SCALE larger (op-replay-clipper's proportions)
+    vw, pw, hh = int(526 * k) // 2 * 2, int(q.PANEL_W * k) // 2 * 2, int(q.HEADER_H * k) // 2 * 2
+    assert (st.codec_context.width, st.codec_context.height) == (vw + pw, int(330 * k) // 2 * 2 + hh)
     assert len(frames) == 80  # both minutes, one after the other
   img = frames[0].to_image()
-  assert img.getpixel((526 + q.PANEL_W // 2, q.HEADER_H + 28 + 34)) != (0, 0, 0)  # the panel's wheel is drawn
+  assert img.getpixel((vw + pw // 2, hh + int((28 + 34) * k))) != (0, 0, 0)  # the panel's wheel is drawn
 
 
 def test_the_wheel_turns_left_for_a_left_angle():
@@ -213,3 +215,17 @@ def test_the_border_is_green_engaged_white_grey_on_override_and_dark_blue_off():
   colours = {st: q.video_frame(526, 330, q.BORDER_COLORS[st])[2] for st in q.BORDER_COLORS}
   assert tuple(colours['engaged'][len(colours['engaged']) // 2]) in (q.BORDER_COLORS['engaged'], q.BG)
   assert any(tuple(c) == q.BORDER_COLORS['override'] for c in colours['override'])
+
+
+def test_chill_mode_shows_the_steering_wheel_mark_where_experimental_shows_the_atom():
+  chill = q.video_overlay((790, 496), q.Sample(experimental=False))
+  exp = q.video_overlay((790, 496), q.Sample(experimental=True))
+  r = int(496 * 0.105)
+  m0 = q.border(790) + int(496 * 0.03)
+  c = (790 - m0 - r, m0 + r)  # the mark's centre
+  assert chill.getpixel(c)[3] > 200 and exp.getpixel(c)[3] > 200
+  assert chill.getpixel(c)[:3] != exp.getpixel(c)[:3]
+
+
+def test_the_frame_is_as_thick_for_its_size_as_op_replay_clipper_s():
+  assert q.border(526) == q.BORDER and q.border(790) == 14
