@@ -14,6 +14,7 @@ T0 = time.mktime((2026, 12, 4, 8, 39, 39, 0, 0, -1))  # a made-up drive start, l
 def _same_boot(monkeypatch, tmp_path):
   monkeypatch.setattr(dashcam, 'boot_id', lambda: 'abcd1234')
   monkeypatch.setattr(dashcam, 'LOCK_PATH', str(tmp_path / 'lock'))
+  monkeypatch.setattr(dashcam, 'GOPRO', tmp_path / 'gopro.json')
 
 
 def _record(root, role, minutes, start_mono=1000.0, stale_wall=1791790000.0, real=True):
@@ -198,15 +199,15 @@ def test_qcamera_five_minutes_joined_uploaded_and_kept(tmp_path):
     _qseg(realdata, '0000008f--9a85', n, T0 + 60 * (n + 1))  # minute n written to its end
   now = T0 + 60 * 7 + 5  # minute 6 still being written
   made = dashcam.qcam_join(root, realdata, now=now, overlay=False)
-  assert [p.name for p in made] == [f"{dashcam.stamp(T0)}_qcamera_5minute.mp4"]
+  assert [p.name for p in made] == ["GH014301.MP4"]  # drive 0x8f = 143, part 1
   assert _frames(made[0]) == 50  # the five minutes one after another, in an .mp4 (Google Drive plays it)
   assert dashcam.qcam_join(root, realdata, now=now, overlay=False) == []  # each minute once; 5 waits for its group
   later = dashcam.qcam_join(root, realdata, now=now + 600, overlay=False)  # the drive ended: the shorter last one
-  assert [_frames(p) for p in later] == [20]
+  assert [_frames(p) for p in later] == [20] and later[0].name == "GH014302.MP4"
   sent = []
   assert dashcam.upload_waiting(root, run=lambda cmd: sent.append(cmd[3]) or 0) == 2
-  assert sent[0] == f"gdrive:Comma-Dashcam/qcamera/{dashcam.stamp(T0)}_qcamera_5minute.mp4"
-  assert len(list((root / 'qcamera').glob('*.mp4'))) == 2  # kept on the card
+  assert sent[0] == "gdrive:Comma-Dashcam/qcamera/GH014301.MP4"
+  assert len(list((root / 'qcamera').glob('GH*.MP4'))) == 2  # kept on the card
   assert dashcam.upload_waiting(root, run=lambda cmd: 0) is None  # and each sent once
   assert (realdata / '0000008f--9a85--0' / 'qcamera.ts').exists()  # openpilot's own untouched
 
@@ -449,15 +450,10 @@ def test_qcamera_redo_picks_by_the_gps_time_logged_in_the_drive_not_the_comma_s_
 
 
 def test_qcamera_dated_when_filmed_not_when_made(tmp_path):
-  out = tmp_path / f"{dashcam.stamp(T0)}_qcamera_5minute.mp4"
+  out = tmp_path / "GH014301.MP4"
   out.write_bytes(b'v')
-  dashcam._qcam_date(out)
+  dashcam._qcam_date(out, T0)
   assert abs(out.stat().st_mtime - T0) < 1  # newest made first, but sorted by date they're in the order filmed
-  other = tmp_path / "notes.txt"
-  other.write_bytes(b'x')
-  before = other.stat().st_mtime
-  dashcam._qcam_date(other)
-  assert other.stat().st_mtime == before
 
 
 def test_qcamera_minutes_ordered_by_the_gps_not_the_file_times_so_a_drive_doesnt_jump(tmp_path, monkeypatch):
@@ -477,4 +473,37 @@ def test_qcamera_minutes_ordered_by_the_gps_not_the_file_times_so_a_drive_doesnt
   made = dashcam.qcam_join(home, realdata, now=T0 + 9000, overlay=False, final=True)
   assert sorted(joined) == [['000000c0--park--0', '000000c0--park--1'],
                             [f'000000c1--home--{n}' for n in range(5)], [f'000000c1--home--{n}' for n in range(5, 10)]]
-  assert sorted(p.name for p in made) == sorted(f"{dashcam.stamp(t)}_qcamera_5minute.mp4" for t in (T0, T0 + 3600, T0 + 3900))
+  assert sorted(p.name for p in made) == ["GH019201.MP4", "GH019301.MP4", "GH019302.MP4"]  # 0xc0, 0xc1
+  assert [abs(p.stat().st_mtime - t) < 1 for p, t in zip(sorted(made), (T0, T0 + 3600, T0 + 3900))] == [True] * 3
+
+
+def test_gopro_names_sort_in_filming_order_however_late_they_are_made(tmp_path):
+  p = tmp_path / 'g.json'
+  names = [dashcam.gopro_name(k, t, p) for k, t in [('0000008f--a--0', T0), ('0000008f--a--5', T0 + 300),
+                                                      ('0000008f--a--10', T0 + 600), ('00000090--b--0', T0 + 3600)]]
+  assert names == ['GH014301.MP4', 'GH014302.MP4', 'GH014303.MP4', 'GH014401.MP4'] == sorted(names)
+  assert dashcam.gopro_name('0000008f--a--5', T0 + 300, p) == 'GH014302.MP4'  # remade: the same name
+  assert dashcam.gopro_name('0000008f--a--600', T0 + 36000, p) == 'GH014399.MP4'  # 8 h in one go: stays 99
+  # the comma reset: its counter starts over, the numbers carry on after the top
+  assert dashcam.gopro_name('00000001--c--0', T0 + 86400, p) == 'GH014501.MP4'
+  assert dashcam.gopro_name('00000002--d--0', T0 + 90000, p) == 'GH014601.MP4'
+  # an older drive made late (a backlog) keeps its own lower number
+  assert dashcam.gopro_name('0000008e--z--0', T0 - 3600, p) == 'GH014201.MP4'
+  assert dashcam.is_qcam('GH014301.MP4') and dashcam.is_qcam('GH014301_2.MP4')
+  assert dashcam.is_qcam('2026-12-04_08-39-39_qcamera_5minute.mp4') and not dashcam.is_qcam('GH014301.mp4.part')
+
+
+def test_qcamera_redo_deletes_the_gopro_videos_of_its_minutes_and_remakes_them_with_the_same_names(tmp_path, monkeypatch):
+  monkeypatch.setattr(dashcam, 'ROUTE_CLOCKS', tmp_path / 'route_clocks.json')
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  for n in range(10):
+    _qseg(realdata, '0000008f--9a85', n, T0 + 60 * (n + 1), data=b'x')
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join([]))
+  made = dashcam.qcam_join(home, realdata, now=T0 + 9000, overlay=False, final=True)
+  assert sorted(p.name for p in made) == ['GH014301.MP4', 'GH014302.MP4']
+  gone = dashcam.qcam_redo(home, T0 + 300, T0 + 600, realdata)  # the second five minutes only
+  assert gone == ['GH014302.MP4'] and (home / 'qcamera' / 'GH014301.MP4').exists()
+  again = dashcam.qcam_join(home, realdata, now=T0 + 9000, overlay=False, final=True)
+  assert [p.name for p in again] == ['GH014302.MP4']  # the same name: Google Drive's copy is replaced
