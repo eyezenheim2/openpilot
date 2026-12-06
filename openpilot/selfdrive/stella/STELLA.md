@@ -1,0 +1,231 @@
+# Stella: voice commands for the comma
+
+Talk to the comma Alexa-style: **"Stella, …"**. Stella does what you ask and answers in the narrator's voice.
+This is the design for version 1. Nothing is built yet.
+
+---
+
+## 1. The mic
+
+| | |
+|---|---|
+| **Mic** | The Type-C microphone (USB). It shows as device 1, "Type-C Microphone: USB Audio (hw:1,0)", 44.1 kHz. |
+| **Tested** | It works. Taps show up as sharp clicks (1–8 kHz) and your voice as 60–1000 Hz. Room hiss is about -47 dB, and the level is low: the peak was about 7% of full scale. |
+| **To fix first** | micd (openpilot's mic process) records from the **default** input, which is near-silent, not the Type-C mic. It has to be pointed at the Type-C mic, so Stella and comma connect's audio both hear it. |
+| **Which mic records** | **The USB-C mic first.** When recording is turned on, micd uses the Type-C mic whenever it's plugged in, and the comma's built-in mic only if no USB-C mic is there. Plugging it in or pulling it out mid-drive switches over within a few seconds. Stella uses the same mic. **Just like the SD card**: found on its own when plugged in, used first, the built-in one when it's not there, and the mic icon carries a tag the way the dashcam's carries "SD": **"USB"** on the USB-C mic, **"INT"** on the built-in one. |
+| **When it runs** | In the car only, while micd runs. |
+
+### Stella's toggle and her mic
+- **A "Stella" toggle** (Settings → Device, next to the mic setting, and in sunnylink) turns her on or off. **Off**:
+  nothing listens for her at all.
+- **On**: she listens through the **USB-C mic when it's plugged in**, and **the comma's built-in mic when it isn't**,
+  the same priority as recording. Switching over is live, with no reboot.
+- A small **"Stella" icon** on the home and driving screens shows she's listening, with the same **USB / INT** tag.
+- **The built-in mic needs to be uncovered.** It's on the bottom of the comma: tape over it (yours has some) leaves it
+  nearly deaf, so with the tape on she only hears through the USB-C mic. The comma's own sound measuring
+  (micd's sound level) is muffled by the tape too.
+- The built-in mic sits by the comma's fan and speaker, so with it, Stella needs you to speak up a bit more and
+  ignores her own replies and the narrator while they play.
+
+### Recording notice (California and other all-party consent states)
+California requires **everyone** in a private conversation to agree to be recorded (Penal Code § 632, all-party
+consent). Passengers' talk in the car can count. This applies to **recording** (the mic setting, RecordAudio, uploaded
+to comma connect), not to Stella's listening, which saves nothing.
+1. **Spoken notice every time recording starts**, so passengers hear it: "Mic's on. I'm recording the cabin."
+2. **A red recording icon** on the home and driving screens the whole time recording is on.
+3. **A one-time warning** the first time the mic is turned on (by voice, tap or settings), with an OK:
+   "California and some other states require everyone in the car to agree to be recorded. Tell your passengers."
+4. **Recording off at the start of every drive**: it has to be turned on each drive, never left on by accident.
+
+(This is a design note, not legal advice.)
+
+### Recognition (on the comma, no cloud)
+- **Vosk**, an offline speech recognizer: a one-time `pip install vosk` plus a ~40 MB English model, downloaded once while the comma is online.
+- **It only knows Stella's phrases.** The radio or conversation can't trigger anything, and it's light on the CPU while openpilot drives.
+- **Nothing is saved**: audio is heard, matched and dropped. Only the command it understood is logged.
+
+### "Mic off" doesn't make Stella deaf
+To hear "Stella, mic on", the listener always listens. **Mic off** means **not recording or uploading** the drive's audio (the
+`RecordAudio` setting), not that Stella stops listening.
+
+---
+
+### Cabin voice in the overlay videos
+- With **recording on**, the cabin audio of each minute is saved in its own small file next to that minute's video,
+  from the USB-C mic (or the built-in mic as a fallback). openpilot keeps the mic's audio only in the big logs, and
+  the overlay videos are made from the small ones.
+- The qcamera overlay videos mix **your voice and the narrator's** into one audio track.
+- No wake word is needed: everything said while recording is on goes in. The recording notice above applies.
+
+---
+
+## 2. How talking to Stella works
+
+1. **"Stella"**: she must hear her name first, every time. A soft chime plays and the mic icon glows for about 4 s.
+2. **The command, in your own words**: she picks out **keywords** (mic + on, experimental, move + left …).
+   - Filler words don't matter ("please", "the", "can you"), word order doesn't matter much, and synonyms count
+     (mic / microphone / recording; on / start / enable; off / stop / mute / kill).
+3. **She answers** with a short narrator line, under 2 s, and a caption on screen.
+4. **Not sure, or the words conflict** (both "on" and "off") → nothing changes: "Sorry, say that again?"
+5. **Name but no command** within the 4 s → silence, nothing changes.
+
+---
+
+## 3. The phrases (version 1)
+
+Everything here takes effect **live, with no reboot**. Before building, each one is checked to really apply mid-drive.
+Any that only change after a restart get made live or are dropped.
+
+### Recording
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| mic on · turn on the mic · start recording | Records the drive's audio (RecordAudio on) | "Mic's on. I'm recording the cabin." |
+| mic off · turn off the mic · stop recording · mute | Stops recording it | "Okay, going quiet." |
+| is the mic on? · mic status | Status only | "The mic is on." / "The mic is off." |
+
+### Driving
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| experimental mode on · go experimental | Experimental | "Experimental mode on." |
+| chill mode · experimental off | Chill | "Chill mode." |
+| follow closer · tighter follow | Follow distance shorter | "Closer follow." |
+| give more room · back off · farther follow | Follow distance longer | "Farther follow." |
+| stop line assist on / off | StopLineAssist | "Stop line assist on." / "…off." |
+| rolling stops on / off | CaliforniaStop | "Rolling stops." / "Full stops at signs." |
+| match Fairy Tale on / off | Stop reference matching | "Matching Fairy Tale." / "Own stops." |
+| green light alert on / off | GreenLightAlert | "Green light alerts on." / "…off." |
+| lead car alert on / off | LeadDepartAlert | "Lead car alerts on." / "…off." |
+
+### Screen
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| show the battery / hide the battery | Battery icon | "Battery shown." / "Battery hidden." |
+| show debug / hide debug | ShowDebugInfo | "Debug on." / "Debug off." |
+| rear camera · side cameras · front camera · cameras off | BlindspotCamView | "Rear camera." … |
+
+### Stella herself
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| quiet · be quiet | Narrator off (QuietMode) | "Going quiet." |
+| talk to me · I'm back | Narrator on | "I'm back." |
+| voice A / B / C / D | Narrator voice | Answers in the new voice |
+| how's the drive? | Status: speed limit, model, temperature | e.g. "Speed limit 45. Fairy Tale. 68 degrees." |
+
+---
+
+## 4. Camera offset (careful changes)
+
+The camera offset shifts where the car sits in the lane: **+ = left, − = right**, range **±35 cm**.
+There's **no "center"**: every mount is different, so zero isn't anyone's real center. You find your own spot.
+
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| move left · a bit left · scoot left | **+1 cm** | "Hands on the wheel." … "Three centimeters left." |
+| move right · a bit right · scoot right | **−1 cm** | "Hands on the wheel." … "One centimeter left." |
+| what's the offset? | Status only, no hands needed | "Two centimeters left." |
+
+### Every change goes like this
+1. "Stella, move left."
+2. Stella: **"Hands on the wheel."** Nothing changes yet.
+3. The driving screen shows **"Hold the wheel to move left 1 cm"**, with a **5-second countdown**. The message stays up the whole time.
+4. **You hold the wheel with a slight turning force**, picked up by the car's steering sensor.
+   - **Force detected** → the message turns green, **"Moved: 3 cm left"** → exactly **one 1 cm step** is applied.
+   - **No force within 5 s** → the message turns grey, **"No change"** → "No change. Hands on the wheel first."
+
+### Rules
+- **One value at a time**: never more than 1 cm per command, never a second step before this one is done.
+- **Force on the wheel is required before any change.** Resting hands aren't enough; a light turning force is.
+  The force that counts is tuned in your car (logged during testing), so a natural grip works and a road bump doesn't.
+- **A new command while one is waiting or settling** (about 2 s) → refused: "One at a time."
+- **At ±35 cm** → "That's as far as it goes."
+- The on-screen tap bar keeps working and shows the new value.
+
+---
+
+## 5. Steer ratio (careful changes)
+
+The steer ratio can be changed on screen **at a standstill, engaged or not** (the car on).
+Voice keeps that rule and **one value per command**. **No hands on the wheel needed**: the car is standing still,
+so a change can't move it. While driving, Stella refuses with a warning instead.
+
+### The list of values
+The allowed values run from **min to max in steps of 0.10**, around the ratio openpilot has **learned** for your car:
+- **min** = 75% of the learned ratio
+- **max** = 125% of it, never above 23.33
+- every value in between, in 0.10 steps
+
+Example, with a learned ratio of 15.30: **11.50, 11.60, 11.70 … 16.00, 16.10, 16.20 … 19.00, 19.10**
+(77 values). Stella works the list out from your car's learned ratio when fixed steer ratio is switched on,
+and keeps it until it's switched off.
+
+### Phrases
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| fixed steer ratio on / off | Use a fixed ratio (starts at the learned one) / back to learned | "Fixed steer ratio, 15.30." / "Learned steer ratio." |
+| **change steer ratio to 16.10** · steer ratio 16.10 · set steer ratio sixteen point one | **Sets that value from the list** | "Steer ratio 16.10." |
+| steering tighter · ratio down | **−0.10** (the next value down the list) | "Steer ratio 15.20." |
+| steering looser · ratio up | **+0.10** (the next value up the list) | "Steer ratio 15.40." |
+| what's the steer ratio? | Status only | "Steer ratio 16.10, fixed." |
+| what's the steer ratio range? | Status only | "From 11.50 to 19.10." |
+
+Numbers can be said like "sixteen point one", "sixteen point one zero" or "sixteen ten".
+
+### Every change goes like this
+1. "Stella, change steer ratio to 16.10."
+2. Checks, in order:
+   - **Driving (moving)** → a **warning** on the driving screen, **"Steer ratio can't be changed while driving"**,
+     and Stella says **"Can't change the steer ratio while driving. Stop first."** Nothing changes.
+   - **Not on the list** (outside min–max) → "16.10 isn't in range. From 11.50 to 19.10." Nothing changes.
+   - **Heard a number she isn't sure of** → "Did you say 16.10?", and "yes" sets it, "no" or silence doesn't.
+3. All good → **set** → "Steer ratio 16.10.", and the screen shows **"Steer ratio 16.10"**. controlsd eases it in
+   **one value at a time** (0.10 every 0.25 s), so 15.30 → 16.10 takes 2 s, and every change is smooth, whatever it
+   comes from (the screen, sunnylink, Stella, or fixed ↔ learned).
+
+### Rules
+- **Only at a standstill** (engaged or not), like the screen control. Asking while driving gets the warning, never a change.
+- **One value per command**: one value from the list, or one 0.10 step.
+- **No hands-on-the-wheel check**: the car is standing still. (The camera offset still needs one, since it changes while driving.)
+- **Only values on the list**, so never outside 75–125% of the learned ratio or above 23.33.
+
+---
+
+## 5b. The final result on screen (camera offset and steer ratio)
+
+Every change shows its **final value** on the driving screen, in the same bar as the on-screen control, for about 3 s:
+- camera offset: **"CAMERA OFFSET +0.03"** (3 cm left), the value it ends at, not the one it's passing through
+- steer ratio: **"FIXED STEER RATIO ON 16.1"**, the final value right away, while controlsd eases the steering into it
+  0.1 at a time behind the scenes
+- refused changes show why instead ("Can't change the steer ratio while driving", "No change"), and the value stays
+
+---
+
+## 6. Maybe later
+- **Volume**: "Stella, louder / softer"
+- **Planted steering**: "Stella, planted on / off"
+- **Bookmark**: "Stella, save that" (marks the last minute for the dashcam)
+
+---
+
+## 7. Narrator lines needed
+
+The narrator's lines are pre-made clips in four voices (A–D). New lines (mic on/off, the offset and steer ratio
+replies, "Hands on the wheel", "One at a time", "No change", "Sorry, say that again?") need new clips. The clip maker
+(`tools/narration/make_voices.py`) isn't in the repo, so either:
+- **A.** run the clip maker where it lives and add the new lines, or
+- **B.** use the existing chime plus the on-screen caption for lines that don't have a clip yet.
+
+Existing clips that already fit: "Experimental mode on/off", "Chill mode", "Closer follow", "Farther follow", the
+numbers, the letters, "zero".
+
+---
+
+## 8. Build order
+1. Point micd at the Type-C mic: USB-C first, the built-in mic as the fallback, switching over live.
+2. Stella's listener: the wake word plus keyword matching (Vosk, offline), with the Stella toggle, on the USB-C mic or
+   the built-in one as the fallback.
+3. Recording commands plus the mic icon on the home and driving screens (tap the icon to toggle too), with the
+   recording notice: spoken notice, red icon, one-time warning, off at the start of every drive.
+4. Driving, screen and "Stella herself" commands.
+5. Camera offset (hold-the-wheel check, force threshold tuned in your car) and steer ratio (the value list, said
+   numbers, standstill only with a warning while driving).
+6. Test drive: log what Stella heard and matched, and the wheel force, then tune.
