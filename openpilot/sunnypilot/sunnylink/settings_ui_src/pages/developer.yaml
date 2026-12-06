@@ -241,7 +241,7 @@ sections:
   - key: DashcamRedoFromDay
     widget: multiple_button
     title: Redo qcamera from (day)
-    description: "Remake the qcamera overlay videos of a time range with the newest overlay. Pick when it starts (this day, and the time below, to the half hour) and ends, then turn on Redo qcamera. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old."
+    description: "Remake the qcamera overlay videos of a time range with the newest overlay. Pick when it starts (this day, and the time below, to the half hour) and ends, then turn on Redo qcamera. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old. Times are the real time (from the GPS logged in each drive), as the videos show it."
     options:
     - value: 1
       label: Today

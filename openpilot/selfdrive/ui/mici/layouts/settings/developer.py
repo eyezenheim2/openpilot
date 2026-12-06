@@ -198,7 +198,7 @@ class DeveloperLayoutMici(NavScroller):
     def redo_click():
       from openpilot.selfdrive.dashcam import dashcam
       try:
-        drives = dashcam.qcam_drives()
+        drives = dashcam.qcam_drives(read_logs=False)  # the GPS times smalld has worked out: no log reading here
       except Exception:
         drives = []
 

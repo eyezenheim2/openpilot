@@ -572,18 +572,93 @@ def _qcam_failed(out_dir: Path, key: str) -> int:
   return counts[key]
 
 
-def qcam_drives(realdata: Path = REALDATA, now: float | None = None) -> list[tuple[float, float]]:
-  """The drives openpilot still has, newest first, as (start, end) wall times: its minutes joined like the qcamera
-  videos (less than QCAM_GAP_S apart, across routes). For picking what to remake in the settings."""
-  now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
-  times = []
-  for segs in qcam_segments(realdata).values():
-    for _, q in segs:
+ROUTE_CLOCKS = storage.DATA_DIR / 'route_clocks.json'  # {route: {'n': segments checked, 'fix': [seg, mono, offset]}}
+ROUTE_CHECK_MAX = 8  # qlogs read per call at most, looking for a route's first GPS fix
+
+
+def _first_fix(seg_dir: Path) -> tuple[float, float] | None:
+  """(the segment's first logMonoTime in s, real - monotonic in s) from its first GPS fix, or None."""
+  q = next((seg_dir / n for n in ('qlog.zst', 'qlog') if (seg_dir / n).is_file()), None)
+  if q is None:
+    return None
+  try:
+    from openpilot.tools.lib.logreader import LogReader
+    first = None
+    for m in LogReader(str(q)):
+      t = m.logMonoTime / 1e9
+      first = t if first is None else first
+      w = m.which()
+      if w in ('gpsLocation', 'gpsLocationExternal'):
+        g = getattr(m, w)
+        if g.hasFix and g.unixTimestampMillis >= 1_600_000_000_000:
+          return first, g.unixTimestampMillis / 1000.0 - t
+  except Exception:
+    return None
+  return None
+
+
+def route_clocks(routes: dict[str, list[tuple[int, Path]]], cache_path: Path | None = None,
+                 read_logs: bool = True) -> dict[str, tuple[int, float, float]]:
+  """Each route's GPS clock: (a segment with a fix, its first logMonoTime, real - monotonic), from the GPS fixes logged
+  in it (the comma's own clock can be hours off until GPS sets it; the monotonic clock runs on through the route).
+  Read once per route and kept in ROUTE_CLOCKS; a route without a fix yet is looked at again as it grows. read_logs
+  False: only what's kept (the screen: reading logs would stall it; smalld keeps it up to date)."""
+  cache_path = cache_path or ROUTE_CLOCKS
+  try:
+    cache = json.loads(cache_path.read_text())
+  except (OSError, ValueError):
+    cache = {}
+  out, read, changed = {}, 0, False
+  for route, segs in sorted(routes.items(), reverse=True):  # the newest first
+    entry = cache.get(route) or {'n': -1, 'fix': None}
+    if entry.get('fix') is None and read_logs:
+      for n, q in sorted(segs):
+        if n <= entry['n'] or read >= ROUTE_CHECK_MAX:
+          continue
+        read += 1
+        found = _first_fix(q.parent)
+        entry['n'] = n
+        if found is not None:
+          entry['fix'] = [n, found[0], found[1]]
+          break
+      cache[route], changed = entry, True
+    if entry.get('fix') is not None:
+      k, mono, off = entry['fix']
+      out[route] = (int(k), float(mono), float(off))
+  if changed:
+    try:
+      cache_path.parent.mkdir(parents=True, exist_ok=True)
+      cache_path.write_text(json.dumps(dict(list(cache.items())[-200:])))
+    except OSError:
+      pass
+  return out
+
+
+def segment_times(realdata: Path = REALDATA, read_logs: bool = True) -> dict[str, tuple[float, float]]:
+  """route--n -> (real end, the comma's clock end = qcamera.ts's mtime). Real: from the route's GPS clock (segments
+  are a minute each), else the mtime."""
+  routes = qcam_segments(realdata)
+  clocks = route_clocks(routes, read_logs=read_logs)
+  out = {}
+  for route, segs in routes.items():
+    for n, q in segs:
       try:
-        times.append(q.stat().st_mtime)
+        mt = q.stat().st_mtime
       except OSError:
-        pass
-  times = sorted(t for t in times if now - t < QCAM_BACKLOG_S)
+        continue
+      if route in clocks:
+        k, mono, off = clocks[route]
+        out[f"{route}--{n}"] = (mono + (n - k + 1) * 60 + off, mt)
+      else:
+        out[f"{route}--{n}"] = (mt, mt)
+  return out
+
+
+def qcam_drives(realdata: Path = REALDATA, now: float | None = None, read_logs: bool = True) -> list[tuple[float, float]]:
+  """The drives openpilot still has, newest first, as (start, end) real times (GPS's): its minutes joined like the
+  qcamera videos (less than QCAM_GAP_S apart, across routes). For picking what to remake in the settings."""
+  now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
+  times = sorted(real for real, _ in segment_times(realdata, read_logs).values() if now - real < QCAM_BACKLOG_S)
   drives: list[list[float]] = []
   for t in times:
     if drives and t - drives[-1][1] <= QCAM_GAP_S:
@@ -594,25 +669,32 @@ def qcam_drives(realdata: Path = REALDATA, now: float | None = None) -> list[tup
 
 
 def qcam_redo(root: Path, start: float, end: float, realdata: Path = REALDATA) -> list[str]:
-  """Remake the qcamera videos from start to end (wall times): the ones there are deleted (Google Drive keeps its
-  copies; the remade ones replace them, same names), their minutes made again, and the start mark moved back if
-  needed. Returns the videos deleted."""
+  """Remake the qcamera videos from start to end (real times, GPS's): their minutes are made again, the videos of
+  those minutes deleted (named by the GPS's time, or by the comma's clock if made before; Google Drive keeps its
+  copies, the remade ones replace them), and the start mark moved back if needed. Returns the videos deleted."""
   q = root / QCAM
   if not q.is_dir() or end <= start:
     return []
-  gone, lo, hi = [], start, end
+  times = segment_times(realdata)
+  redo = {k for k, (real, _) in times.items() if start <= real - 60 < end}
+  spans = []  # the minutes' span by the GPS and by the comma's clock: a video named in either is theirs
+  for i in (0, 1):
+    ts = [times[k][i] - 60 for k in redo]
+    if ts:
+      spans.append((min(ts), max(ts) + 60))
+  gone = []  # only the videos of minutes being made again: one whose minutes are gone from the comma stays
   for p in sorted(q.iterdir()):
     m = QCAM_RE.match(p.name)
     if not m:
       continue
     t = parse_stamp(m.group(1))
-    if t < end and t + CHUNK * 60 > start:  # the video overlaps the range
+    if any(t < hi and t + CHUNK * 60 > lo for lo, hi in spans):  # the video overlaps them
       try:
         p.unlink()
       except OSError:
         continue
       gone.append(p.name)
-      lo, hi = min(lo, t), max(hi, t + CHUNK * 60)
+
   def keep(f: Path, drop) -> None:
     try:
       lines = f.read_text().split()
@@ -620,15 +702,9 @@ def qcam_redo(root: Path, start: float, end: float, realdata: Path = REALDATA) -
       return
     f.write_text(''.join(n + '\n' for n in lines if not drop(n)))
   keep(q / UPLOADED, lambda n: n in gone)
-  redo = set()
-  for route, segs in qcam_segments(realdata).items():
-    for n, ts in segs:
-      try:
-        if lo <= ts.stat().st_mtime - 60 < hi:
-          redo.add(f"{route}--{n}")
-      except OSError:
-        pass
   keep(q / JOINED, lambda n: n in redo)
+  # the start mark is in the comma's clock (qcam_join compares it with the files' times)
+  lo = min([times[k][1] - 60 for k in redo] + [start])
   since_file = q / '.since'
   try:
     since = float(since_file.read_text())
@@ -809,6 +885,10 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
       join_ready(root, final)
     if root == INTERNAL_ROOT if qcam is None else qcam:
       qcam_redo_asked(INTERNAL_ROOT)
+      try:
+        route_clocks(qcam_segments(REALDATA))  # each drive's GPS time, kept for the redo pickers (a few logs a pass)
+      except Exception as e:
+        cloudlog.warning(f"dashcam: drives' GPS times: {e}")
       qcam_ts_to_mp4(INTERNAL_ROOT)
       qcam_join(INTERNAL_ROOT, hot=hot and not final, clock_known=offset is not None or final, final=final,
                 budget_s=QCAM_FINAL_S)

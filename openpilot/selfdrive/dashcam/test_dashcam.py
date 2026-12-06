@@ -335,6 +335,7 @@ def test_qcamera_only_on_the_comma_and_after_the_card_is_put_away(tmp_path, monk
 
 
 def test_qcamera_drives_are_listed_newest_first_and_a_time_range_is_remade(tmp_path, monkeypatch):
+  monkeypatch.setattr(dashcam, 'ROUTE_CLOCKS', tmp_path / 'route_clocks.json')  # no qlogs here: the files' times
   realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
   (home / 'qcamera').mkdir(parents=True)
   (home / 'qcamera' / '.since').write_text(f"{T0 + 7000}\n")
@@ -422,3 +423,26 @@ def test_the_screen_is_told_while_a_video_goes_up(tmp_path, monkeypatch):
   seen = []
   assert dashcam.upload_waiting(tmp_path, run=lambda cmd: seen.append(json.loads(status.read_text())['file']) or 0) == 1
   assert seen == ['2026-12-04_08-39-39_qcamera_5minute.mp4'] and not status.exists()  # up while it ran, gone after
+
+
+def test_qcamera_redo_picks_by_the_gps_time_logged_in_the_drive_not_the_comma_s_clock(tmp_path, monkeypatch):
+  monkeypatch.setattr(dashcam, 'ROUTE_CLOCKS', tmp_path / 'route_clocks.json')
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  late = 3600.0  # the comma's clock was an hour behind: the drive was really an hour later
+  for n in range(5):
+    _qseg(realdata, '000000bf--abc', n, T0 + 60 * (n + 1), data=b'x')
+  reads = []
+
+  def first_fix(seg_dir):
+    reads.append(seg_dir.name)
+    return (1000.0, T0 + late - 1000.0) if seg_dir.name.endswith('--1') else None  # a fix in the 2nd minute
+  monkeypatch.setattr(dashcam, '_first_fix', first_fix)
+  monkeypatch.setattr(dashcam, 'join_mp4', _fake_join([]))
+  made = dashcam.qcam_join(home, realdata, now=T0 + 9000, overlay=False, final=True)  # named by the comma's clock
+  assert dashcam.qcam_drives(realdata, now=T0 + 9000) == [(T0 + late - 60, T0 + late + 4 * 60)]  # the real time
+  assert dashcam.qcam_redo(home, T0, T0 + 600, realdata) == []  # by the comma's clock: nothing, really then
+  gone = dashcam.qcam_redo(home, T0 + late - 60, T0 + late + 600, realdata)  # by the real time
+  assert gone == [p.name for p in made] and (home / 'qcamera' / '.joined').read_text() == ''
+  assert reads == ['000000bf--abc--0', '000000bf--abc--1']  # read once: kept after
