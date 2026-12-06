@@ -125,3 +125,24 @@ def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
   assert with_box.getpixel((263, q.BORDER + 10))[3] > 0 and without.getpixel((263, q.BORDER + 10))[3] == 0  # the box on top
   x, y = q.QCAM_SIZE[0] - q.BORDER - 10 - int(330 * 0.105), q.BORDER + 10 + int(330 * 0.21) + 10 + int(330 * 0.09)
   assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
+
+
+def test_the_narrators_lines_come_from_its_log_and_become_a_sound_track():
+  import json
+  import numpy as np
+  say = _msg('customReservedRawData0', 50, x=0)
+  say.customReservedRawData0 = json.dumps({'v': 1, 'say': {'voice': 'ava', 'parts': ['Slowing down']}}).encode()
+  tr = q.read_track([say], 'seg--1')
+  assert tr.speech == [(50, 'ava', ['Slowing down'])] and tr.samples == []  # a line, not a caption
+
+  class Player:  # stands in for soundd's NarrationPlayer: each line 0.5 s of a constant
+    def build(self, voice, parts):
+      if parts == ['missing']:
+        raise OSError("no clip")
+      return np.full(int(0.5 * q.AUDIO_RATE), 0.25 if parts == ['a'] else 0.5, np.float32)
+  track = q.speech_track([(1.0, 'v', ['a']), (1.2, 'v', ['b']), (3.0, 'v', ['missing'])], 4.0, player=Player())
+  r = q.AUDIO_RATE
+  assert len(track) == 4 * r and track[int(0.5 * r)] == 0
+  assert track[int(1.1 * r)] == 0.25 and track[int(1.3 * r)] == 0.5  # the second line cuts the first off, like soundd
+  assert track[int(1.8 * r)] == 0 and not track[int(3.0 * r):].any()  # a missing clip is left out
+  assert q.speech_track([], 4.0, player=Player()) is None

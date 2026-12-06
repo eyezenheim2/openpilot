@@ -621,6 +621,7 @@ class DriveNarrator(Widget):
     self._speaking_until = now + line_seconds(self._voice_dir, parts)
     ui_state.params.put("DriveNarrationSay", {"id": f"{time.monotonic_ns()}-{self._say_id}", "time": time.monotonic(),
                                               "voice": self._voice_dir, "volume": self._volume, "parts": parts})
+    self._publish({'v': 1, 'say': {'voice': self._voice_dir, 'parts': list(parts)}})  # the qcamera overlay plays it too
 
   def preview(self, volume: int) -> None:
     """Test line for the onroad volume bar, at the new level right away (soundd only rereads the setting every 2 s)."""
@@ -983,20 +984,27 @@ class DriveNarrator(Widget):
     if state == self._logged and now - self._logged_at < 1.0:
       return
     try:
-      from openpilot.cereal import messaging  # every time: needed below too, not only for the first PubMaster
-      if self._pm is None:
-        self._pm = messaging.PubMaster(['customReservedRawData0'])
       title, sub, accent = shown if shown else ('', '', (0, 0, 0))
-      payload = json.dumps({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign})
-      msg = messaging.new_message(None, valid=True)
-      msg.customReservedRawData0 = payload.encode()
-      self._pm.send('customReservedRawData0', msg)
+      self._publish({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign}, raise_=True)
       self._logged, self._logged_at = state, now
     except Exception as e:  # never in the way of driving
       if now - getattr(self, '_log_warned', -1e9) > 60.0:  # once a minute, not every frame
         self._log_warned = now
         cloudlog.warning(f"narrator: caption not logged: {e}")
       self._logged_at = now
+
+  def _publish(self, payload: dict, raise_: bool = False) -> None:
+    """One message on customReservedRawData0 (in the qlog), for the qcamera overlay: a caption, or a line said."""
+    try:
+      from openpilot.cereal import messaging
+      if self._pm is None:
+        self._pm = messaging.PubMaster(['customReservedRawData0'])
+      msg = messaging.new_message(None, valid=True)
+      msg.customReservedRawData0 = json.dumps(payload).encode()
+      self._pm.send('customReservedRawData0', msg)
+    except Exception:
+      if raise_:
+        raise
 
   @staticmethod
   def _draw(rect: rl.Rectangle, title: str, sub: str, accent: tuple, alpha: float) -> None:

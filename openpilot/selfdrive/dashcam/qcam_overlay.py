@@ -88,6 +88,7 @@ class Track:
   samples: list[Sample] = field(default_factory=list)
   frame_times: list[int] = field(default_factory=list)
   name: str = ''
+  speech: list = field(default_factory=list)  # the narrator's lines said: (logMonoTime, voice, parts), for the sound track
   info: dict = field(default_factory=dict)  # for the header: device, car, dongle, git remote/branch/commit, steering type
 
   def at(self, t: int) -> Sample:
@@ -128,8 +129,12 @@ def read_track(msgs, name: str = '') -> Track:
       try:
         import json
         c = json.loads(bytes(m.customReservedRawData0))
-        cur.caption = (c['title'], c.get('sub', ''), tuple(c.get('accent', WHITE))) if c.get('title') else ()
-        cur.stop_sign = bool(c.get('stop_sign'))
+        if 'say' in c:  # a line the narrator said
+          say = c['say']
+          tr.speech.append((t, str(say['voice']), [str(x) for x in say['parts']]))
+        else:
+          cur.caption = (c['title'], c.get('sub', ''), tuple(c.get('accent', WHITE))) if c.get('title') else ()
+          cur.stop_sign = bool(c.get('stop_sign'))
       except (ValueError, KeyError, TypeError):
         pass
     elif w == 'driverMonitoringState':
@@ -613,6 +618,48 @@ def _alpha_regions(ov: Image.Image) -> list[tuple]:
   return out
 
 
+AUDIO_RATE = 24000  # Hz, mono: the narrator's voice
+
+
+def speech_track(lines: list[tuple[float, str, list[str]]], seconds: float, rate: int = AUDIO_RATE, player=None):
+  """The narrator's lines (at seconds into the video, voice, parts) as one float32 sound track, built from the same
+  clips soundd plays (audio_routing.NarrationPlayer); like soundd, a new line cuts off the one still playing. None
+  when there's nothing to play (or the clips can't be read)."""
+  import numpy as np
+  if not lines or seconds <= 0:
+    return None
+  if player is None:
+    from openpilot.selfdrive.ui.audio_routing import NarrationPlayer
+    player = NarrationPlayer(rate)
+  out = np.zeros(int(seconds * rate), np.float32)
+  lines = sorted(lines, key=lambda x: x[0])
+  any_said = False
+  for i, (at, voice, parts) in enumerate(lines):
+    try:
+      buf = player.build(voice, parts)
+    except (OSError, ValueError, EOFError):
+      continue  # a missing clip: this line is left out, as soundd would
+    a = int(at * rate)
+    end = len(out) if i + 1 == len(lines) else min(len(out), int(lines[i + 1][0] * rate))
+    n = max(0, min(len(buf), end - a))
+    if a < 0 or n == 0:
+      continue
+    out[a:a + n] = buf[:n]
+    any_said = True
+  return out if any_said else None
+
+
+def _mux_audio(o, astream, track, av) -> None:
+  import numpy as np
+  pcm = (np.clip(track, -1.0, 1.0) * 32767).astype(np.int16)
+  step = 1024
+  for i in range(0, len(pcm), step):
+    af = av.AudioFrame.from_ndarray(pcm[None, i:i + step], format='s16', layout='mono')
+    af.sample_rate, af.pts, af.time_base = AUDIO_RATE, i, Fraction(1, AUDIO_RATE)
+    o.mux(astream.encode(af))
+  o.mux(astream.encode(None))
+
+
 def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = False, timing: dict | None = None) -> bool:
   """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as an .mp4 (plays on Google Drive). The picture
   is blended with numpy and only where something is drawn; the header and panel are redrawn only when they change."""
@@ -622,6 +669,10 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   timing = {} if timing is None else timing  # seconds drawing and encoding, for the log
   tmp = out.with_name(out.name + '.part')
   o = av.open(str(tmp), 'w', format='mp4', options={'movflags': '+faststart'})
+  # the narrator's voice: its own sound track, if it said anything in these minutes (the stream must exist up front)
+  said = any(tr is not None and tr.speech for _, tr in parts)
+  astream = o.add_stream('aac', rate=AUDIO_RATE, layout='mono') if said else None
+  lines: list[tuple[float, str, list[str]]] = []
   stream = None
   canvas = None
   n_out = 0
@@ -630,10 +681,14 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   try:
     for ts_path, track in parts:
       track = track or Track(name=ts_path.parent.name)
+      base = n_out  # this part's first frame in the video
       with av.open(str(ts_path)) as i:
         vs = i.streams.video[0]
         vs.thread_type = 'AUTO'
         start = track.frame_times[0] if track.frame_times else (track.times[0] if track.times else 0)
+        for at, voice, said_parts in track.speech:  # log time -> the video's time, by the frame shown then
+          k = bisect.bisect_left(track.frame_times, at) if track.frame_times else int((at - start) * FPS / 1e9)
+          lines.append(((base + k) / FPS, voice, said_parts))
         for n, frame in enumerate(i.decode(vs)):
           img = frame.to_ndarray(format='rgb24')
           vh, vw = img.shape[:2]
@@ -671,6 +726,12 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
     if stream is None:
       return False
     o.mux(stream.encode(None))
+    if astream is not None:
+      track_audio = speech_track(lines, n_out / FPS)
+      if track_audio is None:
+        import numpy as np
+        track_audio = np.zeros(int(n_out / FPS * AUDIO_RATE), np.float32)  # the stream is there: silence
+      _mux_audio(o, astream, track_audio, av)
   finally:
     o.close()
   if stream is None:
