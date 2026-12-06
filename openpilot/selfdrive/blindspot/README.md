@@ -60,7 +60,7 @@ taking it further into a corner.
 ## Upload to Google Drive
 
 Only the qcamera videos (the comma's road camera with the telemetry overlay) go up, into Comma-Dashcam/qcamera; the
-dashcam's own videos (HD, LowRes and the 5-minute Upload videos of Front, Left and Right) stay on the card. Uploaded as soon as they're made, whenever
+dashcam's own videos stay on the card, as HD minutes only (no LowRes or 5-minute Upload copies: dashcam.MAKE_SMALL). Uploaded as soon as they're made, whenever
 the comma has internet (a phone hotspot too); made offline too, and uploaded once it's back. Google Drive plays them in
 the browser; a free 15 GB Drive holds ~40 hours of them. Made at low priority, not while the comma is above 80 °C. On by
 default ("google drive", BlindspotSmall); nothing goes up until rclone is set up. Needs PyAV with libx264, installed

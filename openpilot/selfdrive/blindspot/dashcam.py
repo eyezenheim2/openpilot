@@ -281,10 +281,15 @@ def _unique(path: Path) -> Path:
   return path
 
 
+MAKE_SMALL = False  # the cameras' LowRes minutes and 5-minute Upload videos: off (nothing sends them); HD only
+
+
 def convert(root: Path, offset: float | None, final: bool = False, now: float | None = None, encode=None,
-            mic: bool = True) -> list[Path]:
-  """Finished working files -> HD and LowRes minutes. The one still being written (and, before the time is known,
-  this boot's) wait. Returns the LowRes minutes made."""
+            mic: bool = True, small_copies: bool | None = None) -> list[Path]:
+  """Finished working files -> HD minutes, and LowRes ones when small_copies (MAKE_SMALL). The one still being
+  written (and, before the time is known, this boot's) wait. Returns the minutes made (LowRes ones if made, else
+  HD)."""
+  small_copies = MAKE_SMALL if small_copies is None else small_copies
   from openpilot.selfdrive.blindspot import small
   encode = encode or small.encode
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
@@ -305,18 +310,21 @@ def convert(root: Path, offset: float | None, final: bool = False, now: float | 
       cam = m.group(1)
       sound = _sound(d, m, mic) if cam == 'front' else None
       name = f"{stamp(start)}_{cam}.mp4"
-      low = _unique(root / LOWRES / d.name / name)
       hd = _unique(d / name)
-      low.parent.mkdir(parents=True, exist_ok=True)
-      try:
-        if encode([work], low, sound=sound):
-          made.append(low)
-      except Exception as e:
-        cloudlog.warning(f"dashcam: {name}: low-res not made: {e}")
-        low.with_name(low.name + '.part').unlink(missing_ok=True)
+      if small_copies:
+        low = _unique(root / LOWRES / d.name / name)
+        low.parent.mkdir(parents=True, exist_ok=True)
+        try:
+          if encode([work], low, sound=sound):
+            made.append(low)
+        except Exception as e:
+          cloudlog.warning(f"dashcam: {name}: low-res not made: {e}")
+          low.with_name(low.name + '.part').unlink(missing_ok=True)
       try:
         hd_mp4(work, hd, sound)
         work.unlink()
+        if not small_copies:
+          made.append(hd)
       except Exception as e:  # no PyAV, or a file too broken: keep the camera's own .avi, under its real name
         cloudlog.warning(f"dashcam: {name}: kept as .avi ({e})")
         hd.with_name(hd.name + '.part').unlink(missing_ok=True)
@@ -650,7 +658,7 @@ def qcam_ts_to_mp4(root: Path) -> list[Path]:
   return made
 
 
-UPLOAD_CAMERAS = False  # the Front / Left / Right 5-minute videos aren't sent (kept on the card); only qcamera
+UPLOAD_CAMERAS = False  # the Front / Left / Right 5-minute videos aren't sent (and not made: MAKE_SMALL); only qcamera
 
 
 def waiting_uploads(root: Path) -> list[Path]:
@@ -723,7 +731,8 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
   with open(LOCK_PATH, 'w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     made = 0 if (hot and not final) else len(convert(root, offset, final))
-    join_ready(root, final)
+    if MAKE_SMALL:
+      join_ready(root, final)
     if root == INTERNAL_ROOT if qcam is None else qcam:
       qcam_redo_asked(INTERNAL_ROOT)
       qcam_ts_to_mp4(INTERNAL_ROOT)

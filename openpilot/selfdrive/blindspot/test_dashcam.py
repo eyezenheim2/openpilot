@@ -34,7 +34,7 @@ def test_minutes_are_named_for_when_they_really_started_once_the_time_is_known(t
   offset = T0 - 1000.0  # the real time came (GPS or internet): wall = monotonic + offset
   later = time.time() + 100  # noqa: TID251  (file times are wall clock)
   assert dashcam.convert(tmp_path, None, now=later) == []  # time not known yet: they wait
-  made = dashcam.convert(tmp_path, offset, now=later)
+  made = dashcam.convert(tmp_path, offset, now=later, small_copies=True)
   assert [p.name for p in made] == ['2026-12-04_08-39-39_left.mp4', '2026-12-04_08-40-39_left.mp4']
   assert sorted(p.name for p in (tmp_path / 'HD' / 'Left').iterdir()) == ['2026-12-04_08-39-39_left.mp4',
                                                                           '2026-12-04_08-40-39_left.mp4']
@@ -54,7 +54,7 @@ def test_the_minute_being_recorded_waits(tmp_path):
   works = _record(tmp_path, 'front', 2, real=False)
   enc = []
   now = time.time() + 1  # noqa: TID251  (file times are wall clock)
-  made = dashcam.convert(tmp_path, T0 - 1000.0, now=now, encode=lambda s, o, **k: enc.append(o) or False)
+  made = dashcam.convert(tmp_path, T0 - 1000.0, now=now, encode=lambda s, o, **k: enc.append(o) or False, small_copies=True)
   assert made == [] and enc == []  # written a moment ago: still being recorded
   assert all(w.exists() for w in works)
 
@@ -85,7 +85,7 @@ def test_five_minutes_make_an_upload_video_and_a_gap_or_the_end_closes_one_early
 def test_upload_videos_join_lowres_minutes_and_go_up_once(tmp_path):
   import av
   _record(tmp_path, 'right', 6)
-  dashcam.convert(tmp_path, T0 - 1000.0, final=True)
+  dashcam.convert(tmp_path, T0 - 1000.0, final=True, small_copies=True)
   made = dashcam.join_ready(tmp_path, final=True)
   assert [p.name for p in made] == ['2026-12-04_08-39-39_right_5minute.mp4', '2026-12-04_08-44-39_right_5minute.mp4']
   with av.open(str(made[0])) as c:
@@ -363,3 +363,14 @@ def test_sunnylinks_day_and_hour_picks_become_a_time_range():
   start, end = dashcam.redo_range(1, 6, 1, 7, now=now)  # today 6 AM to the end of 7 AM
   assert time.localtime(start)[:4] == (2026, 12, 5, 6) and time.localtime(end)[:5] == (2026, 12, 5, 8, 0)
   assert dashcam.redo_range(1, 6, 1, 23, now=now)[1] == now  # not past now
+
+
+def test_only_hd_minutes_by_default_no_small_copies(tmp_path, monkeypatch):
+  _record(tmp_path, 'front', 3, real=False)
+  monkeypatch.setattr(dashcam, 'hd_mp4', lambda work, hd, sound: hd.write_bytes(b'hd'))
+  enc = []
+  made = dashcam.convert(tmp_path, T0 - 1000.0, final=True, encode=lambda s, o, **k: enc.append(o) or True, mic=False)
+  assert enc == [] and len(made) == 3 and all(p.parent.name == 'Front' and p.parent.parent.name == 'HD' for p in made)
+  assert not (tmp_path / 'LowRes').exists()
+  dashcam.process(tmp_path, T0 - 1000.0, final=True, qcam=False)
+  assert not (tmp_path / 'Upload').exists()  # no 5-minute videos either
