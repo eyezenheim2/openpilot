@@ -186,3 +186,30 @@ def test_driver_monitoring_uses_openpilots_own_icon(tmp_path, monkeypatch):
   monkeypatch.setattr(q, 'DM_ICONS', tmp_path / 'missing')
   assert q.dm_icon(30, watching) is None  # without the files: the drawn face
   q._dm_png.cache_clear()
+
+
+def test_the_border_is_green_engaged_white_grey_on_override_and_dark_blue_off():
+  ns = types.SimpleNamespace
+
+  def cs(t, gas=False, steer=False):
+    return _msg('carState', t, vEgo=20.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=100.0, cruiseState=ns(speed=0.0),
+                steeringPressed=steer, gasPressed=gas, brakePressed=False)
+
+  def cc(t, lat, lon):
+    return _msg('carControl', t, actuators=ns(accel=0.0, torque=0.0), latActive=lat, longActive=lon)
+
+  def sd(t, enabled, state):
+    return _msg('selfdriveState', t, alertText1='', experimentalMode=False, enabled=enabled, state=state)
+  ms = 1_000_000
+  msgs = [cs(0),                                                  # off
+          sd(10 * ms, True, 'enabled'), cc(10 * ms, True, True), cs(100 * ms),   # engaged
+          sd(150 * ms, True, 'overriding'), cs(200 * ms, gas=True),              # the gas: override
+          sd(250 * ms, True, 'enabled'), cs(300 * ms),                         # just after: still override (held)
+          cs(800 * ms),                                                      # engaged again
+          cs(900 * ms, steer=True),                                          # steering, lateral on: override
+          sd(950 * ms, False, 'disabled'), cc(950 * ms, False, False), cs(2000 * ms)]  # off
+  tr = q.read_track(msgs, 'seg--1')
+  assert [s.status for s in tr.samples] == ['off', 'engaged', 'override', 'override', 'engaged', 'override', 'off']
+  colours = {st: q.video_frame(526, 330, q.BORDER_COLORS[st])[2] for st in q.BORDER_COLORS}
+  assert tuple(colours['engaged'][len(colours['engaged']) // 2]) in (q.BORDER_COLORS['engaged'], q.BG)
+  assert any(tuple(c) == q.BORDER_COLORS['override'] for c in colours['override'])
