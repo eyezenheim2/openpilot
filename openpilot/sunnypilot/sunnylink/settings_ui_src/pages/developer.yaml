@@ -527,6 +527,10 @@ sections:
     - type: param
       key: BlindspotCam
       equals: true
+  - key: ShowBatteryBadge
+    widget: toggle
+    title: Car Battery Icon
+    description: "Show the car's 12 V battery at the top right of the driving screen: green when fine, orange when low, red when weak. Applies within about a second."
 - id: planted_steering
   title: Planted Steering
   description: Firmer, less floaty steering for cars that use PID lateral control.
