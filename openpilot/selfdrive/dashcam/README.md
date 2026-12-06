@@ -57,9 +57,27 @@ back ahead 2 s after; steering, with the steering wheel (1 degree per 1.5 of the
 ahead when nearly straight), like headlights that follow the steering; both, the blinker while it's on, the steering
 taking it further into a corner.
 
+## comma connect with the overlay
+
+Each minute's small road video (qcamera.ts, the one comma's uploader sends to comma connect) is redrawn on the comma
+with openpilot's data on it before it's uploaded, so connect plays it with the overlay: the set speed, the speed,
+openpilot's path, the alert, the Experimental mark and openpilot's own driver-monitoring icon. Same size as comma's
+video (526x330), no side panel. It's drawn at double size and scaled down, so text and lines stay smooth, and
+encoded at high quality (x264 CRF 18, medium preset); the frame times and the sound stay as they were.
+
+- connect_overlay.py does it (the `connect_overlayd` process), oldest minute first, while driving too, at low
+  priority, not while the comma is above 80 °C. The new video is made as `qcamera_overlay.lock`, then replaces
+  `qcamera.ts`; the original stays as `qcamera_plain.ts` in the same folder (never uploaded by itself, deleted with
+  the segment), and the Google Drive videos are made from it.
+- comma's uploader holds each `qcamera.ts` back until it's drawn (uploader.py), an hour at most. Without a qlog,
+  without PyAV, or if drawing fails, the plain video goes as before.
+- While driving, only comma connect's videos are made and sent. The Google Drive videos wait until after the drive.
+- On by default: sunnylink → Developer → Blind-Spot Camera → **Overlay on comma connect** (`ConnectOverlay`).
+  Turned off, comma's uploader sends the plain videos at once.
+
 ## Upload to Google Drive
 
-Only the qcamera videos (the comma's road camera with the telemetry overlay) go up, into Comma-Dashcam/qcamera; the
+Made and sent only after the drive (comma connect's go first, while driving). Only the qcamera videos (the comma's road camera with the telemetry overlay) go up, into Comma-Dashcam/qcamera; the
 dashcam's own videos stay on the card, as HD minutes only (no LowRes or 5-minute Upload copies: dashcam.MAKE_SMALL). Uploaded as soon as they're made, whenever
 the comma has internet (a phone hotspot too); made offline too, and uploaded once it's back. Google Drive plays them in
 the browser; a free 15 GB Drive holds ~40 hours of them. Made at low priority, not while the comma is above 80 °C. On by

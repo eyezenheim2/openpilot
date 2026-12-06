@@ -426,10 +426,58 @@ def draw_stop_sign(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int) -> None:
   _text_c(d, (cx, cy - r * 0.32), 'STOP', font(max(8, int(r * 0.55))), (*WHITE, 255))
 
 
+DM_ICONS = FONTS.parent / 'icons_mici' / 'onroad' / 'driver_monitoring'  # the driving screen's own (driver_state.py)
+CONE_GREEN, CONE_ORANGE = (0, 255, 64), (255, 115, 0)  # driver_state.py's cone colours
+
+
+@lru_cache(maxsize=8)
+def _dm_png(name: str, size: int) -> Image.Image | None:
+  try:
+    return Image.open(DM_ICONS / f'{name}.png').convert('RGBA').resize((size, size), Image.LANCZOS)
+  except Exception:  # not there (a PC checkout without the LFS files): the drawn face instead
+    return None
+
+
+def _tint(im: Image.Image, rgb: tuple[int, int, int], alpha: float) -> Image.Image:
+  """The white icon in this colour, at this opacity (like raylib's tint)."""
+  r, g, b, a = im.split()
+  k = [c / 255 for c in rgb]
+  r, g, b = (ch.point(lambda v, f=f: int(v * f)) for ch, f in zip((r, g, b), k, strict=True))
+  return Image.merge('RGBA', (r, g, b, a.point(lambda v: int(v * alpha))))
+
+
+def dm_icon(r: int, s: Sample) -> Image.Image | None:
+  """openpilot's own driver-monitoring icon, as the driving screen draws it (driver_state.py): its dark disc, the
+  person, and the cone pointing where the driver looks: green when attentive, orange when distracted (the person
+  turns orange too). Faded, without the cone, when it's only watching the hands. None without the icon files."""
+  size = 2 * r
+  person_size = round(52 / 60 * size)
+  bg, person, cone = _dm_png('dm_background', size), _dm_png('dm_person', person_size), _dm_png('dm_cone', person_size)
+  if bg is None or person is None or cone is None:
+    return None
+  active = s.dm_active and s.dm_face
+  fade = 1.0 if s.dm_active else 0.35
+  im = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+  im.alpha_composite(_tint(bg, (255, 255, 255), fade))
+  off = (size - person_size) // 2
+  im.alpha_composite(_tint(person, CONE_ORANGE if s.dm_distracted else (255, 255, 255), 0.9 * fade), (off, off))
+  if active:
+    rotation = math.degrees(math.atan2(s.dm_pitch * 2, s.dm_yaw))  # as driver_state.py, which turns it by rotation - 90
+    c = _tint(cone, CONE_ORANGE if s.dm_distracted else CONE_GREEN, fade)
+    c = c.rotate(-(rotation - 90), resample=Image.BICUBIC, center=(person_size / 2, person_size / 2))  # PIL turns the other way
+    im.alpha_composite(c, (off, off))
+  return im
+
+
 def draw_driver(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int, s: Sample) -> None:
-  """Driver monitoring, like the driving screen's corner: a face that turns with the driver's head, with a cross
-  where they look. Green when watched and attentive, orange when distracted, grey when not watching the face."""
+  """Driver monitoring, like the driving screen's corner: openpilot's own icon (dm_icon), or, without its files, a
+  face that turns with the driver's head, with a cross where they look. Green when watched and attentive, orange
+  when distracted, grey when not watching the face."""
   cx, cy = c
+  icon = dm_icon(r, s)
+  if icon is not None:
+    d._image.alpha_composite(icon, (int(cx - r), int(cy - r)))  # the overlay image the ImageDraw draws on
+    return
   d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(20, 20, 24, 200))
   col = (GREEN if not s.dm_distracted else ORANGE) if (s.dm_active and s.dm_face) else (150, 150, 150)
   k = r * 0.9
@@ -773,3 +821,82 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
     return False
   tmp.replace(out)
   return True
+
+
+# ---------------------------------------------------------------- comma connect: the qcamera.ts itself, overlaid
+
+CONNECT_SS = 2  # the drawing is made this many times larger and scaled down: smooth text, lines and path
+CONNECT_CODEC = {'preset': 'medium', 'crf': '18', 'g': '40', 'bf': '0', 'profile': 'high'}  # as good as the small video allows
+
+
+def connect_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Image.Image:
+  """What's drawn on the road for comma connect: the set speed, the speed, openpilot's path, the alert, the
+  Experimental mark and the driver-monitoring icon (video_overlay, no side panel), drawn CONNECT_SS times larger and
+  scaled down to the video's size."""
+  w, h = size
+  big = video_overlay((w * CONNECT_SS, h * CONNECT_SS), s, metric)
+  return big.resize(size, Image.LANCZOS)
+
+
+def render_connect(ts_path: Path, track: 'Track | None', out: Path, metric: bool = False) -> bool:
+  """qcamera.ts -> the same video with the overlay drawn on, as an MPEG-TS of the same size and frame times (and the
+  sound, as it was), for comma connect to play in its place (connect_overlay.py). False if nothing could be read."""
+  import numpy as np
+  from openpilot.selfdrive.dashcam import small
+  av = small._av()
+  track = track or Track(name=ts_path.parent.name)
+  start = track.frame_times[0] if track.frame_times else (track.times[0] if track.times else 0)
+  cache: dict = {}
+  n = 0
+  with av.open(str(ts_path)) as i:
+    if not i.streams.video:
+      return False
+    vs = i.streams.video[0]
+    vs.thread_type = 'AUTO'
+    ia = i.streams.audio[0] if i.streams.audio else None
+    o = av.open(str(out), 'w', format='mpegts')
+    try:
+      ov = o.add_stream('libx264', rate=FPS, options=dict(CONNECT_CODEC))
+      ov.width, ov.height, ov.pix_fmt = vs.codec_context.width, vs.codec_context.height, 'yuv420p'
+      ov.codec_context.time_base = vs.time_base or Fraction(1, 90000)  # the frames keep their own times
+      ov.codec_context.thread_count = ENCODE_THREADS
+      oa = None
+      if ia is not None:  # the sound goes over as it is
+        oa = o.add_stream_from_template(ia) if hasattr(o, 'add_stream_from_template') else o.add_stream(template=ia)
+      streams = [vs] + ([ia] if ia is not None else [])
+      last_pts = None
+      for pkt in i.demux(*streams):
+        if pkt.stream.type == 'audio':
+          if pkt.dts is None or oa is None:
+            continue
+          pkt.stream = oa
+          o.mux(pkt)
+          continue
+        try:
+          frames = pkt.decode()
+        except Exception:
+          continue  # a damaged frame: skipped, not the minute
+        for frame in frames:
+          img = frame.to_ndarray(format='rgb24')
+          vh, vw = img.shape[:2]
+          t = track.frame_times[n] if n < len(track.frame_times) else start + int(n * 1e9 / FPS)
+          s = track.at(t)
+          k = _key(s)
+          if cache.get('key') != k:  # redrawn only when what's shown changes
+            cache.update(key=k, regions=_alpha_regions(connect_overlay((vw, vh), s, metric)))
+          for y0, y1, x0, x1, rgb_a, al in cache['regions']:
+            view = img[y0:y1, x0:x1]
+            view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
+          vf = av.VideoFrame.from_ndarray(img, format='rgb24')
+          pts = frame.pts if frame.pts is not None else (0 if last_pts is None else last_pts + int(1 / FPS / ov.codec_context.time_base))
+          if last_pts is not None and pts <= last_pts:
+            pts = last_pts + 1
+          vf.pts, vf.time_base, last_pts = pts, ov.codec_context.time_base, pts
+          o.mux(ov.encode(vf))
+          n += 1
+      if n == 0:
+        return False
+      o.mux(ov.encode(None))
+    finally:
+      o.close()
+  return n > 0

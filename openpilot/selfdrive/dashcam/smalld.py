@@ -24,6 +24,14 @@ def online(sm) -> bool:
   return bool(sm.seen['deviceState'] and ds.networkType != log.DeviceState.NetworkType.none)
 
 
+def driving(sm) -> bool:
+  """openpilot is on (the car's on): the Google Drive videos wait until after the drive."""
+  try:
+    return bool(sm.seen['deviceState'] and sm['deviceState'].started)
+  except (AttributeError, KeyError):
+    return False
+
+
 def too_hot(sm) -> bool:
   try:
     return bool(sm.seen['deviceState'] and sm['deviceState'].maxTempC >= small.HOT_C)
@@ -37,13 +45,13 @@ def run_once(sm, roots=None, offset=None, process=None) -> tuple[int, int | None
     return 0, None
   process = process or dashcam.process
   roots = dashcam.roots() if roots is None else roots
-  is_online, hot, configured = online(sm), too_hot(sm), upload.configured()
+  is_online, hot, configured, drive = online(sm), too_hot(sm), upload.configured(), driving(sm)
   made, sent = 0, None
   for root in roots:
     if root != dashcam.INTERNAL_ROOT and not root.is_dir():
       continue
     try:  # one place failing (the card dropping out) mustn't stop the other
-      m, s = process(root, offset, final=False, online=is_online, hot=hot, configured=configured)
+      m, s = process(root, offset, final=False, online=is_online, hot=hot, configured=configured, driving=drive)
       dashcam.trim(root, on_card=root != dashcam.INTERNAL_ROOT)
     except OSError as e:
       cloudlog.warning(f"dashcam: {root} skipped: {e}")

@@ -2180,6 +2180,12 @@
               "description": "Uploads the comma's own road video with a telemetry overlay (speed, set speed, steering, gas, brake, acceleration, alerts) to Google Drive, into Comma-Dashcam/qcamera, while the comma has internet (a phone hotspot too). The dashcam's cameras record 1-minute HD videos onto the card (no small copies); they stay there and are never uploaded. Needs rclone set up (see the dashcam README)."
             },
             {
+              "key": "ConnectOverlay",
+              "widget": "toggle",
+              "title": "Overlay on comma connect",
+              "description": "Draws openpilot's data (set speed, speed, path, alerts, Experimental mode, driver monitoring) onto each minute's small road video before comma's uploader sends it, so comma connect plays it with the overlay. Same size as comma's video, no side panel. Each minute's upload waits until it's drawn (at most an hour; if it can't be drawn, the plain video goes). The original is kept on the comma for the Google Drive videos, which are made and sent after the drive."
+            },
+            {
               "key": "DashcamRedoFromDay",
               "widget": "multiple_button",
               "title": "Redo qcamera from (day)",
