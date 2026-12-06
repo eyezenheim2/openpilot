@@ -123,6 +123,9 @@ class DeveloperLayoutMici(NavScroller):
                                                    description="Short captions on the driving screen when openpilot reacts to " +
                                                                "the lead car: slowing or stopping for it, a car cutting in, " +
                                                                "or a car drifting in to merge. Needs openpilot longitudinal.")
+    self._battery_badge_toggle = BigParamControl("car battery icon", "ShowBatteryBadge",
+                                                 description="Show the car's 12 V battery at the top right of the driving " +
+                                                             "screen: green when fine, orange when low, red when weak.")
     self._narration_voice_toggle = BigParamControl("narration voice", "DriveNarrationVoice",
                                                    description="Speak the drive narration out loud, through a USB speaker " +
                                                                "when one is plugged in. Voice, volume and greeting are in sunnylink.")
@@ -263,6 +266,7 @@ class DeveloperLayoutMici(NavScroller):
       self._debug_mode_toggle,
       self._navigation_toggle,
       self._onroad_style_toggle,
+      self._battery_badge_toggle,
       self._planted_steering_toggle,
       self._drive_narration_toggle,
       self._narration_voice_toggle,
@@ -297,6 +301,7 @@ class DeveloperLayoutMici(NavScroller):
       ("NavigationEnabled", self._navigation_toggle),
       ("LaneCentering", self._lane_centering_toggle),
       ("PlantedSteering", self._planted_steering_toggle),
+      ("ShowBatteryBadge", self._battery_badge_toggle),
       ("DriveNarration", self._drive_narration_toggle),
       ("DriveNarrationVoice", self._narration_voice_toggle),
       ("DriveNarrationGreetName", self._greet_name_toggle),
