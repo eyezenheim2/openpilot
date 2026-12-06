@@ -408,11 +408,15 @@ def join_ready(root: Path, final: bool = False, now: float | None = None) -> lis
 
 
 def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]]:
-  """openpilot's segments with a qcamera.ts, by route, in order: {route: [(n, <route>--<n>/qcamera.ts), ...]}."""
+  """openpilot's segments with a qcamera.ts, by route, in order: {route: [(n, <route>--<n>/qcamera.ts), ...]}. Where
+  connect's copy has the overlay drawn on (connect_overlay.py), its original, qcamera_plain.ts (these videos draw
+  their own)."""
   out: dict[str, list[tuple[int, Path]]] = {}
   for d in realdata.iterdir() if realdata.is_dir() else []:
     route, _, n = d.name.rpartition('--')
-    q = d / 'qcamera.ts'
+    q = d / 'qcamera_plain.ts'
+    if not q.is_file():
+      q = d / 'qcamera.ts'
     if route and n.isdigit() and q.is_file():
       out.setdefault(route, []).append((int(n), q))
   return {r: sorted(v) for r, v in out.items()}
@@ -875,15 +879,17 @@ def trim(root: Path, on_card: bool, is_full=None) -> list[Path]:
 
 
 def process(root: Path, offset: float | None, final: bool = False, online: bool = False, hot: bool = False,
-            configured: bool = False, qcam: bool | None = None) -> tuple[int, int | None]:
+            configured: bool = False, qcam: bool | None = None, driving: bool = False) -> tuple[int, int | None]:
   """One pass over a folder: convert, join, upload (online). One at a time (smalld, the finish at park). The qcamera
-  videos are made only on the comma (qcam: by default with the comma's own folder), never on the card."""
+  videos are made only on the comma (qcam: by default with the comma's own folder), never on the card. While
+  driving, the Google Drive videos are neither made nor sent: comma connect's go first (connect_overlay.py), the
+  Drive ones after the drive."""
   with open(LOCK_PATH, 'w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     if MAKE_SMALL:
       join_ready(root, final)
-    if root == INTERNAL_ROOT if qcam is None else qcam:
+    if (root == INTERNAL_ROOT if qcam is None else qcam) and not driving:
       qcam_redo_asked(INTERNAL_ROOT)
       try:
         route_clocks(qcam_segments(REALDATA))  # each drive's GPS time, kept for the redo pickers (a few logs a pass)
@@ -892,7 +898,7 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
       qcam_ts_to_mp4(INTERNAL_ROOT)
       qcam_join(INTERNAL_ROOT, hot=hot and not final, clock_known=offset is not None or final, final=final,
                 budget_s=QCAM_FINAL_S)
-    sent = upload_waiting(root) if (online and configured) else None
+    sent = upload_waiting(root) if (online and configured and not driving) else None
     return made, sent
 
 

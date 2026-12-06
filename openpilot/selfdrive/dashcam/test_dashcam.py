@@ -156,7 +156,7 @@ def test_smalld_does_each_place_and_one_failing_doesnt_stop_the_other(tmp_path, 
   monkeypatch.setattr(dashcam, 'INTERNAL_ROOT', internal)
   calls = []
 
-  def process(root, offset, final, online, hot, configured):
+  def process(root, offset, final, online, hot, configured, driving=False):
     calls.append((root.name, online, hot))
     if root == card:
       raise OSError("the card dropped out")

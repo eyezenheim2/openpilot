@@ -88,6 +88,9 @@ class Uploader:
   def list_upload_files(self, metered: bool) -> Iterator[tuple[str, str, str]]:
     r = self.params.get("AthenadRecentlyViewedRoutes")
     requested_routes = [] if r is None else [route for route in r.split(",") if route]
+    # comma connect with the overlay: a qcamera.ts waits until it's redrawn (selfdrive/dashcam/connect_overlay.py)
+    from openpilot.selfdrive.dashcam import connect_overlay
+    overlay_on = connect_overlay.enabled(self.params)
 
     for logdir in listdir_by_creation(self.root):
       path = os.path.join(self.root, logdir)
@@ -111,6 +114,8 @@ class Uploader:
           # deleter could have deleted, so skip
           continue
         if is_uploaded:
+          continue
+        if name == "qcamera.ts" and connect_overlay.held(fn, overlay_on):
           continue
 
         # limit uploading on metered connections

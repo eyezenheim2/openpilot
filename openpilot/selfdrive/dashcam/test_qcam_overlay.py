@@ -162,3 +162,27 @@ def test_the_clock_comes_only_from_the_gps_logged_in_the_drive():
   assert abs(tr.at(5_000_000_000).wall - (afternoon + 5.0)) < 0.01  # before the fix too: the GPS's time
   only_clock = q.read_track([clocks, _msg('carState', 5_000_000_000, **state)], 'r--3')
   assert only_clock.at(5_000_000_000).wall is None  # no fix: no time shown (not the comma's clock)
+
+
+def test_driver_monitoring_uses_openpilots_own_icon(tmp_path, monkeypatch):
+  from PIL import Image
+  for n in ('dm_background', 'dm_person', 'dm_cone'):
+    im = Image.new('RGBA', (128, 128), (0, 0, 0, 0))
+    im.paste((255, 255, 255, 255), (40, 40, 88, 88) if n != 'dm_cone' else (60, 0, 68, 40))  # the cone points up
+    im.save(tmp_path / f'{n}.png')
+  monkeypatch.setattr(q, 'DM_ICONS', tmp_path)
+  q._dm_png.cache_clear()
+  watching = q.Sample(dm_seen=True, dm_active=True, dm_face=True)
+  icon = q.dm_icon(30, watching)
+  assert icon is not None and icon.size == (60, 60)
+  green = [px for px in icon.getdata() if px[3] > 200 and px[1] > 200 and px[0] < 60]
+  assert green  # the cone, green while attentive
+  distracted = q.dm_icon(30, q.Sample(dm_seen=True, dm_active=True, dm_face=True, dm_distracted=True))
+  assert not [px for px in distracted.getdata() if px[3] > 200 and px[1] > 200 and px[0] < 60]  # orange now
+  hands_only = q.dm_icon(30, q.Sample(dm_seen=True))
+  assert max(px[3] for px in hands_only.getdata()) < 160  # faded ...
+  assert not [px for px in hands_only.getdata() if px[1] > 2 * px[0] + 20]  # ... and no cone
+  q._dm_png.cache_clear()
+  monkeypatch.setattr(q, 'DM_ICONS', tmp_path / 'missing')
+  assert q.dm_icon(30, watching) is None  # without the files: the drawn face
+  q._dm_png.cache_clear()
