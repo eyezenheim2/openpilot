@@ -24,7 +24,7 @@ FPS = 20
 PANEL_W = 350  # the telemetry, and the confidence column at its right edge
 CONF_W = 52
 HEADER_H = 70
-BORDER = 6  # the video's frame, like the driving screen's
+BORDER = 9  # the video's frame, like the driving screen's (thick enough to cover the picture's edge)
 BORDER_RGB = (172, 182, 184)
 # the border's colour by openpilot's state, like the driving screen: green engaged, white-grey while the driver
 # overrides (gas or steering), openpilot's dark blue disengaged
@@ -667,8 +667,8 @@ def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB) -> tuple:
   im = Image.new('RGBA', (w, h), (*BG, 255))
   d = ImageDraw.Draw(im)
   d.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(0, 0, 0, 0))
-  d.rounded_rectangle((BORDER // 2, BORDER // 2, w - 1 - BORDER // 2, h - 1 - BORDER // 2), radius=22, outline=(*rgb, 255),
-                      width=BORDER)
+  # from the very edge: drawn inset, a few pixels of picture showed outside the border (comma connect)
+  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, outline=(*rgb, 255), width=BORDER)
   a = np.asarray(im)
   ys, xs = np.nonzero(a[:, :, 3] >= 128)
   return ys, xs, a[ys, xs, :3]
