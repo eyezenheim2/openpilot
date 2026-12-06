@@ -59,12 +59,17 @@ def test_the_minute_being_recorded_waits(tmp_path):
   assert all(w.exists() for w in works)
 
 
-def test_from_before_a_reboot_or_at_the_end_without_the_time_the_clock_as_it_was(tmp_path):
+def test_without_the_time_minutes_wait_and_a_later_boot_names_them_with_the_time_their_boot_learnt(tmp_path, monkeypatch):
+  monkeypatch.setattr(dashcam, 'BOOT_CLOCKS', tmp_path / 'boot_clocks.json')
   p = tmp_path / 'HD' / 'Front' / f".rec_front_ffff0000_5000_{int(T0)}.avi"
   p.parent.mkdir(parents=True)
-  assert dashcam.minute_start(p, None, False) == T0  # another boot: its own clock
+  assert dashcam.minute_start(p, None, False) == T0  # another boot that never learnt the time: its own clock
+  monkeypatch.setattr(dashcam, 'boot_id', lambda: 'abcd1234')
   q = p.with_name(f".rec_front_abcd1234_5000_{int(T0)}.avi")
-  assert dashcam.minute_start(q, None, False) is None and dashcam.minute_start(q, None, True) == T0
+  assert dashcam.minute_start(q, None, False) is None and dashcam.minute_start(q, None, True) is None  # not even at park
+  dashcam.write_clock(T0 + 5000.0, path=str(tmp_path / 'clock'), boots=tmp_path / 'boot_clocks.json')  # learnt it later
+  monkeypatch.setattr(dashcam, 'boot_id', lambda: 'ffff9999')  # ... and then a reboot
+  assert dashcam.minute_start(q, None, True) == T0 + 5005.0  # named with the time that boot learnt
 
 
 def test_five_minutes_make_an_upload_video_and_a_gap_or_the_end_closes_one_early(tmp_path):

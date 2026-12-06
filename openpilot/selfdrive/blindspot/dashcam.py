@@ -124,7 +124,11 @@ def remove_old_layout(card_mounted: bool | None = None) -> list[Path]:
 
 # ---------------------------------------------------------------- the time
 
-def write_clock(offset: float, path: str = CLOCK_PATH) -> None:
+BOOT_CLOCKS = storage.DATA_DIR / 'boot_clocks.json'  # {boot: offset} of recent boots, kept across reboots
+BOOT_CLOCKS_KEEP = 40
+
+
+def write_clock(offset: float, path: str = CLOCK_PATH, boots: Path = BOOT_CLOCKS) -> None:
   try:
     tmp = f"{path}.tmp"
     with open(tmp, 'w') as f:
@@ -132,6 +136,25 @@ def write_clock(offset: float, path: str = CLOCK_PATH) -> None:
     os.replace(tmp, path)
   except OSError:
     pass
+  # and kept for after a reboot: minutes this boot left unnamed (the card put away first) are named right later
+  known = boot_clocks(boots)
+  if known.get(boot_id()) is None or abs(known[boot_id()] - offset) > 1.0:
+    known.pop(boot_id(), None)
+    known[boot_id()] = offset
+    try:
+      boots.parent.mkdir(parents=True, exist_ok=True)
+      tmp = boots.with_name(boots.name + '.tmp')
+      tmp.write_text(json.dumps(dict(list(known.items())[-BOOT_CLOCKS_KEEP:])))
+      os.replace(tmp, boots)
+    except OSError:
+      pass
+
+
+def boot_clocks(boots: Path = BOOT_CLOCKS) -> dict[str, float]:
+  try:
+    return {str(k): float(v) for k, v in json.loads(boots.read_text()).items()}
+  except (OSError, ValueError, TypeError, AttributeError):
+    return {}
 
 
 def clock_offset(path: str = CLOCK_PATH, synced_flag: Path = SYNCED_FLAG) -> float | None:
@@ -158,8 +181,10 @@ def minute_start(work: Path, offset: float | None, final: bool) -> float | None:
   if boot == boot_id():
     if offset is not None:
       return int(mono_ms) / 1000 + offset
-    return float(wall) if final else None  # the drive is over and the time never came: the clock as it was
-  return float(wall)  # from before a reboot: its own clock is all there is
+    return None  # not even at park: the time usually comes within a minute (online), and a wrong name can't be fixed
+  if (known := boot_clocks(BOOT_CLOCKS).get(boot)) is not None:
+    return int(mono_ms) / 1000 + known  # that boot learnt the time later
+  return float(wall)  # from before a reboot that never learnt the time: its own clock is all there is
 
 
 # ---------------------------------------------------------------- the videos

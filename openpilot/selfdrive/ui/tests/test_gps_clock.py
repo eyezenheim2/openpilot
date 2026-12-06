@@ -39,12 +39,12 @@ def test_before_a_fix_the_internet_time_then_gps_wins():
 
   def fetch(url):
     tried.append(url)
-    if 'open-meteo' in url:
-      raise OSError("no internet yet")
+    if url.startswith('http://'):
+      raise OSError("plain http blocked")
     return REAL
   c = GpsClock(wall=lambda: wall[0], fetch=fetch)
   assert c.now(UTC) is None
-  assert c.net_once() and len(tried) == 2  # the first server failed, the spare answered
+  assert c.net_once() and tried[-1].startswith('https://')  # plain http failed, the https spare answered
   assert abs(c.now(UTC).timestamp() - REAL) < 1e-3
   c.update(_SM('gpsLocation', ms=int((REAL + 2) * 1000)))  # GPS (a little different) takes over
   assert abs(c.now(UTC).timestamp() - (REAL + 2)) < 1e-3

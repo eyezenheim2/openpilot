@@ -15,15 +15,21 @@ from email.utils import parsedate_to_datetime
 SERVICES = ('gpsLocation', 'gpsLocationExternal')  # the comma's own GPS, or a u-blox
 FRESH_S = 30.0  # a fix this recent gives the time directly
 MIN_MS = 1_600_000_000_000  # a fix's time before 2020 is not a real time yet
-NET_URLS = ('https://api.open-meteo.com/', 'https://www.google.com/')  # the narrator's weather server, then a spare
+# Plain http first: after a reboot the clock can be months behind (it starts at Oct 12), and then https fails because
+# the servers' certificates aren't valid yet by that clock, so the time never came even while online. Only the Date
+# header is read, so certificates aren't checked on the https spare either.
+NET_URLS = ('http://www.google.com/', 'http://api.open-meteo.com/', 'https://www.google.com/')
 NET_EVERY_S = 10.0  # between tries while offline
 NET_TRIES = 60  # ~10 minutes, then give up until the next boot (GPS will have it by then)
 
 
 def http_date(url: str, timeout: float = 4.0) -> float | None:
   """The server's time from its reply's Date header (to the second), or None."""
+  import warnings
   import requests
-  r = requests.head(url, timeout=timeout, allow_redirects=False)
+  with warnings.catch_warnings():
+    warnings.simplefilter('ignore')  # unverified https: only the time is read
+    r = requests.head(url, timeout=timeout, allow_redirects=False, verify=False)
   date = r.headers.get('Date')
   return parsedate_to_datetime(date).timestamp() + 0.5 if date else None  # +0.5: the header drops the fraction
 
