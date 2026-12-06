@@ -114,8 +114,10 @@ class NetBadge(Widget):
     color = rl.Color(GREEN.r, GREEN.g, GREEN.b, a)
     cx = x - w / 2
     # an arrow up out of a tray
-    rl.draw_triangle(rl.Vector2(cx, y), rl.Vector2(cx - 8, y + 9), rl.Vector2(cx + 8, y + 9), color)
-    rl.draw_rectangle_rec(rl.Rectangle(cx - 2.5, y + 8, 5, 10), color)
+    # raylib_nb has no draw_triangle (calling it crashed the whole UI): draw the arrowhead as a chevron of lines
+    rl.draw_line_ex(rl.Vector2(cx - 8, y + 9), rl.Vector2(cx + 1, y), 4, color)
+    rl.draw_line_ex(rl.Vector2(cx + 8, y + 9), rl.Vector2(cx - 1, y), 4, color)
+    rl.draw_rectangle_rec(rl.Rectangle(cx - 2.5, y + 2, 5, 16), color)
     rl.draw_rectangle_rec(rl.Rectangle(x - w, y + ICON - 5, w, 3), color)
     rl.draw_rectangle_rec(rl.Rectangle(x - w, y + ICON - 10, 3, 6), color)
     rl.draw_rectangle_rec(rl.Rectangle(x - 3, y + ICON - 10, 3, 6), color)
