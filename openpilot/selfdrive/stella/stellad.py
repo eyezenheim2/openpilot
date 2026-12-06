@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stella: voice commands for the comma (STELLA.md). "Stella, …", and she does it and answers.
 
-Listens to micd's audio (the USB-C mic first, the built-in one as the fallback), only while the Stella toggle is on.
+Stella is the external mic: she listens to micd's audio only while it comes from the USB-C mic (micd uses it while the
+Stella toggle is on and it's plugged in), never the built-in one.
 Recognition is offline, on the comma (Vosk, limited to Stella's words); audio is heard, matched and dropped. Only the
 cabin recording the driver asks for ("Stella, record") is kept, for the qcamera overlay videos (cabin.py).
 
@@ -351,7 +352,7 @@ def main() -> None:
   sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters'], poll='rawAudioData')
   stella = Stella(params, say=say)
   clean_old()
-  rec, model_dir, enabled, checked, written = None, None, False, -1e9, -1e9
+  rec, model_dir, enabled, checked, written, mic = None, None, False, -1e9, -1e9, ""
   while True:
     sm.update(100)
     t = time.monotonic()
@@ -374,13 +375,17 @@ def main() -> None:
           if model_dir is None or rec is None:
             cloudlog.warning(f"stella: not set up: {e}")
           rec = None
-      if not enabled:
+      if not enabled or mic != 'usb':  # off, or the USB-C mic pulled out: no recording either
         stella.cabin.stop()
         stella.rec_since = None
     cs = sm['carState']
     stella.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed),
                     "learned_ratio": float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0})
-    if enabled and sm.updated['rawAudioData']:
+    try:
+      mic = Path('/dev/shm/micd_source').read_text().strip() if t - written > 0.2 else mic
+    except OSError:
+      mic = ""
+    if enabled and mic == 'usb' and sm.updated['rawAudioData']:  # Stella is the external mic: never the built-in one
       pcm = bytes(sm['rawAudioData'].data)
       stella.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
       if rec is not None and rec.AcceptWaveform(pcm):
@@ -393,10 +398,6 @@ def main() -> None:
           cloudlog.event("stella: heard", words=" ".join(words), command=cmd.name if cmd else None)
     if t - written > 0.2:
       written = t
-      try:
-        mic = Path('/dev/shm/micd_source').read_text().strip()
-      except OSError:
-        mic = ""
       _write_state(stella.state(t, {"on": enabled, "ready": rec is not None, "mic": mic}))
 
 

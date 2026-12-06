@@ -1,6 +1,6 @@
 import numpy as np
 
-from openpilot.system.micd import SAMPLE_RATE, pick_input, to_16k, usb_card_present
+from openpilot.system.micd import SAMPLE_RATE, pick_input, to_16k, usb_card_present, wanted_source
 
 DEVICES = [  # as the comma lists them, with the USB-C mic plugged in
   {'name': 'sdm845-tavil-snd-card: - (hw:0,0)', 'max_input_channels': 8, 'default_samplerate': 44100.0},
@@ -27,3 +27,11 @@ def test_44k_blocks_come_out_at_16k_with_the_tone_kept():
   ref = np.sin(2 * np.pi * 440 * np.arange(800) / SAMPLE_RATE)
   assert np.corrcoef(out[50:-50], ref[50:-50])[0, 1] > 0.99
   assert len(to_16k(np.zeros(800), SAMPLE_RATE)) == 800
+
+
+def test_stella_is_the_external_mic_and_the_built_in_one_is_off_by_default():
+  assert wanted_source(stella_on=True, builtin_on=False, usb_present=True) == 'usb'
+  assert wanted_source(stella_on=True, builtin_on=False, usb_present=False) is None  # no USB mic: nothing listens
+  assert wanted_source(stella_on=False, builtin_on=False, usb_present=True) is None  # Stella off: the USB mic left alone
+  assert wanted_source(stella_on=False, builtin_on=True, usb_present=True) == 'int'
+  assert wanted_source(stella_on=True, builtin_on=True, usb_present=False) == 'int'

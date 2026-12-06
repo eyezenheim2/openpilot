@@ -1,8 +1,8 @@
 """Stella on the driving screen (selfdrive/stella/STELLA.md), from the state stellad writes to /dev/shm/stella.json:
 
   REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
-  chip      "Stella" with the mic in use (USB / INT) at the bottom right while she's on; it glows while she listens
-            after her name, and reads "Stella: setup" until the recognizer is installed
+  chip      "Stella USB" at the bottom right while she's on; it glows while she listens after her name, reads
+            "Stella: plug in the mic" without the USB-C mic, and "Stella: setup" until the recognizer is installed
   caption   her answer, at the bottom (her name in yellow), for a few seconds
   prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
@@ -96,9 +96,10 @@ class StellaOverlay(Widget):
     rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), elapsed, rl.Vector2(tx, cy - 12), 24, 0, rl.Color(255, 205, 205, 255))
 
   def _chip(self, rect: rl.Rectangle, s: dict, now: float) -> None:
-    ready = s.get("ready")
-    label = "Stella" if ready else "Stella: setup"
-    tag = {"usb": "USB", "int": "INT"}.get(s.get("mic", ""), "")
+    plugged = s.get("mic") == "usb"
+    ready = s.get("ready") and plugged
+    label = "Stella" if ready else "Stella: setup" if plugged else "Stella: plug in the mic"
+    tag = "USB" if plugged else ""
     size, h = 22, 34
     w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
     x, y = rect.x + rect.width - w - 14, rect.y + rect.height - h - 12

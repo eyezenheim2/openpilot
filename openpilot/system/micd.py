@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The mic: sound level for openpilot, and the raw audio (16 kHz) for the logs and Stella.
 
-The USB-C mic comes first, like the dashcam's SD card: whenever one is plugged in it's used, else the comma's built-in
-mic; plugging it in or pulling it out switches over within a few seconds. Which one is in use: /dev/shm/micd_source
-("usb" / "int"). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
+Stella is the external mic: with the Stella toggle on and the USB-C mic plugged in, micd uses it; otherwise the comma's
+built-in mic only if its own setting (BuiltinMic) is on, which it isn't by default; otherwise no mic at all. Toggles
+and plugging in or out switch over within a few seconds. Which one is in use: /dev/shm/micd_source ("usb" / "int" /
+"off"). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
 """
 import re
 import time
@@ -14,7 +15,6 @@ import threading
 
 from openpilot.cereal import messaging
 from openpilot.common.realtime import Ratekeeper
-from openpilot.common.utils import retry
 from openpilot.common.swaglog import cloudlog
 
 RATE = 10
@@ -26,8 +26,9 @@ USB_MIC_RE = re.compile(r'type-c|usb', re.I)  # the USB-C mic's name ("Type-C Mi
 SOURCE_FILE = Path('/dev/shm/micd_source')
 CARDS = Path('/proc/asound/cards')
 CHECK_S = 3.0  # s between looks for the USB mic coming or going
-USB_RETRY_S = 10.0  # s on the built-in mic before trying a busy USB mic again ...
-USB_RETRIES = 6  # ... this many times
+USB_RETRY_S = 10.0  # s before trying a busy USB mic again
+STELLA_PARAM = "StellaEnabled"  # Stella on: the USB-C (external) mic, when it's plugged in
+BUILTIN_PARAM = "BuiltinMic"  # the comma's built-in mic: off by default
 
 
 def usb_card_present(cards: str) -> bool:
@@ -42,6 +43,17 @@ def pick_input(devices) -> tuple[int | None, float]:
     if d.get('max_input_channels', 0) > 0 and USB_MIC_RE.search(name) and name not in ('default', 'sysdefault'):
       return i, float(d.get('default_samplerate') or 44100.0)
   return None, float(SAMPLE_RATE)
+
+
+def wanted_source(stella_on: bool, builtin_on: bool, usb_present: bool) -> str | None:
+  """Which mic micd uses: Stella is the external (USB-C) mic, so with her on and it plugged in, that one; else the
+  built-in one only if its setting is on (off by default); else none (nothing listens, no sound level for soundd:
+  alerts stay at their volume floor)."""
+  if stella_on and usb_present:
+    return 'usb'
+  if builtin_on:
+    return 'int'
+  return None
 
 
 def to_16k(x: np.ndarray, rate: float) -> np.ndarray:
@@ -103,7 +115,6 @@ class Mic:
 
     self.lock = threading.Lock()
     self.rate = float(SAMPLE_RATE)
-    self.on_usb = False
 
   def update(self):
     with self.lock:
@@ -145,47 +156,53 @@ class Mic:
 
         self.measurements = self.measurements[FFT_SAMPLES:]
 
-  @retry(attempts=10, delay=3)
-  def get_stream(self, sd):
+  def get_stream(self, sd, want: str):
+    """A stream on the wanted mic: 'usb' the USB-C mic, 'int' the built-in one."""
     # reload sounddevice to reinitialize portaudio
     sd._terminate()
     sd._initialize()
-    device, rate = pick_input(sd.query_devices())
-    try:
-      self.rate = rate
-      stream = sd.InputStream(device=device, channels=1, samplerate=rate, callback=self.callback,
-                              blocksize=int(round(SAMPLE_BUFFER * rate / SAMPLE_RATE)))
-    except Exception:
+    if want == 'usb':
+      device, rate = pick_input(sd.query_devices())
       if device is None:
-        raise
-      cloudlog.exception("micd: the USB mic didn't open, using the built-in one")
-      device, self.rate = None, float(SAMPLE_RATE)
-      stream = sd.InputStream(channels=1, samplerate=SAMPLE_RATE, callback=self.callback, blocksize=SAMPLE_BUFFER)
-    self.on_usb = device is not None
-    _write_source('usb' if self.on_usb else 'int')
+        raise OSError("no USB mic")
+    else:
+      device, rate = None, float(SAMPLE_RATE)
+    self.rate = rate
+    stream = sd.InputStream(device=device, channels=1, samplerate=rate, callback=self.callback,
+                            blocksize=int(round(SAMPLE_BUFFER * rate / SAMPLE_RATE)))
+    _write_source(want)
     return stream
 
   def micd_thread(self):
     # sounddevice must be imported after forking processes
     import sounddevice as sd
     patch_sounddevice(sd)
+    from openpilot.common.params import Params
+    params = Params()
 
-    retries = 0
     while True:
-      usb = _usb_present()
-      with self.get_stream(sd) as stream:
-        cloudlog.info(f"micd stream started: {stream.samplerate=} {stream.channels=} {stream.dtype=} {stream.device=}, {stream.blocksize=}")
-        opened = checked = time.monotonic()
-        retries = 0 if self.on_usb or not usb else retries + 1
+      want = wanted_source(params.get_bool(STELLA_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
+      if want is None:  # neither mic is on: nothing listens
+        _write_source('off')
+        time.sleep(CHECK_S)
+        continue
+      try:
+        stream = self.get_stream(sd, want)
+      except Exception as e:  # the USB mic busy (the dashcam's arecord letting go of it) or gone: try again shortly
+        cloudlog.warning(f"micd: {want} mic didn't open: {e}")
+        _write_source('off')
+        time.sleep(USB_RETRY_S if want == 'usb' else CHECK_S)
+        continue
+      with stream:
+        cloudlog.info(f"micd stream started ({want}): {stream.samplerate=} {stream.channels=} {stream.dtype=} {stream.device=}, {stream.blocksize=}")
+        checked = time.monotonic()
         while True:
           self.update()
           if time.monotonic() - checked > CHECK_S:
             checked = time.monotonic()
-            if _usb_present() != usb:  # the USB mic plugged in or pulled out: reopen on the right one
-              cloudlog.event("micd: switching mic", usb=not usb)
-              break
-            # the USB mic is there but was busy (the dashcam's arecord letting go of it): try it again, a few times
-            if usb and not self.on_usb and retries <= USB_RETRIES and time.monotonic() - opened > USB_RETRY_S:
+            now_want = wanted_source(params.get_bool(STELLA_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
+            if now_want != want:  # a toggle flipped, or the USB mic plugged in / pulled out: switch over
+              cloudlog.event("micd: switching mic", to=now_want)
               break
 
 
