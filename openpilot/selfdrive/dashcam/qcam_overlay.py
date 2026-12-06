@@ -89,11 +89,21 @@ class Track:
   frame_times: list[int] = field(default_factory=list)
   name: str = ''
   speech: list = field(default_factory=list)  # the narrator's lines said: (logMonoTime, voice, parts), for the sound track
+  gps_offset: float | None = None  # wall - logMonoTime (s) from the GPS fixes logged in this minute: the true time
   info: dict = field(default_factory=dict)  # for the header: device, car, dongle, git remote/branch/commit, steering type
 
   def at(self, t: int) -> Sample:
     i = bisect.bisect_right(self.times, t) - 1
     return self.samples[max(i, 0)] if self.samples else Sample()
+
+
+GPS_MIN_MS = 1_600_000_000_000  # a fix's time before 2020 isn't a real time yet
+
+
+def set_wall(tr: 'Track', offset: float) -> None:
+  """Every sample's time of day from this offset (wall - logMonoTime): the GPS's, over the system clock's."""
+  for t, s in zip(tr.times, tr.samples, strict=True):
+    s.wall = t / 1e9 + offset
 
 
 def read_track(msgs, name: str = '') -> Track:
@@ -176,10 +186,19 @@ def read_track(msgs, name: str = '') -> Track:
       cur.alert, cur.experimental = sd.alertText1, sd.experimentalMode
     elif w == 'clocks':
       wall_offset = m.clocks.wallTimeNanos / 1e9 - t / 1e9
+    elif w in ('gpsLocation', 'gpsLocationExternal') and tr.gps_offset is None:
+      g = getattr(m, w)
+      try:
+        if g.hasFix and g.unixTimestampMillis >= GPS_MIN_MS:
+          tr.gps_offset = g.unixTimestampMillis / 1000.0 - t / 1e9
+      except (AttributeError, ValueError):
+        pass
     elif w in ('qNarrowRoadEncodeIdx', 'qRoadEncodeIdx'):
       e = getattr(m, w)
       frames.append((e.frameId, e.timestampEof or t))
   tr.frame_times = [ts for _, ts in sorted(frames)]
+  if tr.gps_offset is not None:
+    set_wall(tr, tr.gps_offset)
   return tr
 
 
@@ -678,6 +697,13 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   o = av.open(str(tmp), 'w', format='mp4', options={'movflags': '+faststart'})
   # the narrator's voice: its own sound track, if it said anything in these minutes (the stream must exist up front)
   said = any(tr is not None and tr.speech for _, tr in parts)
+  # the time of day from GPS: a minute without a fix of its own takes one from its route's other minutes (same boot,
+  # same monotonic clock), so the clock is right from the first frame, before the comma's own clock was set
+  route_gps = {tr.name.rpartition('--')[0]: tr.gps_offset for _, tr in parts if tr is not None and tr.gps_offset is not None}
+  for _, tr in parts:
+    if tr is not None and tr.gps_offset is None and (off := route_gps.get(tr.name.rpartition('--')[0])) is not None:
+      tr.gps_offset = off
+      set_wall(tr, off)
   astream = o.add_stream('aac', rate=AUDIO_RATE, layout='mono') if said else None
   lines: list[tuple[float, str, list[str]]] = []
   stream = None

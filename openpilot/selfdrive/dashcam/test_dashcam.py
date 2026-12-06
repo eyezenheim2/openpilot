@@ -397,3 +397,16 @@ def test_qcamera_a_video_that_keeps_failing_is_given_up_so_the_others_go_on(tmp_
   assert made == []
   dashcam.qcam_join(home, realdata, now=now, overlay=False)
   assert len(made) == 1  # given up on: the older one is made next
+
+
+def test_qcamera_named_by_the_gps_logged_in_the_drive_when_the_comma_s_clock_was_off(tmp_path):
+  import types
+  out = tmp_path / f"{dashcam.stamp(T0)}_qcamera_5minute.mp4"
+  out.write_bytes(b'v')
+  tr = types.SimpleNamespace(gps_offset=T0 + 4 * 3600 - 100.0, frame_times=[int(100e9)])  # 4 h later by GPS
+  new = dashcam._qcam_name_by_gps(out, [(None, tr)])
+  assert new.name == f"{dashcam.stamp(T0 + 4 * 3600)}_qcamera_5minute.mp4" and new.exists() and not out.exists()
+  close = tmp_path / f"{dashcam.stamp(T0 + 3600)}_qcamera_5minute.mp4"
+  close.write_bytes(b'v')
+  tr.gps_offset = T0 + 3600 + 30 - 100.0  # within a minute and a half: left as it is
+  assert dashcam._qcam_name_by_gps(close, [(None, tr)]) == close

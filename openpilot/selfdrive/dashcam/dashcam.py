@@ -418,6 +418,25 @@ def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]
   return {r: sorted(v) for r, v in out.items()}
 
 
+def _qcam_name_by_gps(out: Path, parts) -> Path:
+  """The name is from the file's time (the comma's clock, which can be hours off before GPS sets it); when the GPS
+  logged in the drive says otherwise, renamed to the GPS's time."""
+  tr = next((tr for _, tr in parts if tr is not None), None)
+  m = QCAM_RE.match(out.name)
+  if tr is None or tr.gps_offset is None or not tr.frame_times or not m:
+    return out
+  true = tr.frame_times[0] / 1e9 + tr.gps_offset
+  if abs(true - parse_stamp(m.group(1))) < 90:
+    return out
+  new = _unique(out.with_name(f"{stamp(true)}_qcamera_5minute.mp4"))
+  try:
+    out.rename(new)
+    cloudlog.info(f"dashcam: {out.name} -> {new.name} (the GPS's time)")
+    return new
+  except OSError:
+    return out
+
+
 def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
   try:
     from openpilot.selfdrive.dashcam import qcam_overlay
@@ -425,6 +444,8 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
     parts = [(q, qcam_overlay.read_qlog(q.parent)) for _, q in group]
     t1, timing = time.monotonic(), {}
     ok = qcam_overlay.render(parts, out, timing=timing)
+    if ok:
+      _qcam_name_by_gps(out, parts)
     for skipped in timing.get('skipped', []):
       cloudlog.warning(f"dashcam: {out.name}: left out {skipped}")
     cloudlog.info(f"dashcam: {out.name}: {time.monotonic() - t0:.0f} s (logs {t1 - t0:.0f} s, drawing {timing.get('draw', 0):.0f} s, "

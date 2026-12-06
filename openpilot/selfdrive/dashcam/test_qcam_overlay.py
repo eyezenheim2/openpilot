@@ -146,3 +146,18 @@ def test_the_narrators_lines_come_from_its_log_and_become_a_sound_track():
   assert track[int(1.1 * r)] == 0.25 and track[int(1.3 * r)] == 0.5  # the second line cuts the first off, like soundd
   assert track[int(1.8 * r)] == 0 and not track[int(3.0 * r):].any()  # a missing clip is left out
   assert q.speech_track([], 4.0, player=Player()) is None
+
+
+def test_the_clock_comes_from_the_gps_logged_in_the_drive_over_the_comma_s_own_clock():
+  ns = types.SimpleNamespace
+  state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
+               gasPressed=False, brakePressed=False)
+  afternoon = 1796511600.0  # 2:20 PM: the GPS
+  wrong = afternoon - 4 * 3600  # the comma's clock, not set yet
+  clocks = _msg('clocks', 1_000_000_000, wallTimeNanos=int((wrong + 1.0) * 1e9))
+  no_fix = _msg('gpsLocation', 2_000_000_000, hasFix=False, unixTimestampMillis=0)
+  fix = _msg('gpsLocation', 30_000_000_000, hasFix=True, unixTimestampMillis=int((afternoon + 30.0) * 1000))
+  tr = q.read_track([clocks, _msg('carState', 5_000_000_000, **state), no_fix, fix], 'r--2')
+  assert abs(tr.at(5_000_000_000).wall - (afternoon + 5.0)) < 0.01  # before the fix too: the GPS's time
+  only_clock = q.read_track([clocks, _msg('carState', 5_000_000_000, **state)], 'r--3')
+  assert abs(only_clock.at(5_000_000_000).wall - (wrong + 5.0)) < 0.01  # no fix in this minute: the comma's clock ...
