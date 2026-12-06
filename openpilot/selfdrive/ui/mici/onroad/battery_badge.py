@@ -10,7 +10,8 @@ charging isn't keeping up, and a low one at a stop (engine off, before the comma
   red     below 12.0 V    weak / not charging
 Hidden when the "car battery icon" toggle (ShowBatteryBadge) is off. A tap on the top right corner of the driving
 view (the temperature and the battery's spot, tap_rect) shows it, and the next tap there hides it again: it flips
-the same toggle, so the settings and sunnylink follow. Only drawn with a sane reading (between 6 and
+the same toggle, so the settings and sunnylink follow. Two gentle knocks on the comma do the same
+(selfdrive/locationd/knockd.py). Only drawn with a sane reading (between 6 and
 20 V), so it never shows garbage before the panda is up.
 Draws only rectangles: raylib_nb has no draw_triangle (calling it crashed the UI, see net_badge.py)."""
 import raylib_nb as rl
@@ -44,7 +45,7 @@ def fill_fraction(v: float) -> float:
 class BatteryBadge(Widget):
   def __init__(self):
     super().__init__()
-    self._shown = True  # the ShowBatteryBadge toggle, read once a second
+    self._shown = True  # the ShowBatteryBadge toggle, read about three times a second (a knock flips it, knockd.py)
     self._param_checked = -10.0
     self.right: float | None = None  # where the temperature starts (None: the screen's right edge)
     self.left: float | None = None  # where it ends, for the Wi-Fi and upload icons drawn left of it
@@ -59,7 +60,7 @@ class BatteryBadge(Widget):
   def _render(self, content: rl.Rectangle) -> None:
     self.left = self.right
     now = rl.get_time()
-    if now - self._param_checked > 1.0:
+    if now - self._param_checked > 0.3:
       self._param_checked = now
       self._shown = ui_state.params.get_bool("ShowBatteryBadge")
     # the tap zone: from a little left of where the battery sits to the screen's right edge, top strip
