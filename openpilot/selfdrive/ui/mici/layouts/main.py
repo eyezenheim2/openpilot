@@ -159,6 +159,11 @@ class MiciMainLayout(Scroller):
     for service in ('bookmarkButton', 'userBookmark'):
       msg = messaging.new_message(service, valid=True)
       self._pm.send(service, msg)
+    try:  # this segment's full log (and the one before) goes up to comma connect (bookmarks.py)
+      from openpilot.system.loggerd import bookmarks
+      bookmarks.mark_current()
+    except Exception:
+      pass
 
   def _on_body_changed(self):
     self._car_onroad_layout.set_visible(lambda: not ui_state.is_body and not self._stock_view())

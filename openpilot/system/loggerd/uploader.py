@@ -17,6 +17,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
 from openpilot.common.hardware.hw import Paths
 from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
+from openpilot.system.loggerd import bookmarks
 from openpilot.common.swaglog import cloudlog
 
 NetworkType = log.DeviceState.NetworkType
@@ -129,6 +130,15 @@ class Uploader:
 
     for name, key, fn in upload_files:
       if any(f in fn for f in self.immediate_folders):
+        return name, key, fn
+
+    for name, key, fn in upload_files:
+      if self.immediate_priority.get(name) == 0:  # qlogs first
+        return name, key, fn
+
+    marked = bookmarks.bookmarked(self.root)  # then the full logs of bookmarked segments (bookmarks.py)
+    for name, key, fn in upload_files:
+      if name in ('rlog', 'rlog.zst') and key.split('/')[0] in marked:
         return name, key, fn
 
     for name, key, fn in upload_files:
