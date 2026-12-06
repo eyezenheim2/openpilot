@@ -185,6 +185,7 @@ class MiciHomeLayout(Widget):
     self._wake_start: float | None = None
     self._card: tuple[str, str, rl.Color] | None = None
     self._card_start = 0.0
+    self._card_key: str | None = None
     self._cards_up: set[str] = set()
     self._cards_checked = 0.0
 
@@ -196,9 +197,12 @@ class MiciHomeLayout(Widget):
     for key, card in CARDS.items():
       up = ui_state.params.get(key) is not None
       if up and key not in self._cards_up:
-        self._card, self._card_start = card, now
+        self._card, self._card_start, self._card_key = card, now, key
         from openpilot.selfdrive.ui.ui_state import device
         device.set_override_interactive_timeout(None)  # wake the screen for it
+      if not up and self._card is not None and getattr(self, '_card_key', None) == key:
+        # the message went (the hint after 1.5 s without a shake): the card goes with it, fading out
+        self._card_start = min(self._card_start, now - (CARD_S - 0.3))
       (self._cards_up.add if up else self._cards_up.discard)(key)
 
   def _render_card(self):
