@@ -357,9 +357,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"DashcamRedoFromDay", {PERSISTENT, INT, "2"}},  // sunnylink "redo qcamera": from 1 today, 2 yesterday, ... 7 six days ago
-    {"DashcamRedoFromHour", {PERSISTENT, INT, "21"}},  // ... at this hour (0-23)
+    {"DashcamRedoFromTime", {PERSISTENT, INT, "42"}},  // ... at this half hour (0 = 12:00 AM, 1 = 12:30 AM, ... 47 = 11:30 PM)
     {"DashcamRedoToDay", {PERSISTENT, INT, "0"}},  // to 0 now, 1 today, 2 yesterday, ...
-    {"DashcamRedoToHour", {PERSISTENT, INT, "23"}},  // ... at the end of this hour
+    {"DashcamRedoToTime", {PERSISTENT, INT, "47"}},  // ... at the end of this half hour
     {"DashcamRedoGo", {PERSISTENT, BOOL, "0"}},  // on: remake that time's qcamera videos (dashcam.py turns it off)  // {"from": s, "to": s}: remake the qcamera overlay videos of that time (developer settings; dashcam.py clears it)  // a separate USB mic's sound on the front camera's videos (blindspot/audio.py)
     {"BlindspotCamFollow", {PERSISTENT | BACKUP, INT, "0"}},  // the gimbal camera (OBSBOT) turns: 0 never, 1 toward the blinker, 2 with the steering, 3 both
     {"BlindspotSentryStopped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // low car battery / time limit  // 0 video (.avi, 30 fps), 1 JPEG frames at 2/s for detector tests

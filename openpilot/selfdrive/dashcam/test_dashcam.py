@@ -356,13 +356,13 @@ def test_qcamera_drives_are_listed_newest_first_and_a_time_range_is_remade(tmp_p
   assert len(again) == 4 and sum('evening' in g[0] for g in joined) == 2  # remade, and the evening too now
 
 
-def test_sunnylinks_day_and_hour_picks_become_a_time_range():
+def test_sunnylinks_day_and_half_hour_picks_become_a_time_range():
   now = time.mktime((2026, 12, 5, 10, 15, 0, 0, 0, -1))  # Sat Dec 5, 10:15 AM
-  start, end = dashcam.redo_range(2, 21, 0, 0, now=now)  # yesterday 9 PM to now
-  assert time.localtime(start)[:4] == (2026, 12, 4, 21) and end == now
-  start, end = dashcam.redo_range(1, 6, 1, 7, now=now)  # today 6 AM to the end of 7 AM
-  assert time.localtime(start)[:4] == (2026, 12, 5, 6) and time.localtime(end)[:5] == (2026, 12, 5, 8, 0)
-  assert dashcam.redo_range(1, 6, 1, 23, now=now)[1] == now  # not past now
+  start, end = dashcam.redo_range(2, 43, 0, 0, now=now)  # yesterday 9:30 PM to now
+  assert time.localtime(start)[:5] == (2026, 12, 4, 21, 30) and end == now
+  start, end = dashcam.redo_range(1, 12, 1, 15, now=now)  # today 6:00 AM to the end of 7:30 AM
+  assert time.localtime(start)[:5] == (2026, 12, 5, 6, 0) and time.localtime(end)[:5] == (2026, 12, 5, 8, 0)
+  assert dashcam.redo_range(1, 12, 1, 47, now=now)[1] == now  # not past now
 
 
 def test_only_hd_minutes_by_default_no_small_copies(tmp_path, monkeypatch):

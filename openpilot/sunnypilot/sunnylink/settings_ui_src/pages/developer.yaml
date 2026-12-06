@@ -241,7 +241,7 @@ sections:
   - key: DashcamRedoFromDay
     widget: multiple_button
     title: Redo qcamera from (day)
-    description: "Remake the qcamera overlay videos of a time range with the newest overlay. Pick when it starts (this day, and the hour below) and ends, then turn on Redo qcamera. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old."
+    description: "Remake the qcamera overlay videos of a time range with the newest overlay. Pick when it starts (this day, and the time below, to the half hour) and ends, then turn on Redo qcamera. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old."
     options:
     - value: 1
       label: Today
@@ -261,59 +261,107 @@ sections:
     - type: param
       key: BlindspotSmall
       equals: true
-  - key: DashcamRedoFromHour
+  - key: DashcamRedoFromTime
     widget: multiple_button
-    title: Redo qcamera from (hour)
-    description: "The hour the time range starts, on the day above."
+    title: Redo qcamera from (time)
+    description: "The time the range starts, on the day above (every 30 minutes)."
     options:
     - value: 0
-      label: 12 AM
+      label: "12:00 AM"
     - value: 1
-      label: 1 AM
+      label: "12:30 AM"
     - value: 2
-      label: 2 AM
+      label: "1:00 AM"
     - value: 3
-      label: 3 AM
+      label: "1:30 AM"
     - value: 4
-      label: 4 AM
+      label: "2:00 AM"
     - value: 5
-      label: 5 AM
+      label: "2:30 AM"
     - value: 6
-      label: 6 AM
+      label: "3:00 AM"
     - value: 7
-      label: 7 AM
+      label: "3:30 AM"
     - value: 8
-      label: 8 AM
+      label: "4:00 AM"
     - value: 9
-      label: 9 AM
+      label: "4:30 AM"
     - value: 10
-      label: 10 AM
+      label: "5:00 AM"
     - value: 11
-      label: 11 AM
+      label: "5:30 AM"
     - value: 12
-      label: 12 PM
+      label: "6:00 AM"
     - value: 13
-      label: 1 PM
+      label: "6:30 AM"
     - value: 14
-      label: 2 PM
+      label: "7:00 AM"
     - value: 15
-      label: 3 PM
+      label: "7:30 AM"
     - value: 16
-      label: 4 PM
+      label: "8:00 AM"
     - value: 17
-      label: 5 PM
+      label: "8:30 AM"
     - value: 18
-      label: 6 PM
+      label: "9:00 AM"
     - value: 19
-      label: 7 PM
+      label: "9:30 AM"
     - value: 20
-      label: 8 PM
+      label: "10:00 AM"
     - value: 21
-      label: 9 PM
+      label: "10:30 AM"
     - value: 22
-      label: 10 PM
+      label: "11:00 AM"
     - value: 23
-      label: 11 PM
+      label: "11:30 AM"
+    - value: 24
+      label: "12:00 PM"
+    - value: 25
+      label: "12:30 PM"
+    - value: 26
+      label: "1:00 PM"
+    - value: 27
+      label: "1:30 PM"
+    - value: 28
+      label: "2:00 PM"
+    - value: 29
+      label: "2:30 PM"
+    - value: 30
+      label: "3:00 PM"
+    - value: 31
+      label: "3:30 PM"
+    - value: 32
+      label: "4:00 PM"
+    - value: 33
+      label: "4:30 PM"
+    - value: 34
+      label: "5:00 PM"
+    - value: 35
+      label: "5:30 PM"
+    - value: 36
+      label: "6:00 PM"
+    - value: 37
+      label: "6:30 PM"
+    - value: 38
+      label: "7:00 PM"
+    - value: 39
+      label: "7:30 PM"
+    - value: 40
+      label: "8:00 PM"
+    - value: 41
+      label: "8:30 PM"
+    - value: 42
+      label: "9:00 PM"
+    - value: 43
+      label: "9:30 PM"
+    - value: 44
+      label: "10:00 PM"
+    - value: 45
+      label: "10:30 PM"
+    - value: 46
+      label: "11:00 PM"
+    - value: 47
+      label: "11:30 PM"
     enablement:
     - type: param
       key: BlindspotSmall
@@ -321,7 +369,7 @@ sections:
   - key: DashcamRedoToDay
     widget: multiple_button
     title: Redo qcamera to (day)
-    description: "When the time range ends: now, or this day at the end of the hour below."
+    description: "When the time range ends: now, or this day at the time below (to the end of that half hour)."
     options:
     - value: 0
       label: Now
@@ -343,59 +391,107 @@ sections:
     - type: param
       key: BlindspotSmall
       equals: true
-  - key: DashcamRedoToHour
+  - key: DashcamRedoToTime
     widget: multiple_button
-    title: Redo qcamera to (hour)
-    description: "The time range ends at the end of this hour, on the day above (not used with Now)."
+    title: Redo qcamera to (time)
+    description: "The range ends 30 minutes after this time, on the day above (not used with Now)."
     options:
     - value: 0
-      label: 12 AM
+      label: "12:00 AM"
     - value: 1
-      label: 1 AM
+      label: "12:30 AM"
     - value: 2
-      label: 2 AM
+      label: "1:00 AM"
     - value: 3
-      label: 3 AM
+      label: "1:30 AM"
     - value: 4
-      label: 4 AM
+      label: "2:00 AM"
     - value: 5
-      label: 5 AM
+      label: "2:30 AM"
     - value: 6
-      label: 6 AM
+      label: "3:00 AM"
     - value: 7
-      label: 7 AM
+      label: "3:30 AM"
     - value: 8
-      label: 8 AM
+      label: "4:00 AM"
     - value: 9
-      label: 9 AM
+      label: "4:30 AM"
     - value: 10
-      label: 10 AM
+      label: "5:00 AM"
     - value: 11
-      label: 11 AM
+      label: "5:30 AM"
     - value: 12
-      label: 12 PM
+      label: "6:00 AM"
     - value: 13
-      label: 1 PM
+      label: "6:30 AM"
     - value: 14
-      label: 2 PM
+      label: "7:00 AM"
     - value: 15
-      label: 3 PM
+      label: "7:30 AM"
     - value: 16
-      label: 4 PM
+      label: "8:00 AM"
     - value: 17
-      label: 5 PM
+      label: "8:30 AM"
     - value: 18
-      label: 6 PM
+      label: "9:00 AM"
     - value: 19
-      label: 7 PM
+      label: "9:30 AM"
     - value: 20
-      label: 8 PM
+      label: "10:00 AM"
     - value: 21
-      label: 9 PM
+      label: "10:30 AM"
     - value: 22
-      label: 10 PM
+      label: "11:00 AM"
     - value: 23
-      label: 11 PM
+      label: "11:30 AM"
+    - value: 24
+      label: "12:00 PM"
+    - value: 25
+      label: "12:30 PM"
+    - value: 26
+      label: "1:00 PM"
+    - value: 27
+      label: "1:30 PM"
+    - value: 28
+      label: "2:00 PM"
+    - value: 29
+      label: "2:30 PM"
+    - value: 30
+      label: "3:00 PM"
+    - value: 31
+      label: "3:30 PM"
+    - value: 32
+      label: "4:00 PM"
+    - value: 33
+      label: "4:30 PM"
+    - value: 34
+      label: "5:00 PM"
+    - value: 35
+      label: "5:30 PM"
+    - value: 36
+      label: "6:00 PM"
+    - value: 37
+      label: "6:30 PM"
+    - value: 38
+      label: "7:00 PM"
+    - value: 39
+      label: "7:30 PM"
+    - value: 40
+      label: "8:00 PM"
+    - value: 41
+      label: "8:30 PM"
+    - value: 42
+      label: "9:00 PM"
+    - value: 43
+      label: "9:30 PM"
+    - value: 44
+      label: "10:00 PM"
+    - value: 45
+      label: "10:30 PM"
+    - value: 46
+      label: "11:00 PM"
+    - value: 47
+      label: "11:30 PM"
     enablement:
     - type: param
       key: BlindspotSmall
