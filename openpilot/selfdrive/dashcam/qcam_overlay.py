@@ -559,10 +559,9 @@ def header(width: int, s: Sample, name: str, t_in: float, info: dict | None = No
   start = s.wall - t_in if s.wall else None
   when = time.strftime('%b %d %Y %H:%M UTC', time.gmtime(start)) if start else ''
   commit_date = info.get('commit_date', '')
-  try:
-    commit_date = time.strftime('%b %d %Y', time.strptime(commit_date.split()[0][-10:], '%Y-%m-%d')) if commit_date else ''
-  except ValueError:
-    pass
+  import re
+  m = re.search(r'\d{4}-\d{2}-\d{2}', commit_date)  # git's "'1796518261 2026-12-05 16:51:01 -0800'": the date in it
+  commit_date = time.strftime('%b %d %Y', time.strptime(m.group(0), '%Y-%m-%d')) if m else ''
   lines = [
     (' • '.join(x for x in (device, info.get('car', '')) if x), font(13), WHITE),
     ('|'.join(x for x in (info.get('dongle', ''), route or name) if x), font(11), WHITE),

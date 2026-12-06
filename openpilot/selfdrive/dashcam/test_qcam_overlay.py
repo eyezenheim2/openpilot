@@ -100,7 +100,7 @@ def test_the_header_and_panel_draw_with_and_without_the_segments_info():
   from openpilot.selfdrive.dashcam import qcam_overlay as q
   s = q.Sample(wall=1764921669.0, blinker_r=True, accel_out=-0.85, dm_seen=True, dm_active=True, dm_face=True)
   info = dict(device='mici', car='HONDA_ACCORD_11G', dongle='6504a94602f1de53', remote='https://github.com/x/openpilot.git',
-              branch='planted_steering2', commit='a806cbee0f', commit_date="'2026-12-05 09:05:00 -0800'", dirty=False)
+              branch='planted_steering2', commit='a806cbee0f', commit_date="'1796518261 2026-12-05 16:51:01 -0800'", dirty=False)
   assert q.header(876, s, '00000219--2ecf329963--3', 69.0, info).size == (876, q.HEADER_H)
   assert q.header(876, q.Sample(), 'x', 0.0).size == (876, q.HEADER_H)
   assert q.panel(330, s, 'ANGLE').size == (q.PANEL_W, 330)
