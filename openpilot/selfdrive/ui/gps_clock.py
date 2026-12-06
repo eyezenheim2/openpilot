@@ -91,6 +91,18 @@ class GpsClock:
         return  # GPS has it, or the internet did
       time.sleep(NET_EVERY_S)
 
+  def gps_timestamp(self) -> float | None:
+    """The time only once GPS has it (a fix this boot): what's said or shown as the time of day. The internet's time
+    is only for naming files."""
+    now = self._wall()
+    if self._fix_at is not None and 0 <= now - self._fix_at < FRESH_S:
+      return now + self._offset
+    return now if self.set else None
+
+  def gps_now(self, tz: tzinfo) -> datetime | None:
+    ts = self.gps_timestamp()
+    return None if ts is None else datetime.fromtimestamp(ts, tz)
+
   def now(self, tz: tzinfo) -> datetime | None:
     ts = self.timestamp()
     return None if ts is None else datetime.fromtimestamp(ts, tz)

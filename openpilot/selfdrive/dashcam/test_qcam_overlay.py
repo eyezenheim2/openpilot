@@ -30,6 +30,7 @@ def test_reads_a_segments_data_and_lines_it_up_with_the_frames():
   ns = types.SimpleNamespace
   msgs = [
     _msg('clocks', 0, wallTimeNanos=int(1_796_400_000e9)),
+    _msg('gpsLocation', 0, hasFix=True, unixTimestampMillis=1_796_400_000_000),  # the time comes from GPS
     _msg('qNarrowRoadEncodeIdx', 5, frameId=0, timestampEof=1_000),
     _msg('selfdriveState', 10, alertText1='Changing Lanes', experimentalMode=True),
     _msg('carControl', 20, actuators=ns(accel=0.6, torque=-0.3), latActive=True, longActive=True),
@@ -148,7 +149,7 @@ def test_the_narrators_lines_come_from_its_log_and_become_a_sound_track():
   assert q.speech_track([], 4.0, player=Player()) is None
 
 
-def test_the_clock_comes_from_the_gps_logged_in_the_drive_over_the_comma_s_own_clock():
+def test_the_clock_comes_only_from_the_gps_logged_in_the_drive():
   ns = types.SimpleNamespace
   state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
                gasPressed=False, brakePressed=False)
@@ -160,4 +161,4 @@ def test_the_clock_comes_from_the_gps_logged_in_the_drive_over_the_comma_s_own_c
   tr = q.read_track([clocks, _msg('carState', 5_000_000_000, **state), no_fix, fix], 'r--2')
   assert abs(tr.at(5_000_000_000).wall - (afternoon + 5.0)) < 0.01  # before the fix too: the GPS's time
   only_clock = q.read_track([clocks, _msg('carState', 5_000_000_000, **state)], 'r--3')
-  assert abs(only_clock.at(5_000_000_000).wall - (wrong + 5.0)) < 0.01  # no fix in this minute: the comma's clock ...
+  assert only_clock.at(5_000_000_000).wall is None  # no fix: no time shown (not the comma's clock)

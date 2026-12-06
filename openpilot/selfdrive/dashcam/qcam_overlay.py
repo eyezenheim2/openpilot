@@ -101,7 +101,8 @@ GPS_MIN_MS = 1_600_000_000_000  # a fix's time before 2020 isn't a real time yet
 
 
 def set_wall(tr: 'Track', offset: float) -> None:
-  """Every sample's time of day from this offset (wall - logMonoTime): the GPS's, over the system clock's."""
+  """Every sample's time of day from this offset (wall - logMonoTime): the GPS's. Without a GPS fix in the video the
+  time isn't shown at all (--:--): the comma's own clock can be hours off until GPS sets it."""
   for t, s in zip(tr.times, tr.samples, strict=True):
     s.wall = t / 1e9 + offset
 
@@ -111,7 +112,6 @@ def read_track(msgs, name: str = '') -> Track:
   carState (10 a second in a qlog) with the latest of everything else."""
   tr = Track(name=name)
   cur = Sample()
-  wall_offset = None
   frames: list[tuple[int, int]] = []
   for m in msgs:
     w = m.which()
@@ -123,8 +123,6 @@ def read_track(msgs, name: str = '') -> Track:
       cur.steering_pressed, cur.gas, cur.brake = cs.steeringPressed, cs.gasPressed, cs.brakePressed
       cur.blinker_l, cur.blinker_r = bool(getattr(cs, 'leftBlinker', False)), bool(getattr(cs, 'rightBlinker', False))
       s = Sample(**vars(cur))
-      if wall_offset is not None:
-        s.wall = t / 1e9 + wall_offset
       tr.times.append(t)
       tr.samples.append(s)
     elif w == 'carControl':
@@ -184,8 +182,6 @@ def read_track(msgs, name: str = '') -> Track:
     elif w == 'selfdriveState':
       sd = m.selfdriveState
       cur.alert, cur.experimental = sd.alertText1, sd.experimentalMode
-    elif w == 'clocks':
-      wall_offset = m.clocks.wallTimeNanos / 1e9 - t / 1e9
     elif w in ('gpsLocation', 'gpsLocationExternal') and tr.gps_offset is None:
       g = getattr(m, w)
       try:

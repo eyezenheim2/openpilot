@@ -549,7 +549,9 @@ class AugmentedRoadView(CameraView):
       center_x = rect.x + rect.width - hand_reach - 110
     center_y = rect.y + rect.height - hand_reach
 
-    now = gps_clock.now_or_system(ZoneInfo("America/Los_Angeles"))  # GPS time: the clock can be off after a reboot
+    now = gps_clock.gps_now(ZoneInfo("America/Los_Angeles"))  # only once GPS has the time: no hands before a fix
+    if now is None:
+      return
     seconds = now.second + now.microsecond / 1_000_000
     minutes = now.minute + seconds / 60
     hours = (now.hour % 12) + minutes / 60
@@ -566,7 +568,9 @@ class AugmentedRoadView(CameraView):
 
   def _draw_day_date(self) -> None:
     rect = self._content_rect
-    now = gps_clock.now_or_system(ZoneInfo("America/Los_Angeles"))  # GPS time: the clock can be off after a reboot
+    now = gps_clock.gps_now(ZoneInfo("America/Los_Angeles"))  # only once GPS has the time: no date before a fix
+    if now is None:
+      return
     weekday = now.strftime("%a").upper()
     day = now.strftime("%d").lstrip("0") or "0"
 

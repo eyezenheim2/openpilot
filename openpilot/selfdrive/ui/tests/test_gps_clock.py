@@ -56,3 +56,12 @@ def test_http_date_reads_the_date_header(monkeypatch):
   from openpilot.selfdrive.ui import gps_clock
   monkeypatch.setattr(requests, 'head', lambda url, **kw: NS(headers={'Date': 'Fri, 04 Dec 2026 11:22:00 GMT'}))
   assert gps_clock.http_date('https://example.com/') == 1796383320.5
+
+
+def test_the_time_of_day_is_told_only_once_gps_has_it():
+  wall = [STALE]
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL)
+  assert c.net_once()
+  assert c.now(UTC) is not None and c.gps_now(UTC) is None  # the internet's time names files; it isn't told
+  c.update(_SM('gpsLocation', ms=int(REAL * 1000)))
+  assert abs(c.gps_now(UTC).timestamp() - REAL) < 1e-3
