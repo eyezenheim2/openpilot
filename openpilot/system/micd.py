@@ -6,7 +6,9 @@ built-in mic only if its own setting (BuiltinMic) is on, which it isn't by defau
 and plugging in or out switch over within a few seconds. Which one is in use: /dev/shm/micd_source ("usb" / "int" /
 "off", or "usb-wait": wanted but busy, so the dashcam's arecord lets go of it). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
 """
+import os
 import re
+import subprocess
 import time
 import numpy as np
 from functools import cache
@@ -40,6 +42,27 @@ def usb_card_present(cards: str, has_capture=None) -> bool:
   isn't there ("Stella: mic busy")."""
   has_capture = has_capture or _card_has_capture
   return any(USB_MIC_RE.search(name) and has_capture(int(n)) for n, name in CARD_RE.findall(cards))
+
+
+DEV_SND = Path('/dev/snd')
+
+
+def fix_usb_mic_access(cards: str, dev_snd: Path = DEV_SND, has_capture=None, run=subprocess.run) -> list[str]:
+  """Give the audio group read/write on the USB mics' device files when this user can't open them.
+  On AGNOS 20.6 a USB card's /dev/snd files aren't open to the audio group, so PortAudio doesn't list the mic at all
+  ("no USB mic", "Stella: mic busy"). soundd does the same for the USB speaker's playback files only.
+  Returns the files it changed."""
+  has_capture = has_capture or _card_has_capture
+  stuck = []
+  for n, name in CARD_RE.findall(cards):
+    if USB_MIC_RE.search(name) and has_capture(int(n)):
+      for f in sorted(dev_snd.glob(f"controlC{n}")) + sorted(dev_snd.glob(f"pcmC{n}D*c")):
+        if not os.access(f, os.R_OK | os.W_OK):
+          stuck.append(str(f))
+  if stuck:
+    run(["sudo", "-n", "chgrp", "audio", *stuck], check=False, timeout=5)
+    run(["sudo", "-n", "chmod", "g+rw", *stuck], check=False, timeout=5)
+  return stuck
 
 
 def _card_has_capture(card: int) -> bool:
@@ -172,6 +195,12 @@ class Mic:
 
   def get_stream(self, sd, want: str):
     """A stream on the wanted mic: 'usb' the USB-C mic, 'int' the built-in one."""
+    if want == 'usb':  # before PortAudio lists devices: a mic this user can't open isn't listed at all
+      try:
+        if fixed := fix_usb_mic_access(CARDS.read_text()):
+          cloudlog.warning(f"micd: opened the USB mic's device files to the audio group: {fixed}")
+      except Exception as e:
+        cloudlog.warning(f"micd: couldn't fix the USB mic's permissions: {e}")
     # reload sounddevice to reinitialize portaudio
     sd._terminate()
     sd._initialize()

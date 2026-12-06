@@ -1,6 +1,8 @@
 import numpy as np
 
-from openpilot.system.micd import SAMPLE_RATE, pick_input, to_16k, usb_card_present, wanted_source
+from openpilot.system import micd
+
+from openpilot.system.micd import SAMPLE_RATE, fix_usb_mic_access, pick_input, to_16k, usb_card_present, wanted_source
 
 DEVICES = [  # as the comma lists them, with the USB-C mic plugged in
   {'name': 'sdm845-tavil-snd-card: - (hw:0,0)', 'max_input_channels': 8, 'default_samplerate': 44100.0},
@@ -43,3 +45,16 @@ def test_stella_is_the_external_mic_and_the_built_in_one_is_off_by_default():
   assert wanted_source(stella_on=False, builtin_on=False, usb_present=True) is None  # Stella off: the USB mic left alone
   assert wanted_source(stella_on=False, builtin_on=True, usb_present=True) == 'int'
   assert wanted_source(stella_on=True, builtin_on=True, usb_present=False) == 'int'
+
+
+def test_the_usb_mics_files_opened_to_the_audio_group(tmp_path, monkeypatch):
+  """AGNOS leaves a USB card's /dev/snd files closed to us, so PortAudio didn't list the mic ("Stella: mic busy")."""
+  for f in ("controlC3", "pcmC3D0p", "controlC4", "pcmC4D0c"):
+    (tmp_path / f).touch()
+  monkeypatch.setattr(micd.os, "access", lambda f, mode: False)  # as AGNOS leaves them (root can open anything)
+  cards = (" 0 [sdm845tavilsndc]: sdm845-tavil-snd-card\n 3 [Device         ]: USB-Audio - USB Composite Device\n"
+           " 4 [Microphone     ]: USB-Audio - Type-C Microphone\n")
+  ran = []
+  stuck = fix_usb_mic_access(cards, tmp_path, has_capture=lambda card: card == 4, run=lambda cmd, **kw: ran.append(cmd))
+  assert stuck == [str(tmp_path / "controlC4"), str(tmp_path / "pcmC4D0c")]  # the mic only, not the speaker
+  assert ran[0][:4] == ["sudo", "-n", "chgrp", "audio"] and ran[1][:4] == ["sudo", "-n", "chmod", "g+rw"]
