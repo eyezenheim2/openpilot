@@ -618,6 +618,14 @@ def _alpha_regions(ov: Image.Image) -> list[tuple]:
   return out
 
 
+def _frames(i, vs, timing: dict, ts_path: Path):
+  """A minute's frames; a damaged stretch ends it there (what came before is kept), not the whole video."""
+  try:
+    yield from i.decode(vs)
+  except Exception as e:
+    timing.setdefault('skipped', []).append(f"{ts_path.parent.name} (part): {e}")
+
+
 AUDIO_RATE = 24000  # Hz, mono: the narrator's voice
 
 
@@ -682,14 +690,19 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
     for ts_path, track in parts:
       track = track or Track(name=ts_path.parent.name)
       base = n_out  # this part's first frame in the video
-      with av.open(str(ts_path)) as i:
+      try:
+        i = av.open(str(ts_path))
+      except Exception as e:  # a minute cut off when the power went (no header): left out, not the whole video
+        timing.setdefault('skipped', []).append(f"{ts_path.parent.name}: {e}")
+        continue
+      with i:
         vs = i.streams.video[0]
         vs.thread_type = 'AUTO'
         start = track.frame_times[0] if track.frame_times else (track.times[0] if track.times else 0)
         for at, voice, said_parts in track.speech:  # log time -> the video's time, by the frame shown then
           k = bisect.bisect_left(track.frame_times, at) if track.frame_times else int((at - start) * FPS / 1e9)
           lines.append(((base + k) / FPS, voice, said_parts))
-        for n, frame in enumerate(i.decode(vs)):
+        for n, frame in enumerate(_frames(i, vs, timing, ts_path)):
           img = frame.to_ndarray(format='rgb24')
           vh, vw = img.shape[:2]
           if stream is None:

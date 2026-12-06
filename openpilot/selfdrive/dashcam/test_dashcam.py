@@ -374,3 +374,26 @@ def test_only_hd_minutes_by_default_no_small_copies(tmp_path, monkeypatch):
   assert not (tmp_path / 'LowRes').exists()
   dashcam.process(tmp_path, T0 - 1000.0, final=True, qcam=False)
   assert not (tmp_path / 'Upload').exists()  # no 5-minute videos either
+
+
+def test_qcamera_a_video_that_keeps_failing_is_given_up_so_the_others_go_on(tmp_path, monkeypatch):
+  realdata, home = tmp_path / 'realdata', tmp_path / 'comma'
+  (home / 'qcamera').mkdir(parents=True)
+  (home / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  for n in range(5):
+    _qseg(realdata, '000000a0--older', n, T0 + 60 * (n + 1), data=b'x')
+    _qseg(realdata, '000000b0--newer', n, T0 + 3600 + 60 * (n + 1), data=b'x')
+  made = []
+
+  def join(parts, out):
+    if 'newer' in str(parts[0]):
+      raise OSError("Invalid data found when processing input")  # a damaged minute
+    out.write_bytes(b'v')
+    made.append(out.name)
+  monkeypatch.setattr(dashcam, 'join_mp4', join)
+  now = T0 + 9000
+  for _ in range(dashcam.QCAM_TRIES):
+    dashcam.qcam_join(home, realdata, now=now, overlay=False)  # the newest first: fails each time
+  assert made == []
+  dashcam.qcam_join(home, realdata, now=now, overlay=False)
+  assert len(made) == 1  # given up on: the older one is made next

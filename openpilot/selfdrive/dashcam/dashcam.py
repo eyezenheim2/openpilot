@@ -233,11 +233,16 @@ def join_mp4(parts: list[Path], out: Path) -> None:
     shift = 0.0  # seconds: where this part starts in the joined video
     last_a = None  # the sound's last dts written (in its time base): never backwards
     for part in parts:
-      with av.open(str(part)) as i:
-        iv = i.streams.video[0]
-        base = next((p.dts for p in i.demux(iv) if p.dts is not None), None)  # each part from 0: an .ts starts its
-        if base is None:                                                      # clock wherever the camera was
-          continue
+      try:
+        with av.open(str(part)) as i:
+          iv = i.streams.video[0]
+          # each part from 0: an .ts starts its clock wherever the camera was
+          base = next((p.dts for p in i.demux(iv) if p.dts is not None), None)
+      except Exception as e:  # a minute cut off when the power went: left out
+        cloudlog.warning(f"dashcam: {part}: left out of {out.name}: {e}")
+        continue
+      if base is None:
+        continue
       with av.open(str(part)) as i:
         iv = i.streams.video[0]
         ia = i.streams.audio[0] if i.streams.audio else None
@@ -420,6 +425,8 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
     parts = [(q, qcam_overlay.read_qlog(q.parent)) for _, q in group]
     t1, timing = time.monotonic(), {}
     ok = qcam_overlay.render(parts, out, timing=timing)
+    for skipped in timing.get('skipped', []):
+      cloudlog.warning(f"dashcam: {out.name}: left out {skipped}")
     cloudlog.info(f"dashcam: {out.name}: {time.monotonic() - t0:.0f} s (logs {t1 - t0:.0f} s, drawing {timing.get('draw', 0):.0f} s, "
                   f"decode+encode {time.monotonic() - t1 - timing.get('draw', 0):.0f} s)")
     return ok
@@ -515,12 +522,33 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
       if not (overlay and _qcam_overlay(parts, out)):  # openpilot's data drawn on (qcam_overlay.py), else plain
         join_mp4([q for _, q in parts], out)
     except Exception as e:  # openpilot deleted a segment meanwhile, or the card dropped out
-      cloudlog.warning(f"dashcam: {out.name} not made: {e}")
       tmp.unlink(missing_ok=True)
-      continue
+      tries = _qcam_failed(out_dir, g[0][0])
+      if tries < QCAM_TRIES:
+        cloudlog.warning(f"dashcam: {out.name} not made (try {tries}): {e}")
+        continue
+      cloudlog.warning(f"dashcam: {out.name} given up after {tries} tries: {e}")  # never stuck on it: the rest go on
     _add_to_list(out_dir / JOINED, [k for k, _, _ in g])
     made.append(out)
   return made
+
+
+QCAM_TRIES = 3  # a video that fails this often is given up (its minutes marked done), so the others aren't held up
+
+
+def _qcam_failed(out_dir: Path, key: str) -> int:
+  """Count one more failure for the video starting with this minute; returns the count."""
+  f = out_dir / '.failed'
+  try:
+    counts = json.loads(f.read_text())
+  except (OSError, ValueError):
+    counts = {}
+  counts[key] = int(counts.get(key, 0)) + 1
+  try:
+    f.write_text(json.dumps(dict(list(counts.items())[-50:])))
+  except OSError:
+    pass
+  return counts[key]
 
 
 def qcam_drives(realdata: Path = REALDATA, now: float | None = None) -> list[tuple[float, float]]:
