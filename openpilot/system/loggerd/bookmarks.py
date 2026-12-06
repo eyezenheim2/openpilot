@@ -2,7 +2,7 @@
 
 Pressing the bookmark on the driving screen marks the segment being recorded and the one before it (what was
 bookmarked usually started a little earlier) in bookmarked_segments.json next to the logs. Out of the car (on a wall
-socket) shake_calibd then shows "Shake to send bookmarks" (the most recent drive's only) instead of "Shake to recalibrate"; a shake sets SEND_PARAM
+socket) shake_calibd then shows "Shake to send bookmarks" instead of "Shake to recalibrate"; a shake sets SEND_PARAM
 and the uploader sends the pending rlogs after the qlogs. Once they're all up, the flag is cleared and shaking is
 for calibration again. Without a bookmark, rlogs go up only when asked for from comma connect.
 """
@@ -80,46 +80,11 @@ def _load(root: str | None) -> list[str]:
     return []
 
 
-DRIVE_GAP_S = 300.0  # routes closer than this make one drive (openpilot starts a new route when it restarts)
-
-
-def latest_drive(root: str | None = None) -> set[str]:
-  """The routes of the most recent drive: the newest route, and the ones before it with less than DRIVE_GAP_S between
-  one's end and the next's start."""
-  root = root or Paths.log_root()
-  spans: dict[str, list[float]] = {}
-  try:
-    names = os.listdir(root)
-  except OSError:
-    return set()
-  for name in names:
-    m = SEGMENT_RE.match(name)
-    if not m:
-      continue
-    try:
-      st = os.stat(os.path.join(root, name))
-    except OSError:
-      continue
-    a, z = spans.setdefault(m.group(1), [st.st_ctime, st.st_mtime])
-    spans[m.group(1)] = [min(a, st.st_ctime), max(z, st.st_mtime)]
-  if not spans:
-    return set()
-  order = sorted(spans, key=lambda r: spans[r][0], reverse=True)  # the newest first
-  drive = {order[0]}
-  for newer, older in zip(order, order[1:], strict=False):
-    if spans[newer][0] - spans[older][1] > DRIVE_GAP_S:
-      break
-    drive.add(older)
-  return drive
-
-
 def pending(root: str | None = None) -> list[str]:
-  """Bookmarked segments of the most recent drive whose rlog is on the comma and not up yet (older drives' bookmarks
-  aren't offered: only the latest drive's)."""
+  """Bookmarked segments whose rlog is on the comma and not up yet."""
   root = root or Paths.log_root()
-  drive = latest_drive(root)
   out = []
-  for seg in sorted(s for s in bookmarked(root) if SEGMENT_RE.match(s) and SEGMENT_RE.match(s).group(1) in drive):
+  for seg in sorted(bookmarked(root)):
     for name in ('rlog.zst', 'rlog'):
       fn = os.path.join(root, seg, name)
       if not os.path.isfile(fn):

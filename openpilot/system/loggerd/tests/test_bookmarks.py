@@ -38,23 +38,3 @@ def test_pending_is_bookmarked_full_logs_not_up_yet(tmp_path):
   except OSError:
     pytest.skip("no xattrs here")
   assert bookmarks.pending(str(root)) == []
-
-
-def test_only_the_most_recent_drive_s_bookmarks_are_offered(tmp_path):
-  root = tmp_path / 'realdata'
-  root.mkdir()
-  now = time.time()
-
-  def seg(name, end):
-    d = root / name
-    d.mkdir()
-    (d / 'rlog.zst').write_bytes(b'log')
-    os.utime(d, (end, end))
-    time.sleep(0.01)  # ctimes in order
-  seg('000000d0--old--0', now - 7200)  # yesterday's drive, bookmarked but never sent
-  bookmarks.mark_current(str(root))
-  seg('000000d1--new--0', now)  # today's
-  seg('000000d1--new--1', now)
-  bookmarks.mark_current(str(root))
-  assert bookmarks.latest_drive(str(root)) == {'000000d1--new'}
-  assert bookmarks.pending(str(root)) == ['000000d1--new--0', '000000d1--new--1']
