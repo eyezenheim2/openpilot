@@ -1,5 +1,6 @@
 """The car's 12 V battery, left of the temperature at the top right of the driving view: a small battery icon whose
-fill shows the voltage, and the voltage itself (pandaStates[0].voltage, what the panda reads on the harness).
+fill and colour show its health (pandaStates[0].voltage, what the panda reads on the harness); the charge as a
+percentage inside it (from the voltage: 11.8 V = 0 %, 12.7 V = 100 %; with the engine running it reads 100 %).
 
 With the engine running the alternator holds it around 13.5-14.5 V, so a low reading while driving means the
 charging isn't keeping up, and a low one at a stop (engine off, before the comma sleeps) means a weak battery:
@@ -17,8 +18,8 @@ from openpilot.system.ui.widgets import Widget
 
 LOW_V, WEAK_V = 12.4, 12.0
 EMPTY_V, FULL_V = 11.8, 12.7  # the fill: empty at 11.8 V, full at 12.7 V (resting); charging shows full
-TEXT_SIZE = 26
 GAP = 14
+TEXT_SIZE = 17
 SHADOW = rl.Color(0, 0, 0, 150)
 WHITE, ORANGE, RED = rl.Color(240, 240, 240, 230), rl.Color(255, 160, 40, 255), rl.Color(255, 70, 60, 255)
 
@@ -52,21 +53,20 @@ class BatteryBadge(Widget):
     x = (self.right if self.right is not None else content.x + content.width) - GAP
     y = content.y + 18
     color = volts_color(v)
-    text = f"{v:.1f}V"
-    font = gui_app.font(FontWeight.BOLD)
-    size = measure_text_cached(font, text, TEXT_SIZE, 0)
-    tx = x - size.x
-    rl.draw_text_ex(font, text, rl.Vector2(tx + 1, y + 1), TEXT_SIZE, 0, SHADOW)
-    rl.draw_text_ex(font, text, rl.Vector2(tx, y), TEXT_SIZE, 0, color)
-
-    # the battery: an outline with two terminals on top, filled by the voltage
-    bw, bh = 26, 16
-    bx, by = tx - 8 - bw, y + 6
+    # the battery: an outline with a terminal on the right, filled dimly by the charge, the percentage inside
+    pct = round(fill_fraction(v) * 100)
+    bw, bh = 46, 22
+    bx, by = x - 4 - bw, y + 2
     rl.draw_rectangle_rec(rl.Rectangle(bx - 1, by - 1, bw + 2, bh + 2), SHADOW)
     rl.draw_rectangle_lines_ex(rl.Rectangle(bx, by, bw, bh), 2, color)
-    rl.draw_rectangle_rec(rl.Rectangle(bx + 4, by - 4, 5, 3), color)
-    rl.draw_rectangle_rec(rl.Rectangle(bx + bw - 9, by - 4, 5, 3), color)
-    inner = (bw - 6) * fill_fraction(v)
+    rl.draw_rectangle_rec(rl.Rectangle(bx + bw, by + 6, 4, bh - 12), color)
+    inner = (bw - 6) * pct / 100
     if inner > 0:
-      rl.draw_rectangle_rec(rl.Rectangle(bx + 3, by + 3, inner, bh - 6), color)
+      rl.draw_rectangle_rec(rl.Rectangle(bx + 3, by + 3, inner, bh - 6), rl.Color(color.r, color.g, color.b, 90))
+    text = f"{pct}%"
+    font = gui_app.font(FontWeight.BOLD)
+    size = measure_text_cached(font, text, TEXT_SIZE, 0)
+    tx, ty = bx + (bw - size.x) / 2, by + (bh - size.y) / 2
+    rl.draw_text_ex(font, text, rl.Vector2(tx + 1, ty + 1), TEXT_SIZE, 0, SHADOW)
+    rl.draw_text_ex(font, text, rl.Vector2(tx, ty), TEXT_SIZE, 0, color)
     self.left = bx - 4
