@@ -21,14 +21,16 @@ HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
 
 # wake animation: (start, duration, slide distance) in seconds and px
-# shake_calibd's messages, across the whole screen for CARD_S when they come up (they also stay in the alerts)
-CARD_S = 4.0
+# shake_calibd's messages: when one comes up it scrolls sideways once in bright yellow along the bottom bar, next to
+# the status icons (USB, chestnut...); it also stays in the alerts
 CARDS = {
   "Offroad_ShakeToRecalibrate": ("Shake to recalibrate", "Give the comma a few firm shakes to reset its calibration.",
-                                 rl.Color(54, 149, 255, 255)),
+                                 rl.Color(255, 230, 0, 255)),
   "Offroad_CalibrationReset": ("Calibration reset", "Recalibrating starts onroad. Drive normally for a few minutes.",
-                               rl.Color(51, 171, 76, 255)),
+                               rl.Color(255, 230, 0, 255)),
 }
+TICKER_PX_S = 140.0  # px/s the message scrolls
+TICKER_FONT = 36
 WAKE_TITLE = (0.0, 0.8, 44)
 WAKE_VERSION = (0.2, 0.8, 22)
 WAKE_ICONS_START = 0.7
@@ -200,34 +202,24 @@ class MiciHomeLayout(Widget):
         self._card, self._card_start, self._card_key = card, now, key
         from openpilot.selfdrive.ui.ui_state import device
         device.set_override_interactive_timeout(None)  # wake the screen for it
-      if not up and self._card is not None and getattr(self, '_card_key', None) == key:
-        # the message went (the hint after 1.5 s without a shake): the card goes with it, fading out
-        self._card_start = min(self._card_start, now - (CARD_S - 0.3))
       (self._cards_up.add if up else self._cards_up.discard)(key)
 
-  def _render_card(self):
-    if self._card is None:
+  def _render_card(self, area: rl.Rectangle):
+    """The message scrolling sideways once through `area` (the bottom bar, right of the status icons), right to left."""
+    if self._card is None or area.width < 40:
       return
-    t = time.monotonic() - self._card_start
-    if t > CARD_S:
+    from openpilot.system.ui.lib.text_measure import measure_text_cached
+    title, body, color = self._card
+    text = f"{title}  \u2022  {body}"
+    font = gui_app.font(FontWeight.BOLD)
+    w = measure_text_cached(font, text, TICKER_FONT).x
+    x = area.x + area.width - (time.monotonic() - self._card_start) * TICKER_PX_S
+    if x + w < area.x:  # gone off the left: done
       self._card = None
       return
-    a = min(1.0, t / 0.2, (CARD_S - t) / 0.3)
-    title, body, color = self._card
-    rl.draw_rectangle_rec(self.rect, rl.Color(0, 0, 0, int(240 * a)))
-    pad = 24
-    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(self.rect.x + 8, self.rect.y + 8, self.rect.width - 16, self.rect.height - 16),
-                                       0.12, 10, 4, rl.Color(color.r, color.g, color.b, int(255 * a)))
-    title_rect = rl.Rectangle(self.rect.x + pad, self.rect.y + self.rect.height * 0.16, self.rect.width - 2 * pad, 64)
-    gui_label(title_rect, title, 46, rl.Color(color.r, color.g, color.b, int(255 * a)), FontWeight.BOLD,
-              alignment=TextAlignment.CENTER)
-    from openpilot.system.ui.lib.wrap_text import wrap_text
-    f = gui_app.font(FontWeight.MEDIUM)
-    y = title_rect.y + 70
-    for line in wrap_text(f, body, 36, self.rect.width - 2 * pad):
-      gui_label(rl.Rectangle(self.rect.x + pad, y, self.rect.width - 2 * pad, 44), line, 36, rl.Color(255, 255, 255, int(255 * a)),
-                FontWeight.MEDIUM, alignment=TextAlignment.CENTER)
-      y += 44
+    rl.begin_scissor_mode(int(area.x), int(area.y), int(area.width), int(area.height))
+    rl.draw_text_ex(font, text, rl.Vector2(x, area.y + (area.height - TICKER_FONT) / 2), TICKER_FONT, 0, color)
+    rl.end_scissor_mode()
 
   def _update_state(self):
     self._update_cards()
@@ -375,4 +367,7 @@ class MiciHomeLayout(Widget):
       if self._wake_progress(WAKE_ICONS_START + len(icons) * WAKE_ICON_STAGGER, WAKE_ICON_DURATION) >= 1.0:
         self._wake_start = None
 
-    self._render_card()  # shake_calibd's message over everything
+    # shake_calibd's message: scrolls along the bottom bar, between the status icons and the alerts pill
+    shown = [w.rect for w in self._status_bar_layout.widgets if w.is_visible]
+    x0 = max((r.x + r.width for r in shown), default=footer_rect.x) + 18
+    self._render_card(rl.Rectangle(x0, footer_rect.y, max(0.0, self._alerts_pill.rect.x - 18 - x0), footer_rect.height))
