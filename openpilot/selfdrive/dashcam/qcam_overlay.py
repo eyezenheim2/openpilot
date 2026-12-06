@@ -862,7 +862,7 @@ def connect_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> I
 
 
 def render_connect(ts_path: Path, track: 'Track | None', out: Path, metric: bool = False) -> bool:
-  """qcamera.ts -> the same video with the overlay drawn on, as an MPEG-TS of the same size and frame times (and the
+  """qcamera.ts -> the same video with the overlay and the state-coloured border drawn on, as an MPEG-TS of the same size and frame times (and the
   sound, as it was), for comma connect to play in its place (connect_overlay.py). False if nothing could be read."""
   import numpy as np
   from openpilot.selfdrive.dashcam import small
@@ -907,6 +907,8 @@ def render_connect(ts_path: Path, track: 'Track | None', out: Path, metric: bool
           k = _key(s)
           if cache.get('key') != k:  # redrawn only when what's shown changes
             cache.update(key=k, regions=_alpha_regions(connect_overlay((vw, vh), s, metric)))
+          fy, fx, fc = video_frame(vw, vh, BORDER_COLORS.get(s.status, BORDER_RGB))  # the state's colour, as on Drive
+          img[fy, fx] = fc
           for y0, y1, x0, x1, rgb_a, al in cache['regions']:
             view = img[y0:y1, x0:x1]
             view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
