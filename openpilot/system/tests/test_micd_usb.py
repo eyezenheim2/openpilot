@@ -17,7 +17,15 @@ def test_the_usb_c_mic_comes_first_else_the_built_in_one():
 
 def test_usb_card_seen_in_proc_asound_cards():
   cards = " 0 [sdm845tavilsndc]: sdm845-tavil-snd-card\n 1 [Microphone     ]: USB-Audio - Type-C Microphone\n"
-  assert usb_card_present(cards) and not usb_card_present(" 0 [sdm845tavilsndc]: sdm845-tavil-snd-card\n")
+  rec = lambda card: card == 1  # noqa: E731
+  assert usb_card_present(cards, rec) and not usb_card_present(" 0 [sdm845tavilsndc]: sdm845-tavil-snd-card\n", rec)
+
+
+def test_a_usb_speaker_is_not_a_mic():
+  """The USB speaker (playback only) on the hub made micd want a USB mic that wasn't there: "Stella: mic busy"."""
+  cards = " 0 [sdm845tavilsndc]: sdm845-tavil-snd-card\n 3 [Device         ]: USB-Audio - USB Audio Device\n"
+  assert not usb_card_present(cards, lambda card: False)
+  assert usb_card_present(cards, lambda card: card == 3)  # a USB speaker with its own mic does count
 
 
 def test_44k_blocks_come_out_at_16k_with_the_tone_kept():

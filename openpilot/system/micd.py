@@ -31,9 +31,23 @@ STELLA_PARAM = "StellaEnabled"  # Stella on: the USB-C (external) mic, when it's
 BUILTIN_PARAM = "BuiltinMic"  # the comma's built-in mic: off by default
 
 
-def usb_card_present(cards: str) -> bool:
-  """A USB audio card in /proc/asound/cards (no need to restart the audio library to look)."""
-  return bool(USB_MIC_RE.search(cards))
+CARD_RE = re.compile(r'^\s*(\d+)\s+\[[^\]]*\]:\s*(.*)$', re.M)
+
+
+def usb_card_present(cards: str, has_capture=None) -> bool:
+  """A USB audio card in /proc/asound/cards that can record (no need to restart the audio library to look).
+  A USB speaker is a USB card too, with playback only: it doesn't count, or micd waits forever for a mic that
+  isn't there ("Stella: mic busy")."""
+  has_capture = has_capture or _card_has_capture
+  return any(USB_MIC_RE.search(name) and has_capture(int(n)) for n, name in CARD_RE.findall(cards))
+
+
+def _card_has_capture(card: int) -> bool:
+  """The card has a capture device (/proc/asound/cardN/pcm*c)."""
+  try:
+    return any((CARDS.parent / f'card{card}').glob('pcm*c'))
+  except OSError:
+    return False
 
 
 def pick_input(devices) -> tuple[int | None, float]:
