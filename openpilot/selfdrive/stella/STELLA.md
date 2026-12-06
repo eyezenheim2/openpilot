@@ -50,12 +50,21 @@ To hear "Stella, mic on", the listener always listens. **Mic off** means **not r
 
 ---
 
-### Cabin voice in the overlay videos
-- With **recording on**, the cabin audio of each minute is saved in its own small file next to that minute's video,
-  from the USB-C mic (or the built-in mic as a fallback). openpilot keeps the mic's audio only in the big logs, and
-  the overlay videos are made from the small ones.
-- The qcamera overlay videos mix **your voice and the narrator's** into one audio track.
-- No wake word is needed: everything said while recording is on goes in. The recording notice above applies.
+### Cabin voice in the overlay videos: only when you tell Stella
+- **Nothing is recorded into the overlay videos until you tell Stella.** Every drive starts with it off.
+- **"Stella, record"** · "start recording" · "record this" → from that minute on, the cabin audio is saved per minute
+  next to each minute's video, from the USB-C mic (or the built-in one as the fallback).
+  Stella: **"Recording the cabin."**, and a **big recording icon** shows (below).
+- **"Stella, stop recording"** · "stop" · "that's enough" → it stops. Stella: **"Recording stopped."**
+  Tapping the red icon also stops it, but it never starts without Stella.
+- **The big recording icon**, on the driving screen the whole time it records:
+  - a **large red dot that pulses** with **"REC"** beside it, at the top of the screen, readable at a glance
+  - **the time recorded so far** under it (for example "REC 2:15")
+  - the same red dot, smaller, on the home screen
+  - gone the moment recording stops
+- The qcamera overlay videos mix **your voice and the narrator's** into one audio track, only for the minutes you
+  recorded. Other minutes have the narrator alone, as now.
+- The recording notice above applies: the spoken notice, the red icon, the one-time warning, and off at every drive's start.
 
 ---
 
@@ -79,8 +88,10 @@ Any that only change after a restart get made live or are dropped.
 ### Recording
 | Say "Stella, …" | Does | Stella says |
 |---|---|---|
-| mic on · turn on the mic · start recording | Records the drive's audio (RecordAudio on) | "Mic's on. I'm recording the cabin." |
-| mic off · turn off the mic · stop recording · mute | Stops recording it | "Okay, going quiet." |
+| record · start recording · record this | Records the cabin into the overlay videos, from now on (only ever started by voice) | "Recording the cabin." |
+| mic on · turn on the mic | Also records the drive's audio for comma connect (RecordAudio on) | "Mic's on. I'm recording the cabin." |
+| stop recording · that's enough | Stops recording the cabin into the overlay videos | "Recording stopped." |
+| mic off · turn off the mic · mute | Stops recording the drive's audio for comma connect | "Okay, going quiet." |
 | is the mic on? · mic status | Status only | "The mic is on." / "The mic is off." |
 
 ### Driving
