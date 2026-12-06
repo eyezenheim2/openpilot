@@ -18,8 +18,10 @@ ACCEL_BOOST_MIN_SPEED = 10 * CV.MPH_TO_MS
 
 class AccelBoost:
   """Pre-comma boost (the default): learns a little extra accel, up to 0.2 m/s^2, from gas presses while the model
-  holds back in experimental mode."""
-  def __init__(self):
+  holds back in experimental mode. With learn off ("Learn Boost From Gas Presses" toggle, AccelBoostLearn) it learns
+  nothing and adds nothing: the model's accel as it is."""
+  def __init__(self, learn: bool = True):
+    self.learn = learn
     self.total_boost = 0.0
     self.boost_this_override = 0.0
     self.boost_eligible = False
@@ -41,7 +43,7 @@ class AccelBoost:
       # Latch eligibility before the override changes the lead plan.
       self.boost_eligible = enabled and model_limited
 
-    if not enabled:
+    if not enabled or not self.learn:
       self.total_boost = 0.0
     elif gas_pressed and self.boost_eligible:
       increase = min(ACCEL_BOOST_RATE * DT_MDL * speed_scale,
