@@ -62,10 +62,10 @@ def test_out_of_the_car_picking_it_up_shows_the_hint_but_resting_noise_doesnt():
     det.update(t, 0.3 * G * math.sin(2 * math.pi * 1.5 * (t - 21.0)), 0.2 * G, G)
     h.update(t, det.moved, True, False)
   assert shown == [(HINT, True)]
-  for i in range(int(4.0 * RATE_HZ)):  # carried around, no shake
+  for i in range(int((HINT_S + 1.0) * RATE_HZ)):  # carried around, no shake
     t = 22.0 + i / RATE_HZ
     h.update(t, True, True, False)
-  assert shown == [(HINT, True), (HINT, False)]  # gone 3 s after it showed, and carrying doesn't bring it back
+  assert shown == [(HINT, True), (HINT, False)]  # gone HINT_S after it showed, and carrying doesn't bring it back
   h.update(40.0, False, True, False)  # set down, still a while
   h.update(41.0, True, True, False)  # picked up again: back
   assert shown[-1] == (HINT, True)
