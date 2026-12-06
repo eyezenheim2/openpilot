@@ -132,7 +132,14 @@ class HudRenderer(Widget):
     self._read_fixed_steer_ratio()
 
   def steer_ratio_value(self) -> float:
+    """The final steer ratio: the fixed one, or with fixed off the learned one (what controlsd eases into), not the
+    car's stock value."""
     self._refresh_fixed_steer_ratio()
+    if not self._steer_ratio_enabled:
+      sm = ui_state.sm
+      learned = float(sm["vehicleParameters"].steerRatio) if sm.valid["vehicleParameters"] else 0.0
+      if learned > 0:
+        return learned
     return self._fixed_steer_ratio
 
   def steer_ratio_enabled(self) -> bool:
