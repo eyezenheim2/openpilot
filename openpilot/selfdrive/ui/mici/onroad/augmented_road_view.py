@@ -365,6 +365,13 @@ class AugmentedRoadView(CameraView):
       self._drive_narrator.toggle_mute()
       return
 
+    # A tap on the top right corner (the temperature and the battery's spot) shows the car battery icon;
+    # the next tap there hides it again
+    zone = self._battery_badge.tap_rect
+    if zone is not None and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), zone):
+      self._battery_badge.toggle()
+      return
+
     # Any other tap opens the camera-offset control bar.
     self._steer_ratio_controls_until = 0.0
     self._planted_controls_until = 0.0
