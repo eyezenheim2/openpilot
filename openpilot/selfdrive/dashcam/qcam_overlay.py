@@ -748,6 +748,11 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
     if tr is not None and tr.gps_offset is None and (off := route_gps.get(tr.name.rpartition('--')[0])) is not None:
       tr.gps_offset = off
       set_wall(tr, off)
+  # when it was filmed, in the file ("Media created" in Explorer, the date editors read): the first minute's GPS time
+  first = next((tr for _, tr in parts if tr is not None and tr.gps_offset is not None and tr.frame_times), None)
+  if first is not None:
+    o.metadata['creation_time'] = time.strftime('%Y-%m-%dT%H:%M:%S.000000Z',
+                                                time.gmtime(first.frame_times[0] / 1e9 + first.gps_offset))
   astream = o.add_stream('aac', rate=AUDIO_RATE, layout='mono') if said else None
   lines: list[tuple[float, str, list[str]]] = []
   stream = None

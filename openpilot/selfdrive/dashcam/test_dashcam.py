@@ -446,3 +446,15 @@ def test_qcamera_redo_picks_by_the_gps_time_logged_in_the_drive_not_the_comma_s_
   gone = dashcam.qcam_redo(home, T0 + late - 60, T0 + late + 600, realdata)  # by the real time
   assert gone == [p.name for p in made] and (home / 'qcamera' / '.joined').read_text() == ''
   assert reads == ['000000bf--abc--0', '000000bf--abc--1']  # read once: kept after
+
+
+def test_qcamera_dated_when_filmed_not_when_made(tmp_path):
+  out = tmp_path / f"{dashcam.stamp(T0)}_qcamera_5minute.mp4"
+  out.write_bytes(b'v')
+  dashcam._qcam_date(out)
+  assert abs(out.stat().st_mtime - T0) < 1  # newest made first, but sorted by date they're in the order filmed
+  other = tmp_path / "notes.txt"
+  other.write_bytes(b'x')
+  before = other.stat().st_mtime
+  dashcam._qcam_date(other)
+  assert other.stat().st_mtime == before

@@ -441,6 +441,19 @@ def _qcam_name_by_gps(out: Path, parts) -> Path:
     return out
 
 
+def _qcam_date(out: Path) -> None:
+  """The file's date = when it was filmed (its name, GPS time), not when it was made: newest drives are made first and
+  redos come later, so by made-time they're out of order. rclone carries the date to Google Drive ("Modified"), so
+  Drive, Explorer and editors (Filmora) that sort by date put them in the order they were filmed."""
+  m = QCAM_RE.match(out.name)
+  if m:
+    try:
+      t = parse_stamp(m.group(1))
+      os.utime(out, (t, t))
+    except (OSError, ValueError):
+      pass
+
+
 def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
   try:
     from openpilot.selfdrive.dashcam import qcam_overlay
@@ -449,7 +462,7 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
     t1, timing = time.monotonic(), {}
     ok = qcam_overlay.render(parts, out, timing=timing)
     if ok:
-      _qcam_name_by_gps(out, parts)
+      _qcam_date(_qcam_name_by_gps(out, parts))
     for skipped in timing.get('skipped', []):
       cloudlog.warning(f"dashcam: {out.name}: left out {skipped}")
     cloudlog.info(f"dashcam: {out.name}: {time.monotonic() - t0:.0f} s (logs {t1 - t0:.0f} s, drawing {timing.get('draw', 0):.0f} s, "
