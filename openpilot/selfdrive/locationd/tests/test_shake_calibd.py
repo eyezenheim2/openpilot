@@ -66,11 +66,11 @@ def test_out_of_the_car_picking_it_up_shows_the_hint_but_resting_noise_doesnt():
     t = 22.0 + i / RATE_HZ
     h.update(t, True, True, False)
   assert shown == [(HINT, True), (HINT, False)]  # gone HINT_S after it showed, and carrying doesn't bring it back
-  h.update(40.0, False, True, False)  # set down, still a while
-  h.update(41.0, True, True, False)  # picked up again: back
-  assert shown[-1] == (HINT, True)
-  h.update(41.0 + HINT_S + 0.1, False, True, False)
-  assert shown[-1] == (HINT, False)
+  h.update(40.0, False, True, False)  # set down a while
+  h.update(60.0, True, True, False)  # picked up again: once shown, movement isn't watched for it any more
+  assert len(shown) == 2
   h.update(300.0, False, False, False)
   h.update(301.0, True, False, False)
-  assert len(shown) == 4  # in the car: never
+  assert len(shown) == 2  # in the car: never
+  h.update(400.0, True, True, False)  # out of the car again: it can show once more
+  assert shown[-1] == (HINT, True) and len(shown) == 3
