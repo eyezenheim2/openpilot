@@ -58,13 +58,3 @@ def test_only_the_most_recent_drive_s_bookmarks_are_offered(tmp_path):
   bookmarks.mark_current(str(root))
   assert bookmarks.latest_drive(str(root)) == {'000000d1--new'}
   assert bookmarks.pending(str(root)) == ['000000d1--new--0', '000000d1--new--1']
-
-
-def test_the_latest_drive_is_the_highest_route_number_whatever_the_folders_times(tmp_path):
-  root = tmp_path / 'realdata'
-  root.mkdir()
-  now = time.time()
-  for name, t in (('000000b8--aaa--0', now), ('000000bf--bbb--0', now - 3 * 86400)):  # the clock was off for bf
-    (root / name).mkdir()
-    os.utime(root / name, (t, t))
-  assert bookmarks.latest_drive(str(root)) == {'000000bf--bbb'}

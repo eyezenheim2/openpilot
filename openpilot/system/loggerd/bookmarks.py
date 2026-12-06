@@ -32,24 +32,22 @@ def bookmarked(root: str | None = None) -> set[str]:
 
 
 def current_segment(root: str | None = None) -> str | None:
-  """The segment being recorded: the newest route by openpilot's route counter (000000bf--...), its highest segment
-  (not the folders' times: the clock jumps after a reboot)."""
+  """The segment being recorded: the newest segment folder."""
   root = root or Paths.log_root()
+  best, best_t = None, -1.0
   try:
     names = os.listdir(root)
   except OSError:
     return None
-  best, best_key = None, None
   for name in names:
-    m = SEGMENT_RE.match(name)
-    if not m or not os.path.isdir(os.path.join(root, name)):
+    if not SEGMENT_RE.match(name):
       continue
     try:
-      key = (int(m.group(1).split('--')[0], 16), int(m.group(2)))
-    except ValueError:
+      t = os.path.getctime(os.path.join(root, name))
+    except OSError:
       continue
-    if best_key is None or key > best_key:
-      best, best_key = name, key
+    if t > best_t:
+      best, best_t = name, t
   return best
 
 
@@ -86,8 +84,8 @@ DRIVE_GAP_S = 300.0  # routes closer than this make one drive (openpilot starts 
 
 
 def latest_drive(root: str | None = None) -> set[str]:
-  """The routes of the most recent drive: the newest route (by openpilot's route counter), and the ones just before it
-  with less than DRIVE_GAP_S between one's end and the next's start."""
+  """The routes of the most recent drive: the newest route, and the ones before it with less than DRIVE_GAP_S between
+  one's end and the next's start."""
   root = root or Paths.log_root()
   spans: dict[str, list[float]] = {}
   try:
@@ -106,19 +104,10 @@ def latest_drive(root: str | None = None) -> set[str]:
     spans[m.group(1)] = [min(a, st.st_ctime), max(z, st.st_mtime)]
   if not spans:
     return set()
-
-  def counter(route: str) -> tuple[int, float]:
-    # openpilot numbers its routes in order (000000bf--...): the order to trust, not the folders' times (the clock jumps
-    # after a reboot, and other processes touch old folders)
-    try:
-      return int(route.split('--')[0], 16), spans[route][0]
-    except ValueError:
-      return -1, spans[route][0]
-  order = sorted(spans, key=counter, reverse=True)  # the newest first
+  order = sorted(spans, key=lambda r: spans[r][0], reverse=True)  # the newest first
   drive = {order[0]}
   for newer, older in zip(order, order[1:], strict=False):
-    gap = spans[newer][0] - spans[older][1]
-    if not 0 <= gap <= DRIVE_GAP_S:  # a gap, or times that don't add up (a clock jump): not the same drive
+    if spans[newer][0] - spans[older][1] > DRIVE_GAP_S:
       break
     drive.add(older)
   return drive
