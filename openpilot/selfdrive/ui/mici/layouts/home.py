@@ -21,14 +21,16 @@ HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
 
 # wake animation: (start, duration, slide distance) in seconds and px
-# shake_calibd's messages: when one comes up it scrolls sideways once in bright yellow along the bottom bar, next to
-# the status icons (USB, chestnut...); it also stays in the alerts
+# shake_calibd's messages scroll sideways in bright yellow along the bottom bar, next to the status icons (USB,
+# chestnut...): the shake hint over and over while it's up (until the comma is back in the car, or shaken), the reset
+# message once. They also stay in the alerts.
 CARDS = {
   "Offroad_ShakeToRecalibrate": ("Shake to recalibrate", "Give the comma a few firm shakes to reset its calibration.",
                                  rl.Color(255, 230, 0, 255)),
   "Offroad_CalibrationReset": ("Calibration reset", "Recalibrating starts onroad. Drive normally for a few minutes.",
                                rl.Color(255, 230, 0, 255)),
 }
+LOOP_CARDS = {"Offroad_ShakeToRecalibrate"}
 TICKER_PX_S = 140.0  # px/s the message scrolls
 TICKER_FONT = 36
 WAKE_TITLE = (0.0, 0.8, 44)
@@ -202,6 +204,8 @@ class MiciHomeLayout(Widget):
         self._card, self._card_start, self._card_key = card, now, key
         from openpilot.selfdrive.ui.ui_state import device
         device.set_override_interactive_timeout(None)  # wake the screen for it
+      if not up and self._card_key == key and key in LOOP_CARDS:
+        self._card = None  # the hint went (back in the car, or shaken): stop scrolling it
       (self._cards_up.add if up else self._cards_up.discard)(key)
 
   def _render_card(self, area: rl.Rectangle):
@@ -214,8 +218,11 @@ class MiciHomeLayout(Widget):
     font = gui_app.font(FontWeight.BOLD)
     w = measure_text_cached(font, text, TICKER_FONT).x
     x = area.x + area.width - (time.monotonic() - self._card_start) * TICKER_PX_S
-    if x + w < area.x:  # gone off the left: done
-      self._card = None
+    if x + w < area.x:  # gone off the left: again while the hint is up, else done
+      if self._card_key in LOOP_CARDS and self._card_key in self._cards_up:
+        self._card_start = time.monotonic()
+      else:
+        self._card = None
       return
     rl.begin_scissor_mode(int(area.x), int(area.y), int(area.width), int(area.height))
     rl.draw_text_ex(font, text, rl.Vector2(x, area.y + (area.height - TICKER_FONT) / 2), TICKER_FONT, 0, color)

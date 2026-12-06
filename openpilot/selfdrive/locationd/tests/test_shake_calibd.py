@@ -56,7 +56,7 @@ def test_after_a_reset_another_shake_waits_for_the_cooldown():
 
 def test_out_of_the_car_picking_it_up_shows_the_hint_but_resting_noise_doesnt():
   import random
-  from openpilot.selfdrive.locationd.shake_calibd import HINT, HINT_S, Hint  # noqa: F401
+  from openpilot.selfdrive.locationd.shake_calibd import HINT, Hint
   shown = []
   h = Hint(show=lambda key, on: shown.append((key, on)))
   det = ShakeDetector()
@@ -74,15 +74,16 @@ def test_out_of_the_car_picking_it_up_shows_the_hint_but_resting_noise_doesnt():
     det.update(t, 0.3 * G * math.sin(2 * math.pi * 1.5 * (t - 21.0)), 0.2 * G, G)
     h.update(t, det.moved, True, False)
   assert shown == [(HINT, True)]
-  for i in range(int((HINT_S + 1.0) * RATE_HZ)):  # carried around, no shake
-    t = 22.0 + i / RATE_HZ
-    h.update(t, True, True, False)
-  assert shown == [(HINT, True), (HINT, False)]  # gone HINT_S after it showed, and carrying doesn't bring it back
-  h.update(40.0, False, True, False)  # set down a while
-  h.update(60.0, True, True, False)  # picked up again: once shown, movement isn't watched for it any more
+  for i in range(int(20.0 * RATE_HZ)):  # carried around, set down, no shake: it stays
+    h.update(22.0 + i / RATE_HZ, i % 7 == 0, True, False)
+  assert shown == [(HINT, True)]
+  h.update(60.0, True, True, True)  # shaken: the reset message replaces it
+  assert shown[-1] == (HINT, False)
+  h.update(100.0, True, True, False)  # out of the cooldown, moved again: not back (until it's been in the car)
   assert len(shown) == 2
-  h.update(300.0, False, False, False)
-  h.update(301.0, True, False, False)
-  assert len(shown) == 2  # in the car: never
-  h.update(400.0, True, True, False)  # out of the car again: it can show once more
+  h.update(300.0, True, False, False)  # in the car: never
+  assert len(shown) == 2
+  h.update(400.0, True, True, False)  # out of the car again: it comes up once more ...
   assert shown[-1] == (HINT, True) and len(shown) == 3
+  h.update(500.0, False, False, False)  # ... and goes when it's back in the car
+  assert shown[-1] == (HINT, False)
