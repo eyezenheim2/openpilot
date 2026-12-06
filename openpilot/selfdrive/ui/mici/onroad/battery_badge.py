@@ -1,6 +1,7 @@
-"""The car's 12 V battery, left of the temperature at the top right of the driving view: a small battery icon whose
-fill and colour show its health (pandaStates[0].voltage, what the panda reads on the harness); the charge as a
-percentage inside it (from the voltage: 11.8 V = 0 %, 12.7 V = 100 %; with the engine running it reads 100 %).
+"""The car's 12 V battery, left of the temperature at the top right of the driving view: a small car-battery icon
+(a box with two terminal posts on top) whose fill and colour show its health (pandaStates[0].voltage, what the
+panda reads on the harness); the charge as a percentage inside it (from the voltage: 11.8 V = 0 %, 12.7 V = 100 %;
+with the engine running it reads 100 %).
 
 With the engine running the alternator holds it around 13.5-14.5 V, so a low reading while driving means the
 charging isn't keeping up, and a low one at a stop (engine off, before the comma sleeps) means a weak battery:
@@ -19,7 +20,7 @@ from openpilot.system.ui.widgets import Widget
 LOW_V, WEAK_V = 12.4, 12.0
 EMPTY_V, FULL_V = 11.8, 12.7  # the fill: empty at 11.8 V, full at 12.7 V (resting); charging shows full
 GAP = 14
-TEXT_SIZE = 17
+TEXT_SIZE = 14
 SHADOW = rl.Color(0, 0, 0, 150)
 WHITE, ORANGE, RED = rl.Color(240, 240, 240, 230), rl.Color(255, 160, 40, 255), rl.Color(255, 70, 60, 255)
 
@@ -53,13 +54,17 @@ class BatteryBadge(Widget):
     x = (self.right if self.right is not None else content.x + content.width) - GAP
     y = content.y + 18
     color = volts_color(v)
-    # the battery: an outline with a terminal on the right, filled dimly by the charge, the percentage inside
+    # a car battery: a box with its two terminal posts on top, filled dimly by the charge, the percentage inside
     pct = round(fill_fraction(v) * 100)
-    bw, bh = 46, 22
-    bx, by = x - 4 - bw, y + 2
+    bw, bh = 38, 18  # the box
+    pw, ph = 6, 3  # each terminal post
+    bx, by = x - bw, y + 5
+    posts = (bx + 5, bx + bw - 5 - pw)
     rl.draw_rectangle_rec(rl.Rectangle(bx - 1, by - 1, bw + 2, bh + 2), SHADOW)
+    for px in posts:
+      rl.draw_rectangle_rec(rl.Rectangle(px - 1, by - ph - 1, pw + 2, ph + 1), SHADOW)
+      rl.draw_rectangle_rec(rl.Rectangle(px, by - ph, pw, ph), color)
     rl.draw_rectangle_lines_ex(rl.Rectangle(bx, by, bw, bh), 2, color)
-    rl.draw_rectangle_rec(rl.Rectangle(bx + bw, by + 6, 4, bh - 12), color)
     inner = (bw - 6) * pct / 100
     if inner > 0:
       rl.draw_rectangle_rec(rl.Rectangle(bx + 3, by + 3, inner, bh - 6), rl.Color(color.r, color.g, color.b, 90))
