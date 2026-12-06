@@ -74,6 +74,7 @@ encoded at high quality (x264 CRF 18, medium preset); the frame times and the so
 - While driving, only comma connect's videos are made and sent. The Google Drive videos wait until after the drive.
 - On by default: sunnylink → Developer → Blind-Spot Camera → **Overlay on comma connect** (`ConnectOverlay`).
   Turned off, comma's uploader sends the plain videos at once.
+- Setting it up from start to finish, with checks and troubleshooting: [CONNECT_OVERLAY.md](CONNECT_OVERLAY.md).
 
 ## Upload to Google Drive
 
