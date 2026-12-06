@@ -593,13 +593,26 @@ def confidence_column(p: Image.Image, x0: int, height: int, s: Sample) -> None:
   p.paste(grad, (int(cx - r), int(y - r)), ball)
 
 
+CHILL_ICONS = (FONTS.parent / 'icons' / 'chffr_wheel.png', FONTS.parent / 'icons_mici' / 'wheel.png')  # openpilot's own
+
+
 @lru_cache(maxsize=4)
 def chill_mark(r: int) -> Image.Image:
-  """Chill mode's mark on the driving screen: a white steering wheel on a dark disc."""
+  """Chill mode's mark: openpilot's own steering-wheel icon (chffr_wheel.png, as op-replay-clipper's ui-alt shows it,
+  else the comma four's wheel.png), white on a dark disc; without the files (a PC checkout without LFS) a drawn wheel."""
   im = Image.new('RGBA', (2 * r, 2 * r), (0, 0, 0, 0))
   ImageDraw.Draw(im).ellipse((0, 0, 2 * r - 1, 2 * r - 1), fill=(14, 14, 16, 235))
   wr = int(r * 0.72)
-  wheel = steering_wheel(wr, 0.0)
+  wheel = None
+  for p in CHILL_ICONS:
+    try:
+      icon = Image.open(p).convert('RGBA').resize((2 * wr, 2 * wr), Image.LANCZOS)
+      wheel = _tint(icon, (255, 255, 255), 1.0)
+      break
+    except Exception:
+      continue
+  if wheel is None:
+    wheel = steering_wheel(wr, 0.0)
   im.alpha_composite(wheel, (r - wr, r - wr))
   return im
 
