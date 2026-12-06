@@ -25,6 +25,18 @@ def test_a_few_firm_shakes_by_hand_reset_calibration_once():
   assert len(hits) == 1 and hits[0] < 5.0 + 2.5  # within about two seconds, and once (cooldown)
 
 
+def test_a_gentle_shake_does_it_too():
+  det = _settled()
+  hits = _run(det, 4.0, lambda t: (0.5 * G * math.sin(2 * math.pi * 3 * t), 0.0, G))  # half as hard as before
+  assert len(hits) == 1
+
+
+def test_carrying_it_around_doesnt():
+  det = _settled()
+  walk = lambda t: (0.5 * G * math.sin(2 * math.pi * 2 * t), 0.15 * G * math.sin(2 * math.pi * 4 * t), G)  # noqa: E731
+  assert _run(det, 10.0, walk) == []
+
+
 def test_sitting_still_a_door_slam_or_someone_getting_in_dont():
   det = _settled()
   assert _run(det, 5.0, lambda t: (0.02 * G, 0.0, G)) == []  # still
