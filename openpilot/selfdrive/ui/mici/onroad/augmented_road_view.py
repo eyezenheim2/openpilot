@@ -63,6 +63,9 @@ SCREENSHOT_LONG_TOUCH_SECONDS = 5
 SCREENSHOT_STATUS_SECONDS = 3.0
 HUD_CONTROLS_SECONDS = 5.0
 BRAKE_PCT_SIZE = 68  # the brake %: twice the PRNDL letters (34)
+# the big brake % only once you'd feel it: 15% is 0.6 m/s^2 (about 0.06 g) of braking asked for (100% = 4 m/s^2).
+# Below that it's like lifting off the gas; the dashes under PRNDL still show any braking.
+BRAKE_PCT_FELT = 0.15
 DATE_BOTTOM = 82  # px: the date stays above the follow-distance car icon (long_indicator.py: 27 px tall, centered at 100)
 PLANTED_SWIPE_MIN_DY = 60  # px of downward travel to open the planted steering toggle
 PLANTED_STEERING_PARAM = "PlantedSteering"
@@ -657,7 +660,7 @@ class AugmentedRoadView(CameraView):
 
   def _draw_brake_pressure_percent(self) -> None:
     brake_pressure = self._ai_brake_pressure()
-    if brake_pressure <= 0.01:
+    if brake_pressure < BRAKE_PCT_FELT:  # lighter than you'd feel: the dashes still show it
       return
 
     rect = self._content_rect
