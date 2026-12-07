@@ -107,6 +107,7 @@ class DeviceLayout(Widget):
       self._params.remove("LiveTorqueParameters")
       self._params.remove("LiveParametersV2")
       self._params.remove("LiveDelay")
+      self._params.put_bool("CalibrationRelearn", True)  # auto restore calibration: relearn, don't put the old one back
       self._params.put_bool("OnroadCycleRequested", True, block=True)
       self._update_calib_description()
 

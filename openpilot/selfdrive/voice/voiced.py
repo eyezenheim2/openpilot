@@ -699,6 +699,7 @@ class Voice:
   def _do_calib_reset(self) -> None:
     for k in CALIB_PARAMS:
       self.params.remove(k)
+    self.params.put_bool("CalibrationRelearn", True)  # auto restore calibration: relearn, don't put the old one back
     self.params.put_bool("OnroadCycleRequested", True)
 
   # ---------------------------------------------------------------- voice memos

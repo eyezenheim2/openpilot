@@ -5,6 +5,12 @@ class P:
   def __init__(self, **d):
     self.d = dict(d)
 
+  def get_bool(self, k):
+    return bool(self.d.get(k))
+
+  def put_bool(self, k, v):
+    self.d[k] = v
+
   def get(self, k):
     return self.d.get(k)
 
@@ -134,3 +140,47 @@ def test_onto_the_card_as_soon_as_its_in(tmp_path, monkeypatch):
   # a reset: no cars on the comma, the card's copy comes back right away
   pr2 = cp.Profiles(P(), tmp_path / "data-reset")
   assert pr2.sync_sd(sd) == "recovered from the sd card" and pr2.cars()[0]["key"] == acc
+
+
+def cal_bytes(done=True):
+  from openpilot.cereal import log
+  e = log.Event.new_message()
+  e.init('extrinsicsCalibration')
+  e.extrinsicsCalibration.calStatus = log.ExtrinsicsCalibration.Status.calibrated if done else log.ExtrinsicsCalibration.Status.uncalibrated
+  e.extrinsicsCalibration.validBlocks = 30 if done else 2
+  return e.to_bytes()
+
+
+def test_auto_restore(tmp_path):
+  from types import SimpleNamespace
+  acc = cp.car_key(ACCORD, "HONDA_ACCORD_11G")
+  good = cal_bytes()
+  params = P(CalibrationParams=good)
+  pr = cp.Profiles(params, tmp_path)
+  pr.switch(acc)
+  pr.save(acc, "Accord", ACCORD)
+  no_logs = lambda car: None  # noqa: E731
+
+  params.d.pop("CalibrationParams")  # a reset / a wipe
+  assert pr.auto_restore(acc, logs=no_logs) is None  # the toggle's off: nothing
+  params.put_bool("AutoRestoreCalibration", True)
+  assert pr.auto_restore(acc, logs=no_logs) == "saved car" and params.get("CalibrationParams") == good
+  assert pr.auto_restore(acc, logs=no_logs) is None  # calibrated now: nothing to do
+
+  # reset calibration pressed: it relearns, auto restore stays out of it
+  params.d.pop("CalibrationParams")
+  params.put_bool("CalibrationRelearn", True)
+  assert pr.auto_restore(acc, logs=no_logs) is None and params.get("CalibrationParams") is None
+  params.put_bool("CalibrationRelearn", False)
+
+  # no saved car (or its saved one unfinished): the drive logs, for this car
+  civ = cp.car_key(CIVIC, "HONDA_CIVIC_2022")
+  asked = []
+  logs = lambda car: asked.append(car) or SimpleNamespace(event_bytes=b"from-logs")  # noqa: E731
+  assert pr.auto_restore(civ, logs=logs) == "drive logs" and params.get("CalibrationParams") == b"from-logs"
+  assert asked == [civ]
+
+
+def test_calibrated():
+  assert cp.calibrated(cal_bytes()) and not cp.calibrated(cal_bytes(False))
+  assert not cp.calibrated(None) and not cp.calibrated(b"junk")

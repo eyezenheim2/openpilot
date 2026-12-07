@@ -1658,6 +1658,12 @@
               "description": "Say \"Hey comma, \u2026\" to change settings by voice, through the USB-C mic (plugged in). Nothing is saved unless you say \"Hey comma, record\"."
             },
             {
+              "key": "AutoRestoreCalibration",
+              "widget": "toggle",
+              "title": "Auto Restore Calibration",
+              "description": "When a drive starts with no finished calibration for that car (after a reset or a wipe), its own comes back by itself: its saved car profile, else its drive logs. Up to 3 cars, told apart by VIN. Pressing reset calibration still relearns: it waits until that car has calibrated again."
+            },
+            {
               "key": "HomeFeatures",
               "widget": "toggle",
               "title": "Home Features",
