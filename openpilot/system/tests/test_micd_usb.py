@@ -74,3 +74,10 @@ def test_the_usb_mic_level_all_the_way_up():
   assert done == ["card1:Mic,0"]
   assert ["amixer", "-q", "-c", "1", "sset", "Mic,0", "100%", "cap"] in calls
   assert not any("Auto Gain Control,0" in c for c in calls)  # left as it is
+
+
+def test_recording_at_home_takes_the_external_mic_first():
+  from openpilot.system.micd import wanted_source
+  assert wanted_source(False, False, True, home_recording=True) == 'usb'
+  assert wanted_source(False, False, False, home_recording=True) == 'int'  # no USB-C mic: the built-in one
+  assert wanted_source(False, False, False) is None  # not recording: as before

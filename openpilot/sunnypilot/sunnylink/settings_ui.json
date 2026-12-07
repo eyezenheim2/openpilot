@@ -1697,7 +1697,7 @@
               "key": "SelfieCam",
               "widget": "toggle",
               "title": "Selfie Cam",
-              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie, and recorded even with driver camera recording off. Never applies in the car."
+              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie. Its on-screen record button saves the video with sound (the USB-C mic, else the built-in one) as an MP4 in /data/media/0/selfie. Recording people needs their consent in California. Never applies in the car."
             },
             {
               "key": "BuiltinMic",
@@ -2207,7 +2207,7 @@
               "key": "BlindspotCamSentry",
               "widget": "toggle",
               "title": "Sentry Mode",
-              "description": "Keep recording while parked and after you turn the car off. Stops when the car battery stays below 12.2 V for a minute (about half charged, to protect the car's 12 V battery) or after 12 hours. Needs the comma and the camera's hub to stay powered with the car off (many cars cut power to the comma and the 12 V sockets). The home screen shows a blinking red Sentry camera while it records. With the car off, it saves an hour per file.",
+              "description": "Keep recording while parked and after you turn the car off. Stops when the car battery stays below 12.2 V for a minute (about half charged, to protect the car's 12 V battery) or after 12 hours. Needs the comma and the camera's hub to stay powered with the car off (many cars cut power to the comma and the 12 V sockets). The home screen shows a blinking red Sentry camera while it records. With the car off, it saves an hour per file. Sentry also records the cabin's sound from the external USB-C mic, always (even with Dashcam Mic off). WARNING for California and some other states, recording a conversation needs everyone's consent. Tell passengers, or turn sentry off. (Not legal advice.)",
               "enablement": [
                 {
                   "type": "param",
