@@ -65,8 +65,12 @@ def not_home(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not params.get_bool("HomeOnroadActive")
 
 def records(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # recording: always on a drive; at home only in smart camera mode (onroad at home is just the screen)
-  return not_home(started, params, CP) or params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")
+  # recording: always on a drive. At home only in smart camera mode or selfie cam, with sentry on (BlindspotCamSentry),
+  # of the camera(s) on the screen (loggerd.h camera_recorded); restarted for a moment when the camera changes
+  if not_home(started, params, CP):
+    return True
+  return ((params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")) and params.get_bool("BlindspotCamSentry")
+          and not params.get_bool("SmartCameraSwitching"))
 
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started

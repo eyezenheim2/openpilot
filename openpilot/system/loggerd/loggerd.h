@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "openpilot/cereal/messaging/messaging.h"
@@ -95,10 +96,27 @@ public:
   std::vector<EncoderInfo> encoder_infos;
 };
 
+// Smart camera mode / selfie cam at home (HomeOnroadActive): record only the camera(s) on the screen (SmartCameraView:
+// 0 road, 1 wide, 2 driver, 3 all; SelfieCam: the driver camera). The UI restarts the recorder when the view changes.
+// cam: 0 road, 1 wide, 2 driver. On a drive: road and wide always, the driver camera with RecordFront.
+inline bool camera_recorded(int cam) {
+  Params params;
+  if (!params.getBool("HomeOnroadActive")) {
+    return cam != 2 || params.getBool("RecordFront");
+  }
+  if (params.getBool("SelfieCam")) {
+    return cam == 2;
+  }
+  const std::string v = params.get("SmartCameraView");
+  const int view = v.empty() ? 0 : std::atoi(v.c_str());
+  return view == 3 || view == cam;
+}
+
 const EncoderInfo main_road_encoder_info = {
   .publish_name = "narrowRoadEncodeData",
   .thumbnail_name = "thumbnail",
   .filename = "fcamera.hevc",
+  .record = camera_recorded(0),
   .get_settings = [](int in_width){return EncoderSettings::MainEncoderSettings(in_width);},
   INIT_ENCODE_FUNCTIONS(NarrowRoadEncode),
 };
@@ -106,6 +124,7 @@ const EncoderInfo main_road_encoder_info = {
 const EncoderInfo main_wide_road_encoder_info = {
   .publish_name = "wideRoadEncodeData",
   .filename = "ecamera.hevc",
+  .record = camera_recorded(1),
   .get_settings = [](int in_width){return EncoderSettings::MainEncoderSettings(in_width);},
   INIT_ENCODE_FUNCTIONS(WideRoadEncode),
 };
@@ -113,8 +132,7 @@ const EncoderInfo main_wide_road_encoder_info = {
 const EncoderInfo main_cabin_encoder_info = {
   .publish_name = "cabinEncodeData",
   .filename = "dcamera.hevc",
-  // recorded with RecordFront, or at home in selfie cam mode (SelfieCam, onroad only because of the home toggles)
-  .record = Params().getBool("RecordFront") || (Params().getBool("HomeOnroadActive") && Params().getBool("SelfieCam")),
+  .record = camera_recorded(2),
   .get_settings = [](int in_width){return EncoderSettings::MainEncoderSettings(in_width);},
   INIT_ENCODE_FUNCTIONS(CabinEncode),
 };
@@ -153,6 +171,7 @@ const EncoderInfo stream_cabin_encoder_info = {
 const EncoderInfo qcam_encoder_info = {
   .publish_name = "qNarrowRoadEncodeData",
   .filename = "qcamera.ts",
+  .record = camera_recorded(0),
   .include_audio = Params().getBool("RecordAudio"),
   .frame_width = 526,
   .frame_height = 330,

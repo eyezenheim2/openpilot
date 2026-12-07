@@ -364,7 +364,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HomeOnroadActive", {CLEAR_ON_MANAGER_START, BOOL}},  // hardwared: onroad only because of HomeOnroad / SmartCameraMode (the driving processes stay off)
     {"SmartCameraMode", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"SmartCameraView", {PERSISTENT | BACKUP, INT, "0"}},
-    {"SelfieCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // at home: the driver camera full screen and recorded (like smart camera mode)  // smart camera mode's screen: 0 road (narrow), 1 wide, 2 driver, 3 all  // onroad at home like HomeOnroad, recording, the screen just the road camera and REC
+    {"SelfieCam", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"SmartCameraSwitching", {CLEAR_ON_MANAGER_START, BOOL}},  // UI: the camera just changed: the recorder restarts with it  // at home: the driver camera full screen and recorded (like smart camera mode)  // smart camera mode's screen: 0 road (narrow), 1 wide, 2 driver, 3 all  // onroad at home like HomeOnroad, recording, the screen just the road camera and REC
     {"BuiltinMic", {PERSISTENT | BACKUP, BOOL, "0"}},  // micd: the comma's built-in mic (off: only the assistant's USB-C mic, when she's on)
     {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
