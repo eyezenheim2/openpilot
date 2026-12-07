@@ -10,7 +10,8 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui import rec_light
+from openpilot.selfdrive.ui.ui_state import device, ui_state
 
 BIG_UI = gui_app.big_ui()
 
@@ -48,6 +49,10 @@ def main():
     ui_state.update()
 
     if should_render:
+      # recording at home / watched live: a blinking red dot in the corner (rec_light.py; asleep: the light screen)
+      if rec_light.active(ui_state) and not device._rec_light_showing():
+        rec_light.draw_corner(ui_state, gui_app.width)
+
       # reaffine after power save offlines our core
       if COMMA_HARDWARE and os.sched_getaffinity(0) != cores:
         try:

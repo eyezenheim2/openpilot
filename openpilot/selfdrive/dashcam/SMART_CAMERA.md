@@ -54,6 +54,10 @@ The view you're on is remembered for next time. **Swipe** to get back to the hom
   side by side in one picture, 1052 × 660 at 10 fps, with the date and time in the fourth corner. The comma records
   **no HEVC** at home with sentry on (much less storage and heat than three full-size cameras).
 - A red **REC 1:23** in the top left shows while it records. No REC means nothing is being recorded.
+- **Recording light:** while it records at home, or someone has comma connect's live view open, a **red light blinks**
+  in the top right of the screen (with LIVE while someone's watching). When the screen would go to sleep it stays on,
+  black and dim, with just a big blinking red light (REC / LIVE), so people around the car can see it. A tap brings
+  the video back. Keeping the screen on uses a little power (a black screen at low brightness).
 - The sentry recordings are saved **one file a minute**, kept apart from your drives. The **SD card comes first**:
   with a card in they go to its `sentry` folder, else to the comma:
 

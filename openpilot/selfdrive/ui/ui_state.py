@@ -123,6 +123,7 @@ class UIState(UIStateSP):
     self.wifi_webcam_param: bool = False  # WifiWebcam: the driver camera to a computer over USB-C (shown as the selfie view)
     self.sentry_param: bool = False  # BlindspotCamSentry: at home, the cameras record only with it on
     self.selfie_recording: bool = False  # SelfieRecording: the selfie view's record button is on
+    self.live_streaming: bool = False  # IsLiveStreaming: comma connect's live view is open (rec_light.py)
     self.smart_camera_param: bool = False  # SmartCameraMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -306,6 +307,7 @@ class UIState(UIStateSP):
     self.wifi_webcam_param = self.params.get_bool("WifiWebcam")
     self.sentry_param = self.params.get_bool("BlindspotCamSentry")
     self.selfie_recording = self.params.get_bool("SelfieRecording")
+    self.live_streaming = self.params.get_bool("IsLiveStreaming")
     try:
       self.smart_camera_view = int(self.params.get("SmartCameraView", return_default=True) or 0)
     except (TypeError, ValueError):
@@ -358,6 +360,7 @@ class Device(DeviceSP):
     DeviceSP.__init__(self)
     self._ignition = False
     self._interaction_time: float = -1
+    self._rec_light_screen = None  # rec_light.RecLightScreen while only the recording light shows
     self._override_interactive_timeout: int | None = None
     self._interactive_timeout_callbacks: list[Callable] = []
     self._prev_timed_out = False
@@ -442,6 +445,9 @@ class Device(DeviceSP):
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [min_brightness, 100]))
       if ui_state.home_active:  # at home (maybe on a power bank): never brighter than the home screen
         clipped_brightness = min(clipped_brightness, self._offroad_brightness)
+      if self._rec_light_showing():  # only the red recording light on black: dim (rec_light.py)
+        from openpilot.selfdrive.ui import rec_light
+        clipped_brightness = min(clipped_brightness, rec_light.LIGHT_BRIGHTNESS)
 
     brightness = self._brightness_filter.update(clipped_brightness)
 
@@ -477,7 +483,27 @@ class Device(DeviceSP):
         callback()
     self._prev_timed_out = interaction_timeout
 
-    self._set_awake(ui_state.ignition or not interaction_timeout or PC)
+    # recording at home or watched live: instead of sleeping, the screen stays on with just the red light (rec_light.py)
+    from openpilot.selfdrive.ui import rec_light
+    light = interaction_timeout and not PC and not ui_state.ignition and rec_light.active(ui_state)
+    self._show_rec_light(light)
+    self._set_awake(ui_state.ignition or not interaction_timeout or PC or light)
+
+  def _rec_light_showing(self) -> bool:
+    return self._rec_light_screen is not None and gui_app.get_active_widget() is self._rec_light_screen
+
+  def _show_rec_light(self, show: bool) -> None:
+    from openpilot.selfdrive.ui import rec_light
+    if show and not self._rec_light_showing():
+      if self._rec_light_screen is None:
+        self._rec_light_screen = rec_light.RecLightScreen(ui_state, self._reset_interactive_timeout)
+      if not gui_app.widget_in_stack(self._rec_light_screen):
+        gui_app.push_widget(self._rec_light_screen)
+    elif not show and self._rec_light_screen is not None and gui_app.widget_in_stack(self._rec_light_screen):
+      if self._rec_light_showing():
+        gui_app.pop_widget()
+      else:
+        gui_app.pop_widget(gui_app._nav_stack.index(self._rec_light_screen))
 
   def _set_awake(self, on: bool, _ui_state=None):
     # screensaver holds _awake True, so waking is not a state change
