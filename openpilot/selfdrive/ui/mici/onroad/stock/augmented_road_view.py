@@ -44,6 +44,9 @@ UNCOLORED_ALERTS = ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverU
 DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 
 
+SMART_CAMERA_ORDER = (3, 0, 1, 2)  # a tap in smart camera mode: all, road, wide, selfie (SmartCameraView)
+
+
 class BookmarkState(IntEnum):
   HIDDEN = 0
   DRAGGING = 1
@@ -236,8 +239,26 @@ class AugmentedRoadView(CameraView):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
-    if not self._bookmark_icon.interacting():
-      super()._handle_mouse_release(mouse_pos)
+    if self._bookmark_icon.interacting():
+      return
+    if ui_state.smart_camera_mode:  # smart camera mode: a tap goes to the next camera (swipe for the home screen)
+      self._next_smart_camera()
+      return
+    super()._handle_mouse_release(mouse_pos)
+
+  @staticmethod
+  def _next_smart_camera() -> None:
+    """all -> road -> wide -> selfie (the driver camera) -> all. Selfie cam on: the tap leaves it, to all."""
+    if ui_state.selfie_cam_param:
+      ui_state.params.put_bool("SelfieCam", False)
+      ui_state.selfie_cam_param = False
+      new = SMART_CAMERA_ORDER[0]
+    else:
+      cur = ui_state.smart_camera_view
+      new = SMART_CAMERA_ORDER[(SMART_CAMERA_ORDER.index(cur) + 1) % len(SMART_CAMERA_ORDER)] if cur in SMART_CAMERA_ORDER \
+        else SMART_CAMERA_ORDER[0]
+    ui_state.params.put("SmartCameraView", new)
+    ui_state.smart_camera_view = new
 
   def _render(self, rect: rl.Rectangle):
     # Offroad shows the side panel in its disengaged state with text in the camera area
