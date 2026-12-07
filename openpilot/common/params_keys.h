@@ -23,7 +23,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CarParams", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BYTES}},
     {"CarParamsCache", {CLEAR_ON_MANAGER_START, BYTES}},
     {"CarParamsPersistent", {PERSISTENT, BYTES}},
-    {"CarProfiles", {PERSISTENT | BACKUP | DONT_LOG, BYTES}},  // car_profiles.py: every car's calibration, packed (sunnylink backs it up)
+    {"CarProfiles", {PERSISTENT | BACKUP | DONT_LOG, BYTES}},
+    {"AutoRestoreCalibration", {PERSISTENT | BACKUP, BOOL, "0"}},  // car_profiles.py: no finished calibration at a drive's start -> the car's own back
+    {"CalibrationRelearn", {PERSISTENT, BOOL, "0"}},  // reset calibration pressed: auto restore waits until it has relearned  // car_profiles.py: every car's calibration, packed (sunnylink backs it up)
     {"CarParamsPrevRoute", {PERSISTENT, BYTES}},
     {"CompletedTrainingVersion", {PERSISTENT, STRING, "0"}},
     {"ControlsReady", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},

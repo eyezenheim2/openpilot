@@ -170,6 +170,7 @@ class DeviceLayoutMici(NavScroller):
       params.remove("LiveTorqueParameters")
       params.remove("LiveParametersV2")
       params.remove("LiveDelay")
+      params.put_bool("CalibrationRelearn", True)  # auto restore calibration: relearn, don't put the old one back
       params.put_bool("OnroadCycleRequested", True, block=True)
 
     reset_calibration_btn = EngagedConfirmationButton("reset calibration", "reset", gui_app.texture("icons_mici/settings/device/lkas.png", 122, 64),
@@ -177,6 +178,11 @@ class DeviceLayoutMici(NavScroller):
                                                       description="Mount the device within 4° left or right and 5° up or 9° down. openpilot calibrates " +
                                                                   "continuously; resetting is rarely needed. Resetting clears learned calibration.")
 
+    self._auto_restore = BigParamControl("auto restore calibration", "AutoRestoreCalibration",
+                                         description="When a drive starts with no finished calibration for that car (after " +
+                                                     "a reset or a wipe), its own comes back by itself: its saved car " +
+                                                     "profile, else its drive logs. Pressing reset calibration still " +
+                                                     "relearns: it waits until that car has calibrated again.")
     self._restore_cars: dict[str, str] = {}  # label -> car key (car_profiles), refreshed when Settings opens
     self._restore_from = BigMultiToggle("restore from", [RESTORE_FROM_LOGS],
                                         description="What restore calibration puts back: drive logs (the newest finished " +
@@ -297,7 +303,7 @@ class DeviceLayoutMici(NavScroller):
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
                            ("SelfieCam", selfie_cam), ("WifiWebcam", wifi_webcam), ("GoLive", youtube_live),
-                           ("HomeFeatures", home_features))
+                           ("HomeFeatures", home_features), ("AutoRestoreCalibration", self._auto_restore))
     home_on = lambda: ui_state.home_features  # noqa: E731
     for item in (home_onroad, smart_camera_mode, self._smart_camera_view, selfie_cam, wifi_webcam, youtube_live,
                  self._live_picture):
@@ -341,6 +347,7 @@ class DeviceLayoutMici(NavScroller):
       terms_btn,
       regulatory_btn,
       reset_calibration_btn,
+      self._auto_restore,
       self._restore_from,
       restore_calibration_btn,
       reboot_btn,

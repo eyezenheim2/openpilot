@@ -17,6 +17,11 @@ This saves them per car and switches them when the car changes:
 
 /data/car_profiles/<car>/<param>.bin + info.json (name, VIN, when). Off at home (HomeOnroadActive): no car there.
 
+Auto restore calibration (AutoRestoreCalibration): at a drive's start with no finished calibration for this car (a
+reset, a wipe), it puts the car's own back by itself: its saved profile when that one's calibrated, else the newest
+finished calibration in this car's drive logs (restore_calibration.py), then the usual one restart. Not after "reset
+calibration" was pressed (CalibrationRelearn): then it relearns, and the flag clears once it's calibrated again.
+
 A reset (reflash, reinstall) erases /data, so after each save every car is also packed (pack(), zlib JSON) into:
   - the CarProfiles setting, marked BACKUP: sunnylink's backup keeps it, and restoring that backup brings it back
   - /mnt/external_realdata/car_profiles.bin when the SD card is in (a reset doesn't touch the card)
@@ -42,6 +47,18 @@ RESTORED = "_restored"  # active after recover(): the values in params aren't an
 SAVE_S = 60.0
 SETTLE_S = 5.0  # wait at most this long for "stopped and disengaged" before switching
 STANDSTILL_V = 0.5  # m/s
+
+
+def calibrated(blob) -> bool:
+  """A saved CalibrationParams (an extrinsicsCalibration event) that's finished."""
+  if not blob:
+    return False
+  try:
+    from openpilot.cereal import log
+    with log.Event.from_bytes(blob if isinstance(blob, bytes) else str(blob).encode('latin1')) as m:
+      return m.extrinsicsCalibration.calStatus == log.ExtrinsicsCalibration.Status.calibrated
+  except Exception:
+    return False
 
 
 def car_key(vin: str, fingerprint: str) -> str:
@@ -213,6 +230,25 @@ class Profiles:
         self.params.remove(k)
     return n
 
+  def auto_restore(self, key: str, logs=None) -> str | None:
+    """Auto restore calibration, for car `key` at a drive's start: when it's on, not relearning after a reset, and the
+    comma has no finished calibration: the car's saved one (if finished), else from this car's drive logs. Returns where
+    it came from, or None (nothing to do or nothing found)."""
+    p = self.params
+    if not p.get_bool("AutoRestoreCalibration") or p.get_bool("CalibrationRelearn") or calibrated(p.get("CalibrationParams")):
+      return None
+    f = self.root / key / "CalibrationParams.bin"
+    if f.exists() and calibrated(f.read_bytes()):
+      self.load(key)
+      return "saved car"
+    if logs is None:
+      from openpilot.selfdrive.locationd.restore_calibration import find_last_calibration as logs
+    found = logs(car=key)
+    if found is not None:
+      p.put("CalibrationParams", found.event_bytes)
+      return "drive logs"
+    return None
+
   def restore_car(self, key: str) -> int:
     """By hand (Settings > Device > restore from): this car's values in now, whatever car this is. Until the next drive's
     start, which goes by the car again; meanwhile car_profilesd stops saving (they aren't its car's any more)."""
@@ -278,16 +314,18 @@ def main() -> None:
   if (src := profiles.recover()) is not None:
     cloudlog.event("car_profiles: recovered after a reset", source=src, cars=len(profiles.cars()))
 
-  if profiles.active() != key:
+  def ready() -> bool:
+    """Stopped and disengaged (a restart is fine), within SETTLE_S."""
     sm = messaging.SubMaster(['carState', 'selfdriveState'])
     t_end = time.monotonic() + SETTLE_S
-    ready = False
     while time.monotonic() < t_end and not stop:
       sm.update(100)
       if sm.seen['carState'] and abs(sm['carState'].vEgo) < STANDSTILL_V and not sm['selfdriveState'].enabled:
-        ready = True
-        break
-    if ready:
+        return True
+    return False
+
+  if profiles.active() != key:
+    if ready():
       if profiles.switch(key):
         cloudlog.event("car_profiles: switched", car=label, key=key, known=(profiles.root / key).is_dir())
         params.put_bool("OnroadCycleRequested", True)
@@ -296,6 +334,13 @@ def main() -> None:
       cloudlog.warning(f"car_profiles: {label} isn't stopped and disengaged: switching next drive")
       return  # keep the other car's values unsaved under this car
 
+  # auto restore calibration: this car has no finished calibration right now (a reset, a wipe): its own back
+  if params.get_bool("AutoRestoreCalibration") and not calibrated(params.get("CalibrationParams")) and ready():
+    if (src := profiles.auto_restore(key)) is not None:
+      cloudlog.event("car_profiles: calibration restored automatically", car=label, source=src)
+      params.put_bool("OnroadCycleRequested", True)
+      return
+
   next_save = time.monotonic() + SAVE_S
   while not stop:
     time.sleep(1)
@@ -303,6 +348,8 @@ def main() -> None:
       next_save = time.monotonic() + SAVE_S
       if profiles.active() != key:
         continue  # another car's restored by hand (restore from): don't save its values as this car's
+      if params.get_bool("CalibrationRelearn") and calibrated(params.get("CalibrationParams")):
+        params.put_bool("CalibrationRelearn", False)  # relearned after a reset: auto restore may act again
       try:
         profiles.save(key, label, vin)
       except OSError:

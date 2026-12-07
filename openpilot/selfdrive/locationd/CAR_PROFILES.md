@@ -27,6 +27,21 @@ values and the steering delay.
 The switch only happens while **stopped and disengaged**. If the comma starts while you're already moving (say it
 rebooted mid-drive), it waits for the next drive.
 
+## Auto restore calibration (toggle)
+
+**Settings → Device → auto restore calibration**, or sunnylink's **Auto Restore Calibration**. With it on, when a drive
+starts and the car you're in has **no finished calibration**, its own comes back **by itself**, no button:
+
+1. its **saved car profile**, if that one finished calibrating, else
+2. the newest finished calibration in **this car's drive logs**,
+
+then openpilot restarts once (a few seconds, stopped and disengaged) and you're calibrated.
+
+**Reset calibration still means relearn.** Pressing it (Settings, or "Hey comma, reset calibration") tells auto restore
+to stay out of it: the car relearns by driving, and auto restore is back on duty once it has calibrated again.
+
+Off (default): nothing restores by itself; **restore calibration** (button or voice) still does it by hand.
+
 ## After a reset (reflash, reinstall)
 
 A reset erases `/data`, so the cars are also kept **off it**, updated every time a car's values are saved:
