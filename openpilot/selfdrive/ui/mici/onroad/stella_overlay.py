@@ -1,7 +1,7 @@
 """Stella on the driving screen (selfdrive/stella/STELLA.md), from the state stellad writes to /dev/shm/stella.json:
 
   REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
-  chip      "Stella USB" at the bottom right while she's on; it glows while she listens after her name, reads
+  chip      "Stella USB" at the bottom left, just above the analog clock, while she's on; it glows while she listens after her name, reads
             "Stella: plug in the mic" without the USB-C mic, and "Stella: setup" until the recognizer is installed
   caption   her answer, at the bottom (her name in yellow), for a few seconds
   prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
@@ -31,6 +31,9 @@ BLUE = rl.Color(54, 149, 255, 255)
 WHITE = rl.Color(255, 255, 255, 255)
 BACK = rl.Color(15, 15, 18, 205)
 PROMPT_S = 5.0
+# the analog clock at the bottom left of the driving screen (augmented_road_view._draw_analog_clock_icon): its hands
+# reach 100 * 0.40 * 0.84 * 1.5 = 50.4 px from a center that far above the bottom, so it fills the bottom ~101 px
+CLOCK_H = 2 * 100 * 0.40 * 0.84 * 1.5
 
 
 def rec_time(since: float | None, now: float) -> str:
@@ -106,7 +109,7 @@ class StellaOverlay(Widget):
     tag = "USB" if plugged else ""
     size, h = 22, 34
     w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
-    x, y = rect.x + rect.width - w - 14, rect.y + rect.height - h - 12
+    x, y = rect.x + 10, rect.y + rect.height - CLOCK_H - h - 10  # bottom left, just above the analog clock
     r = rl.Rectangle(x, y, w, h)
     rl.draw_rectangle_rounded(r, 1.0, 16, BACK)
     if s.get("listening"):  # after her name: she's listening
