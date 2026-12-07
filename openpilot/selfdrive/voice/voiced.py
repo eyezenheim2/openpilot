@@ -669,8 +669,9 @@ class Voice:
 
     def run():
       try:
+        from openpilot.selfdrive.locationd.car_profiles import Profiles
         from openpilot.selfdrive.locationd.restore_calibration import find_last_calibration
-        job["found"] = find_last_calibration()
+        job["found"] = find_last_calibration(car=Profiles(self.params).active())  # only this car's drives
       except Exception:
         job["found"] = None
       job["done"] = True

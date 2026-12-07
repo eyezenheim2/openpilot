@@ -1,0 +1,51 @@
+# Car profiles: one comma, up to 3 cars
+
+Move your comma between cars and each car keeps **its own calibration and learned steering**. No setup: the cars are
+added automatically when you drive them.
+
+## Why
+
+The comma sits at a slightly different angle in every car's mount, so a calibration learned in one car is wrong in
+another. Stock openpilot keeps only one calibration, so each time you move the comma it relearns by driving, and the
+learned steering values (steer ratio, torque, steering delay) are thrown away whenever the car model changes.
+
+## How it works
+
+1. **At the start of every drive** openpilot identifies the car while fingerprinting: its **VIN** (most cars), or its
+   **model** when the car doesn't give one.
+2. **Same car as last time:** nothing changes.
+3. **A different car the comma knows:** that car's own values come back, and openpilot restarts its driving processes
+   once (a few seconds, while you're stopped and disengaged) so it starts from them. It's calibrated right away.
+4. **A car it hasn't seen:** it starts fresh (it learns that car by driving) instead of using another car's calibration.
+5. **While you drive:** the car's values are saved every minute, and at the end of the drive.
+6. **Up to 3 cars.** A 4th replaces the one you drove least recently.
+
+What's kept per car: the camera calibration, the learned steer ratio / stiffness / angle offset, the learned torque
+values and the steering delay.
+
+The switch only happens while **stopped and disengaged**. If the comma starts while you're already moving (say it
+rebooted mid-drive), it waits for the next drive.
+
+## See your cars
+
+```
+cd /data/openpilot && python3 -m openpilot.selfdrive.locationd.car_profiles list
+```
+
+```
+* Honda Accord 11G …000001                 last driven Dec 7 12:40 PM   saved: CalibrationParams, LiveDelay, ...
+  Honda Civic 2022 …000002                 last driven Dec 5 6:10 PM    saved: CalibrationParams, ...
+```
+
+`*` is the car the comma is set up for now. Saved under `/data/car_profiles/`.
+
+## With restore calibration
+
+**Restore calibration** (Settings → Device, or "Hey comma, restore calibration") only looks at drives in the **car
+you're in now**, so it never puts back another car's calibration.
+
+## Notes
+
+- Two cars of the **same model that don't report a VIN** share one profile.
+- **Reset calibration** resets only the car you're in; your other cars keep theirs.
+- At home (no car) none of this runs.

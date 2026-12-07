@@ -51,6 +51,25 @@ def test_newest_finished_calibration(tmp_path):
   assert "pitch 4.3°" in found.summary()
 
 
+def car_params(vin):
+  e = log.Event.new_message()
+  e.init('carParams')
+  e.carParams.carVin, e.carParams.carFingerprint = vin, "HONDA_ACCORD_11G"
+  return e.as_reader()
+
+
+def test_only_this_cars_drives(tmp_path):
+  S = log.ExtrinsicsCalibration.Status
+  accord, civic = "1HGCY1F30RA000001", "2HGFE2F59RH000002"
+  reader = drives(tmp_path, {
+    "0000000a--aa--0": [car_params(accord), cal(S.calibrated, 40, 0.05)],
+    "0000000b--bb--0": [car_params(civic), cal(S.calibrated, 30, 0.09)],  # newer, but the other car
+  })
+  found = rc.find_last_calibration(str(tmp_path), reader=reader, car="vin_" + accord)
+  assert found.segment == "0000000a--aa--0"
+  assert rc.find_last_calibration(str(tmp_path), reader=reader).segment == "0000000b--bb--0"  # no car: the newest
+
+
 def test_nothing_to_restore(tmp_path):
   S = log.ExtrinsicsCalibration.Status
   reader = drives(tmp_path, {"0000000a--aa--0": [cal(S.uncalibrated, 4)], "0000000b--bb--0": [cal(S.calibrated, 5)]})
