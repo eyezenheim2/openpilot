@@ -21,16 +21,10 @@ HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
 
 # wake animation: (start, duration, slide distance) in seconds and px
-# shake_calibd's messages scroll sideways in bright yellow along the bottom bar, next to the status icons (USB,
-# chestnut...): the shake hint over and over while it's up (until the comma is back in the car, or shaken), the reset
-# message once. They also stay in the alerts.
-CARDS = {
-  "Offroad_ShakeToRecalibrate": ("Shake to recalibrate", "Give the comma a few firm shakes to reset its calibration.",
-                                 rl.Color(255, 230, 0, 255)),
-  "Offroad_CalibrationReset": ("Calibration reset", "Recalibrating starts onroad. Drive normally for a few minutes.",
-                               rl.Color(255, 230, 0, 255)),
-}
-LOOP_CARDS = {"Offroad_ShakeToRecalibrate"}
+# messages that scroll sideways in bright yellow along the bottom bar, next to the status icons (USB, chestnut...),
+# once (LOOP_CARDS: over and over while they're up). None now: shake to recalibrate is gone.
+CARDS: dict[str, tuple[str, str, rl.Color]] = {}
+LOOP_CARDS: set[str] = set()
 TICKER_PX_S = 140.0  # px/s the message scrolls
 TICKER_FONT = 36
 WAKE_TITLE = (0.0, 0.8, 44)
@@ -374,7 +368,7 @@ class MiciHomeLayout(Widget):
       if self._wake_progress(WAKE_ICONS_START + len(icons) * WAKE_ICON_STAGGER, WAKE_ICON_DURATION) >= 1.0:
         self._wake_start = None
 
-    # shake_calibd's message: scrolls along the bottom bar, between the status icons and the alerts pill
+    # a message card (CARDS): scrolls along the bottom bar, between the status icons and the alerts pill
     shown = [w.rect for w in self._status_bar_layout.widgets if w.is_visible]
     x0 = max((r.x + r.width for r in shown), default=footer_rect.x) + 18
     self._render_card(rl.Rectangle(x0, footer_rect.y, max(0.0, self._alerts_pill.rect.x - 18 - x0), footer_rect.height))

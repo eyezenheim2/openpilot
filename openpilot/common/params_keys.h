@@ -356,7 +356,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotSmall", {PERSISTENT | BACKUP, BOOL, "1"}},  // small 480p copies every 5 min, uploaded whenever online (blindspot/small.py)
     {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"DashcamQcamRedo", {PERSISTENT, STRING, ""}},
-    {"ShakeCalibReset", {PERSISTENT | BACKUP, BOOL, "1"}},  // shake_calibd: shaking the comma with the car off resets calibration
     {"VoiceEnabled", {PERSISTENT | BACKUP, BOOL, "1"}},  // voiced: "Hey comma, …" voice commands (selfdrive/voice/VOICE_DESIGN.md)
     {"VoiceWakeWords", {PERSISTENT | BACKUP, STRING, ""}},  // voiced: the trigger words typed in Settings -> Device ("" = "hey comma")
     {"VoiceMicBoost", {PERSISTENT | BACKUP, INT, "3"}},  // voiced: the USB-C mic turned up this many times for the recognizer (1-8)
@@ -368,8 +367,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SmartCameraSwitching", {CLEAR_ON_MANAGER_START, BOOL}},
     {"SelfieRecording", {CLEAR_ON_MANAGER_START, BOOL}},  // UI: selfie view, its record button pressed: the driver camera records  // UI: the camera just changed: the recorder restarts with it  // at home: the driver camera full screen and recorded (like smart camera mode)  // smart camera mode's screen: 0 road (narrow), 1 wide, 2 driver, 3 all  // onroad at home like HomeOnroad, recording, the screen just the road camera and REC
     {"BuiltinMic", {PERSISTENT | BACKUP, BOOL, "0"}},  // micd: the comma's built-in mic (off: only the assistant's USB-C mic, when she's on)
-    {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
-    {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"DashcamRedoFromDay", {PERSISTENT, INT, "2"}},  // sunnylink "redo qcamera": from 1 today, 2 yesterday, ... 7 six days ago
     {"DashcamRedoFromTime", {PERSISTENT, INT, "42"}},  // ... at this half hour (0 = 12:00 AM, 1 = 12:30 AM, ... 47 = 11:30 PM)
     {"DashcamRedoToDay", {PERSISTENT, INT, "0"}},  // to 0 now, 1 today, 2 yesterday, ...

@@ -28,14 +28,6 @@
     "text": "Chestnut not detected. Check USB and 12V connections, then restart the car.",
     "severity": 0
   },
-  "Offroad_CalibrationReset": {
-    "text": "Calibration reset. Recalibrating starts onroad: drive normally for a few minutes before openpilot can engage.",
-    "severity": -1
-  },
-  "Offroad_ShakeToRecalibrate": {
-    "text": "Shake to recalibrate: give the comma a few firm shakes to reset its calibration.",
-    "severity": -1
-  },
   "Offroad_ChestnutOverheated": {
     "text": "Chestnut overheated. Ensure good airflow.",
     "severity": 0

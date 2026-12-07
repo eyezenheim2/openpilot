@@ -8,7 +8,7 @@ Every reading goes to /data/media/0/knock_rec/knock_<time>.csv (t s, ax ay az m/
 knock (how hard, how long) and whether two in a row make a double knock, the way knockd counts them (it doesn't
 flip the battery icon). If one doesn't count, it says why. Ctrl+C prints a summary to paste back.
 
-Offroad sensord isn't running, so it reads the accelerometer itself (I2C, 104 Hz, as shake_calibd does); onroad
+Offroad sensord isn't running, so it reads the accelerometer itself (I2C, 104 Hz); onroad
 it listens to sensord's accelerometer messages.
 """
 import csv
@@ -22,7 +22,7 @@ from openpilot.selfdrive.locationd.knockd import G, KNOCK_G, KNOCK_GAP_S, KNOCK_
 OUT_DIR = Path('/data/media/0/knock_rec')
 RATE_HZ = 104.0
 LIGHT_G = 0.12  # g: a tap at least this hard but under KNOCK_G is shown as too light
-STALE_S = 1.5 / RATE_HZ  # no new reading flagged this long (shake_calibd read it first): read it anyway
+STALE_S = 1.5 / RATE_HZ  # no new reading flagged this long (something else read it first): read it anyway
 
 
 class Taps:

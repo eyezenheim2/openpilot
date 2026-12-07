@@ -168,7 +168,6 @@ procs = [
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", and_(driverview, not_home), enabled=(WEBCAM or not PC)),
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
-  PythonProcess("shake_calibd", "openpilot.selfdrive.locationd.shake_calibd", only_offroad, enabled=not PC),  # shake to reset calibration
   PythonProcess("connect_overlayd", "openpilot.selfdrive.dashcam.connect_overlay", always_run, enabled=not PC),  # the overlay on connect's video
   PythonProcess("knockd", "openpilot.selfdrive.locationd.knockd", only_onroad, enabled=not PC),  # knock twice: battery icon
   PythonProcess("stop_recorderd", "openpilot.selfdrive.controls.lib.stop_recorder", and_(only_onroad, not_home), enabled=not PC),  # saves clean stops
