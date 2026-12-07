@@ -795,13 +795,13 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   tmp = out.with_name(out.name + '.part')
   o = av.open(str(tmp), 'w', format='mp4', options={'movflags': '+faststart'})
   # the narrator's voice: its own sound track, if it said anything in these minutes (the stream must exist up front);
-  # with the cabin's sound under it for the minutes Stella was told to record (selfdrive/stella/cabin.py)
+  # with the cabin's sound under it for the minutes the assistant was told to record (selfdrive/voice/cabin.py)
   said = any(tr is not None and tr.speech for _, tr in parts)
   try:
-    from openpilot.selfdrive.stella import cabin as stella_cabin
-    with_cabin = stella_cabin.has_cabin([(0, tr.frame_times, None) for _, tr in parts if tr is not None])
+    from openpilot.selfdrive.voice import cabin as voice_cabin
+    with_cabin = voice_cabin.has_cabin([(0, tr.frame_times, None) for _, tr in parts if tr is not None])
   except Exception:
-    stella_cabin, with_cabin = None, False
+    voice_cabin, with_cabin = None, False
   said = said or with_cabin
   cabin_parts: list = []
   # the time of day from GPS: a minute without a fix of its own takes one from its route's other minutes (same boot,
@@ -886,9 +886,9 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
       if track_audio is None:
         import numpy as np
         track_audio = np.zeros(int(n_out / FPS * AUDIO_RATE), np.float32)  # the stream is there: silence
-      if with_cabin and stella_cabin is not None:
+      if with_cabin and voice_cabin is not None:
         try:
-          cab = stella_cabin.cabin_track(cabin_parts, n_out / FPS, AUDIO_RATE)
+          cab = voice_cabin.cabin_track(cabin_parts, n_out / FPS, AUDIO_RATE)
           if cab is not None:
             n = min(len(cab), len(track_audio))
             track_audio[:n] = np.clip(track_audio[:n] + cab[:n] * 0.8, -1.0, 1.0)  # the cabin under the narrator

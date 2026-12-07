@@ -9,7 +9,7 @@ the LowRes minutes, sound included. The .raw files are deleted once their minute
 
 Which mic: a separate USB microphone. Never a recording camera's own: taking a webcam's sound starved its video (the
 cameras kept dropping), so the cameras' mics are left alone.
-While the car is on, micd owns the USB-C mic (it comes first there, for Stella and the logs), and a capture device
+While the car is on, micd owns the USB-C mic (it comes first there, for the assistant and the logs), and a capture device
 can't be opened twice: then the sound is taken from micd's raw audio (rawAudioData, 16 kHz, the same samples) into
 the same .raw files. arecord only runs while micd doesn't (sentry, the car off).
 In California, recording a conversation generally needs everyone's consent: tell passengers, or turn it off.
@@ -134,7 +134,7 @@ class Mic:
     self._micd_seen = -1e9
 
   def _micd_alive(self, now: float) -> bool:
-    """micd has the USB-C mic (Stella on, the car on) and its raw audio is arriving, or micd wants it and is waiting
+    """micd has the USB-C mic (the assistant on, the car on) and its raw audio is arriving, or micd wants it and is waiting
     for arecord to let go ('usb-wait'): then arecord stops and the sound comes from micd once it has the mic."""
     try:
       source = Path('/dev/shm/micd_source').read_text().strip()

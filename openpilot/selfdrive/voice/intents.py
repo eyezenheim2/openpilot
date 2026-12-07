@@ -1,11 +1,13 @@
-"""What Stella was asked: words heard -> one command, by keywords (STELLA_DESIGN.md, "How talking to Stella works").
+"""What the assistant was asked: words heard -> one command, by keywords (VOICE_DESIGN.md, "How talking to the assistant works").
 
 Filler words don't matter, word order doesn't matter much, synonyms count. When the words don't add up to exactly one
-command (nothing matches, or "on" and "off" both said) there's no command: Stella asks again.
+command (nothing matches, or "on" and "off" both said) there's no command: the assistant asks again.
 """
 from dataclasses import dataclass
 
-WAKE = "stella"
+DEFAULT_WAKE = ("hey", "comma")  # "Hey comma, ..."; people can pick their own (VoiceWakeWords, wake_words())
+WAKE_PARAM = "VoiceWakeWords"
+WAKE_MAX_WORDS = 3
 
 ON = {"on", "start", "enable", "enabled", "begin"}
 OFF = {"off", "stop", "disable", "disabled", "kill", "end"}
@@ -19,9 +21,9 @@ NUMBER_WORDS = {
 TENS = {20, 30, 40, 50, 60, 90}
 TIMER_UNITS = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "hour": 3600, "hours": 3600}
 
-# every word Stella listens for (the recognizer's grammar); anything else is heard as unknown
+# every word the assistant listens for (the recognizer's grammar); anything else is heard as unknown
 VOCABULARY = sorted({
-  WAKE, "hey", "okay", "please", "the", "a", "can", "you", "to", "is", "what", "whats", "what's", "it", "me", "this",
+  *DEFAULT_WAKE, "okay", "please", "the", "a", "can", "you", "to", "is", "what", "whats", "what's", "it", "me", "this",
   "my", "i'm", "im", "turn", "switch", "set", "change", "go", "back", "that's", "thats", "enough", "yes", "no", "yeah",
   "nope", "record", "recording", "mute", "status", "experimental", "mode", "chill", "follow", "closer", "tighter",
   "farther", "further", "more", "room", "give", "line", "assist", "rolling", "stops", "full", "match", "matching",
@@ -96,12 +98,12 @@ def parse_duration(tokens: list[str]) -> float | None:
 
 
 def parse(tokens: list[str]) -> Command | None:
-  """The command in the words heard after "Stella", or None."""
+  """The command in the words heard after "Hey comma", or None."""
   t = [w.lower().strip(".,?!") for w in tokens if w]
   w = set(t)
   sw = _switch(w)
 
-  # calibration: "reset calibration", "recalibrate" (Stella asks yes or no first)
+  # calibration: "reset calibration", "recalibrate" (the assistant asks yes or no first)
   if "recalibrate" in w or (w & {"calibration", "calibrate"} and w & {"reset", "redo"}):
     return Command("calib_reset")
 
@@ -204,7 +206,7 @@ def parse(tokens: list[str]) -> Command | None:
       return Command("battery_hide")
     return None
 
-  # Stella herself
+  # The assistant itself
   if "quiet" in w:
     return Command("voice_off")
   if "talk" in w or (("i'm" in w or "im" in w) and "back" in w):
@@ -218,9 +220,26 @@ def yes_no(tokens: list[str]) -> bool | None:
   return yes if yes != no else None
 
 
-def after_wake(tokens: list[str]) -> list[str] | None:
-  """The words after "Stella" (an empty list if she was only called), or None if she wasn't called."""
-  low = [x.lower().strip(".,?!") for x in tokens]
-  if WAKE not in low:
+def wake_words(text: str | None) -> tuple[str, ...] | None:
+  """The trigger words someone typed ("Hey Juniper", "computer"), cleaned up, or None if they won't work well:
+  letters only, 1-3 words, and enough to say that normal talk won't set it off (two words, or one of 6+ letters)."""
+  if not text:
     return None
-  return tokens[low.index(WAKE) + 1:]
+  words = tuple(w for w in "".join(c if c.isalpha() or c in " '" else " " for c in text.lower()).split() if w)
+  if not words or len(words) > WAKE_MAX_WORDS or any(len(w) < 2 for w in words):
+    return None
+  if len(words) == 1 and len(words[0]) < 6:
+    return None
+  return words
+
+
+def after_wake(tokens: list[str], wake: tuple[str, ...] = DEFAULT_WAKE) -> list[str] | None:
+  """The words after the trigger words (an empty list if it was only called), or None if it wasn't called. The words
+  must come in order, together: "comma" alone doesn't call "Hey comma". For "hey ...", "okay ..." works too."""
+  low = [x.lower().strip(".,?!") for x in tokens]
+  n = len(wake)
+  for i in range(len(low) - n + 1):
+    got = tuple(low[i:i + n])
+    if got == wake or (wake[0] == "hey" and got == ("okay",) + wake[1:]):
+      return tokens[i + n:]
+  return None

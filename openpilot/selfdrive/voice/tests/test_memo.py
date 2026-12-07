@@ -2,7 +2,7 @@ import wave
 
 import numpy as np
 
-from openpilot.selfdrive.stella.memo import MemoRecorder
+from openpilot.selfdrive.voice.memo import MemoRecorder
 
 BLOCK = 800  # 50 ms at 16 kHz, as micd sends
 

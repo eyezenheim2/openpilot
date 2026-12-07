@@ -24,7 +24,7 @@ def test_usb_card_seen_in_proc_asound_cards():
 
 
 def test_a_usb_speaker_is_not_a_mic():
-  """The USB speaker (playback only) on the hub made micd want a USB mic that wasn't there: "Stella: mic busy"."""
+  """The USB speaker (playback only) on the hub made micd want a USB mic that wasn't there: "comma: mic busy"."""
   cards = " 0 [sdm845tavilsndc]: sdm845-tavil-snd-card\n 3 [Device         ]: USB-Audio - USB Audio Device\n"
   assert not usb_card_present(cards, lambda card: False)
   assert usb_card_present(cards, lambda card: card == 3)  # a USB speaker with its own mic does count
@@ -39,16 +39,16 @@ def test_44k_blocks_come_out_at_16k_with_the_tone_kept():
   assert len(to_16k(np.zeros(800), SAMPLE_RATE)) == 800
 
 
-def test_stella_is_the_external_mic_and_the_built_in_one_is_off_by_default():
-  assert wanted_source(stella_on=True, builtin_on=False, usb_present=True) == 'usb'
-  assert wanted_source(stella_on=True, builtin_on=False, usb_present=False) is None  # no USB mic: nothing listens
-  assert wanted_source(stella_on=False, builtin_on=False, usb_present=True) is None  # Stella off: the USB mic left alone
-  assert wanted_source(stella_on=False, builtin_on=True, usb_present=True) == 'int'
-  assert wanted_source(stella_on=True, builtin_on=True, usb_present=False) == 'int'
+def test_voice_is_the_external_mic_and_the_built_in_one_is_off_by_default():
+  assert wanted_source(assistant_on=True, builtin_on=False, usb_present=True) == 'usb'
+  assert wanted_source(assistant_on=True, builtin_on=False, usb_present=False) is None  # no USB mic: nothing listens
+  assert wanted_source(assistant_on=False, builtin_on=False, usb_present=True) is None  # the assistant off: the USB mic left alone
+  assert wanted_source(assistant_on=False, builtin_on=True, usb_present=True) == 'int'
+  assert wanted_source(assistant_on=True, builtin_on=True, usb_present=False) == 'int'
 
 
 def test_the_usb_mics_files_opened_to_the_audio_group(tmp_path, monkeypatch):
-  """AGNOS leaves a USB card's /dev/snd files closed to us, so PortAudio didn't list the mic ("Stella: mic busy")."""
+  """AGNOS leaves a USB card's /dev/snd files closed to us, so PortAudio didn't list the mic ("comma: mic busy")."""
   for f in ("controlC3", "pcmC3D0p", "controlC4", "pcmC4D0c"):
     (tmp_path / f).touch()
   monkeypatch.setattr(micd.os, "access", lambda f, mode: False)  # as AGNOS leaves them (root can open anything)

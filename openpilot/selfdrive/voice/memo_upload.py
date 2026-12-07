@@ -1,15 +1,15 @@
-"""Stella's voice memos to Google Drive, only when asked: "Stella, send my memo to Google Drive" (the newest) or
-"Stella, upload all my memos" (every one not sent yet). They go into FOLDER at the top of the Drive the dashcam
+"""The assistant's voice memos to Google Drive, only when asked: "Hey comma, send my memo to Google Drive" (the newest) or
+"Hey comma, upload all my memos" (every one not sent yet). They go into FOLDER at the top of the Drive the dashcam
 uploads to (the same rclone and sign-in, selfdrive/dashcam/upload.py); rclone makes the folder the first time.
 The memos stay on the comma too; the ones sent are listed in SENT_FILE so "all" doesn't send them twice.
-The upload runs in the background (stellad keeps listening); poll() says when it's done.
+The upload runs in the background (voiced keeps listening); poll() says when it's done.
 """
 import subprocess
 import threading
 from pathlib import Path
 
 from openpilot.selfdrive.dashcam import upload
-from openpilot.selfdrive.stella.memo import MEMO_DIR
+from openpilot.selfdrive.voice.memo import MEMO_DIR
 
 FOLDER = 'Voice Memos'
 SENT_FILE = MEMO_DIR / 'sent.txt'

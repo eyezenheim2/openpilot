@@ -1,6 +1,6 @@
 import pytest
 
-from openpilot.selfdrive.stella.intents import Command, after_wake, parse, parse_number, yes_no
+from openpilot.selfdrive.voice.intents import Command, after_wake, parse, parse_number, yes_no
 
 
 def p(text):
@@ -57,9 +57,12 @@ def test_nonsense_or_conflicts_give_nothing():
 
 
 def test_wake_and_yes_no():
-  assert after_wake("hey Stella mic on".split()) == ["mic", "on"]
-  assert after_wake("Stella".split()) == []
+  assert after_wake("hey comma mic on".split()) == ["mic", "on"]
+  assert after_wake("Hey Comma".split()) == []
+  assert after_wake("okay comma record".split()) == ["record"]
   assert after_wake("mic on".split()) is None  # no wake word: nothing
+  assert after_wake("put a comma after it".split()) is None  # "comma" alone doesn't call it
+  assert after_wake("comma hey".split()) is None
   assert yes_no(["yes"]) is True and yes_no(["no"]) is False and yes_no(["yes", "no"]) is None
   assert parse_number(["nothing"]) is None
 
@@ -86,3 +89,21 @@ def test_timer_without_a_time_asks_again():
 ])
 def test_memo(text, name):
   assert p(text).name == name
+
+
+def test_trigger_words_people_type():
+  from openpilot.selfdrive.voice.intents import wake_words
+  assert wake_words("Hey Juniper") == ("hey", "juniper")
+  assert wake_words("  computer!! ") == ("computer",)
+  assert wake_words("okay car, please") == ("okay", "car", "please")
+  for bad in ("", None, "car", "a b", "one two three four", "123"):  # too short, too many words, no letters
+    assert wake_words(bad) is None, bad
+
+
+def test_custom_trigger_words_must_come_together():
+  wake = ("hey", "juniper")
+  assert after_wake("hey juniper chill mode".split(), wake) == ["chill", "mode"]
+  assert after_wake("okay juniper chill mode".split(), wake) == ["chill", "mode"]
+  assert after_wake("juniper chill mode".split(), wake) is None
+  assert after_wake("hey comma chill mode".split(), wake) is None  # the old one doesn't work any more
+  assert after_wake("computer record".split(), ("computer",)) == ["record"]

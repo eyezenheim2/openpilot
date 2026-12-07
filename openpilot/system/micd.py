@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The mic: sound level for openpilot, and the raw audio (16 kHz) for the logs and Stella.
+"""The mic: sound level for openpilot, and the raw audio (16 kHz) for the logs and the assistant.
 
-Stella is the external mic: with the Stella toggle on and the USB-C mic plugged in, micd uses it; otherwise the comma's
+The assistant is the external mic: with the Hey comma toggle on and the USB-C mic plugged in, micd uses it; otherwise the comma's
 built-in mic only if its own setting (BuiltinMic) is on, which it isn't by default; otherwise no mic at all. Toggles
 and plugging in or out switch over within a few seconds. Which one is in use: /dev/shm/micd_source ("usb" / "int" /
 "off", or "usb-wait": wanted but busy, so the dashcam's arecord lets go of it). A USB mic runs at its own rate (44.1 / 48 kHz) and is brought to 16 kHz here.
@@ -29,7 +29,7 @@ SOURCE_FILE = Path('/dev/shm/micd_source')
 CARDS = Path('/proc/asound/cards')
 CHECK_S = 3.0  # s between looks for the USB mic coming or going
 USB_RETRY_S = 10.0  # s before trying a busy USB mic again
-STELLA_PARAM = "StellaEnabled"  # Stella on: the USB-C (external) mic, when it's plugged in
+VOICE_PARAM = "VoiceEnabled"  # The assistant on: the USB-C (external) mic, when it's plugged in
 BUILTIN_PARAM = "BuiltinMic"  # the comma's built-in mic: off by default
 
 
@@ -39,7 +39,7 @@ CARD_RE = re.compile(r'^\s*(\d+)\s+\[[^\]]*\]:\s*(.*)$', re.M)
 def usb_card_present(cards: str, has_capture=None) -> bool:
   """A USB audio card in /proc/asound/cards that can record (no need to restart the audio library to look).
   A USB speaker is a USB card too, with playback only: it doesn't count, or micd waits forever for a mic that
-  isn't there ("Stella: mic busy")."""
+  isn't there ("comma: mic busy")."""
   has_capture = has_capture or _card_has_capture
   return any(USB_MIC_RE.search(name) and has_capture(int(n)) for n, name in CARD_RE.findall(cards))
 
@@ -50,7 +50,7 @@ DEV_SND = Path('/dev/snd')
 def fix_usb_mic_access(cards: str, dev_snd: Path = DEV_SND, has_capture=None, run=subprocess.run) -> list[str]:
   """Give the audio group read/write on the USB mics' device files when this user can't open them.
   On AGNOS 20.6 a USB card's /dev/snd files aren't open to the audio group, so PortAudio doesn't list the mic at all
-  ("no USB mic", "Stella: mic busy"). soundd does the same for the USB speaker's playback files only.
+  ("no USB mic", "comma: mic busy"). soundd does the same for the USB speaker's playback files only.
   Returns the files it changed."""
   has_capture = has_capture or _card_has_capture
   stuck = []
@@ -82,11 +82,11 @@ def pick_input(devices) -> tuple[int | None, float]:
   return None, float(SAMPLE_RATE)
 
 
-def wanted_source(stella_on: bool, builtin_on: bool, usb_present: bool) -> str | None:
-  """Which mic micd uses: Stella is the external (USB-C) mic, so with her on and it plugged in, that one; else the
+def wanted_source(assistant_on: bool, builtin_on: bool, usb_present: bool) -> str | None:
+  """Which mic micd uses: the assistant is the external (USB-C) mic, so with her on and it plugged in, that one; else the
   built-in one only if its setting is on (off by default); else none (nothing listens, no sound level for soundd:
   alerts stay at their volume floor)."""
-  if stella_on and usb_present:
+  if assistant_on and usb_present:
     return 'usb'
   if builtin_on:
     return 'int'
@@ -224,7 +224,7 @@ class Mic:
     params = Params()
 
     while True:
-      want = wanted_source(params.get_bool(STELLA_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
+      want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
       if want is None:  # neither mic is on: nothing listens
         _write_source('off')
         time.sleep(CHECK_S)
@@ -234,7 +234,7 @@ class Mic:
       except Exception as e:  # the USB mic busy (the dashcam's arecord letting go of it) or gone: try again shortly
         cloudlog.warning(f"micd: {want} mic didn't open: {e}")
         # 'usb-wait' tells the dashcam micd wants the USB-C mic, so its arecord lets go of it (a capture device opens
-        # only once: without this, an arecord started first, e.g. in sentry, kept the mic and Stella never heard anything)
+        # only once: without this, an arecord started first, e.g. in sentry, kept the mic and the assistant never heard anything)
         _write_source('usb-wait' if want == 'usb' else 'off')
         time.sleep(USB_RETRY_S if want == 'usb' else CHECK_S)
         continue
@@ -245,7 +245,7 @@ class Mic:
           self.update()
           if time.monotonic() - checked > CHECK_S:
             checked = time.monotonic()
-            now_want = wanted_source(params.get_bool(STELLA_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
+            now_want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
             if now_want != want:  # a toggle flipped, or the USB mic plugged in / pulled out: switch over
               cloudlog.event("micd: switching mic", to=now_want)
               break

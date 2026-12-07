@@ -1,7 +1,7 @@
-"""Stella's voice memos: "Stella, take a memo", then talk; it ends after 3 s of quiet once you've talked (or 2 minutes; nothing
+"""The assistant's voice memos: "Hey comma, take a memo", then talk; it ends after 3 s of quiet once you've talked (or 2 minutes; nothing
 saved if you haven't started within 8 s), and
-"Stella, play my memo" plays the last one back. One WAV each in /data/stella/memos (16 kHz mono, the USB-C mic),
-named by the time: memo_20261206_161012.wav. Nothing else is kept; "Stella, delete my memo" removes the last one.
+"Hey comma, play my memo" plays the last one back. One WAV each in /data/voice/memos (16 kHz mono, the USB-C mic),
+named by the time: memo_20261206_161012.wav. Nothing else is kept; "Hey comma, delete my memo" removes the last one.
 """
 import time
 import wave
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-MEMO_DIR = Path('/data/stella/memos')
+MEMO_DIR = Path('/data/voice/memos')
 RATE = 16000
 START_DELAY_S = 1.0  # her chime (and its echo in the cabin) plays first: not part of the memo
 QUIET_END_S = 3.0  # this long quiet after you've spoken ends the memo

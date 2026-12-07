@@ -1,15 +1,15 @@
-"""Stella on the driving screen (selfdrive/stella/STELLA_DESIGN.md), from the state stellad writes to /dev/shm/stella.json:
+"""The voice assistant ("Hey comma, …") on the driving screen (selfdrive/voice/VOICE_DESIGN.md), from the state voiced writes to /dev/shm/voice.json:
 
   REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
-  chip      "Stella USB" at the bottom left, just over the analog clock (clear of the speed), while she's on; it glows while she listens after her name, reads
-            "Stella: plug in the mic" without the USB-C mic, and "Stella: setup" until the recognizer is installed
+  chip      "Hey comma USB" bottom left, just over the analog clock, while on; it glows while listening after the trigger words, reads
+            "comma: plug in the mic" without the USB-C mic, and "comma: setup" until the recognizer is installed
   caption   her answer, at the bottom (her name in yellow), for a few seconds
   prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
   memo      a big pulsing "MEMO 0:12" at the top while she records a voice memo
-  timer     a big countdown at the top while Stella's timer runs ("Stella, set a timer for ten minutes")
+  timer     a big countdown at the top while its timer runs ("Hey comma, set a timer for ten minutes")
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
 
-The file is read at most five times a second; a state older than 2 s (stellad stopped) shows nothing.
+The file is read at most five times a second; a state older than 2 s (voiced stopped) shows nothing.
 """
 import json
 import math
@@ -21,7 +21,7 @@ from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
-STATE_PATH = '/dev/shm/stella.json'
+STATE_PATH = '/dev/shm/voice.json'
 READ_S = 0.2
 STALE_S = 2.0
 RED = rl.Color(255, 45, 45, 255)
@@ -45,7 +45,7 @@ def rec_time(since: float | None, now: float) -> str:
   return f"{s // 60}:{s % 60:02d}"
 
 
-class StellaOverlay(Widget):
+class VoiceOverlay(Widget):
   def __init__(self):
     super().__init__()
     self._state: dict = {}
@@ -109,7 +109,8 @@ class StellaOverlay(Widget):
     plugged = s.get("mic") == "usb"
     ready = s.get("ready") and plugged
     waiting = s.get("mic") == "usb-wait"  # plugged in, micd waiting for the mic to be free
-    label = "Stella" if ready else "Stella: setup" if plugged else "Stella: mic busy" if waiting else "Stella: plug in the mic"
+    wake = str(s.get("wake") or "hey comma").title()  # the trigger words in use (Settings -> Device), e.g. "Hey Comma"
+    label = wake if ready else "comma: setup" if plugged else "comma: mic busy" if waiting else "comma: plug in the mic"
     tag = "USB" if plugged else ""
     size, h = 22, 34
     w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
@@ -165,7 +166,7 @@ class StellaOverlay(Widget):
 
   def _caption(self, rect: rl.Rectangle, text: str) -> None:
     size, h = 24, 40
-    name = "Stella:  "
+    name = "comma:  "
     w = self._text_w(name, size) + self._text_w(text, size, FontWeight.SEMI_BOLD) + 36
     w = min(w, rect.width * 0.7)
     x, y = rect.x + (rect.width - w) / 2, rect.y + rect.height - h - 12

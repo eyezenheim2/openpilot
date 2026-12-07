@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Stella's narrator clips: every line she says (stellad.LINES), in all four narrator voices, so she answers out loud
+"""The assistant's narrator clips: every line she says (voiced.LINES), in all four narrator voices, so she answers out loud
 instead of with a chime. Run once on the comma while it's online (it fetches Piper and its LibriTTS voice, ~80 MB,
-into /data/stella/piper); clips already there are kept (--force remakes them):
+into /data/voice/piper); clips already there are kept (--force remakes them):
 
-  cd /data/openpilot && python3 -m openpilot.selfdrive.stella.make_clips
+  cd /data/openpilot && python3 -m openpilot.selfdrive.voice.make_clips
 
 The narrator's voices are Piper's LibriTTS voice (CC BY 4.0), one speaker each (narration_text.VOICES). The clips are
 made like the narrator's own: 22050 Hz mono 16-bit, the silence at either end trimmed, the same peak level.
@@ -18,11 +18,11 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.selfdrive.stella.stellad import LINES
+from openpilot.selfdrive.voice.voiced import LINES
 from openpilot.selfdrive.ui.narration_text import VOICES, clip_name
 
 NARRATION = Path(__file__).resolve().parents[1] / 'assets' / 'sounds' / 'narration'
-PIPER_DIR = Path('/data/stella/piper')
+PIPER_DIR = Path('/data/voice/piper')
 MODEL = 'en_US-libritts_r-medium.onnx'
 MODEL_URL = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/libritts_r/medium/'
 RATE = 22050
@@ -105,13 +105,15 @@ def todo(lines, voices, narration: Path, force: bool) -> list[tuple[str, str, Pa
 
 
 def main() -> None:
+  from openpilot.selfdrive.voice.voiced import move_old_root
+  move_old_root()  # /data/stella -> /data/voice, if voiced hasn't run since the rename
   ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   ap.add_argument('--force', action='store_true', help="remake clips that are already there")
   args = ap.parse_args()
 
   jobs = todo(LINES, VOICES, NARRATION, args.force)
   if not jobs:
-    print("all of Stella's clips are there")
+    print("all of the assistant's clips are there")
     return
   ensure_piper()
   from piper import PiperVoice
@@ -127,7 +129,7 @@ def main() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     write_wav(path, finish(x, rate))
     print(f"[{i}/{len(jobs)}] {vdir}/{path.name}  \"{line}\"")
-  print("done: Stella answers in the narrator's voice now (no reboot needed)")
+  print("done: the assistant answers in the narrator's voice now (no reboot needed)")
 
 
 if __name__ == '__main__':
