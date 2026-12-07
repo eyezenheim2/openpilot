@@ -281,6 +281,25 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 - **It finishes talking first.** The reset happens about 3 seconds after its answer, and only if you're still stopped
   and disengaged.
 
+### 🎯 Restore calibration (stopped and disengaged only)
+
+After a reset, puts back the **most recent finished calibration from your drive logs**, so you don't have to drive to
+relearn it. The same as **Settings → Device → restore calibration**. Only the camera calibration; the learned steering
+values relearn by themselves.
+
+| Say | It says |
+|---|---|
+| restore calibration · restore my calibration | "Restore the last calibration? Say yes or no." |
+| *(then)* yes | "Restoring calibration." then, a few seconds later, "Calibration restored." |
+| *(none finished in the logs)* | "No calibration to restore." |
+
+- Asks first, and only when **stopped and disengaged**, like the reset: *"Disengage to restore calibration."* /
+  *"Stop first to restore calibration."*
+- It looks through the drives still on the comma, newest first, and takes the last calibration of the newest one that
+  had finished (calibrated, 10+ blocks). The screen shows which (date, pitch, yaw).
+- Only right if the comma **hasn't been moved** since that drive. Moved or re-mounted: reset and let it relearn.
+- Over SSH: `cd /data/openpilot && python3 -m openpilot.selfdrive.locationd.restore_calibration`
+
 ---
 
 ## On screen

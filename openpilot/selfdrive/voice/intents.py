@@ -40,7 +40,7 @@ VOCABULARY = sorted({
   "ratio", "looser", "up", "down", "range", "fixed", "learned", "point",
   "timer", "for", "an", "half", "cancel", "how", "much", "time", "remaining", "and",
   "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
-  "reset", "calibration", "calibrate", "recalibrate", "send", "upload", "google", "drive", "all",
+  "reset", "calibration", "calibrate", "recalibrate", "restore", "send", "upload", "google", "drive", "all",
   "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
   "straight", "ahead", "speaker", "doing", "how's", "hows", "sentry",
   "live", "stream", "streaming", "youtube", "grid", "selfie", "forward", "view",
@@ -160,7 +160,10 @@ def parse(tokens: list[str]) -> Command | None:
       return Command("volume_down")
     return Command("volume_status")
 
-  # calibration: "reset calibration", "recalibrate" (the assistant asks yes or no first)
+  # calibration: "restore calibration" (the last finished one from the drive logs), "reset calibration", "recalibrate"
+  # (the assistant asks yes or no first)
+  if "restore" in w and w & {"calibration", "calibrate"}:
+    return Command("calib_restore")
   if "recalibrate" in w or (w & {"calibration", "calibrate"} and w & {"reset", "redo"}):
     return Command("calib_reset")
 
