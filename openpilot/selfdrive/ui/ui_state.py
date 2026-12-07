@@ -438,6 +438,8 @@ class Device(DeviceSP):
         min_brightness = DeviceSP.set_min_onroad_brightness(ui_state, min_brightness)
 
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [min_brightness, 100]))
+      if ui_state.home_active:  # at home (maybe on a power bank): never brighter than the home screen
+        clipped_brightness = min(clipped_brightness, self._offroad_brightness)
 
     brightness = self._brightness_filter.update(clipped_brightness)
 
