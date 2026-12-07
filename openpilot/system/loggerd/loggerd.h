@@ -100,7 +100,7 @@ public:
 // 0 road, 1 wide, 2 driver, 3 all; SelfieCam: the driver camera). The UI restarts the recorder when the view changes.
 // cam: 0 road, 1 wide, 2 driver. On a drive: road and wide always, the driver camera with RecordFront.
 // the mic's sound in the logs and on the qcamera: RecordAudio, or at home with sentry on (smart camera mode)
-inline bool record_audio() {
+inline bool audio_recorded() {
   Params params;
   return params.getBool("RecordAudio") || (params.getBool("HomeOnroadActive") && params.getBool("BlindspotCamSentry"));
 }
@@ -178,7 +178,7 @@ const EncoderInfo qcam_encoder_info = {
   .publish_name = "qNarrowRoadEncodeData",
   .filename = "qcamera.ts",
   .record = camera_recorded(0),
-  .include_audio = record_audio(),
+  .include_audio = audio_recorded(),
   .frame_width = 526,
   .frame_height = 330,
   .get_settings = [](int){return EncoderSettings::QcamEncoderSettings();},
