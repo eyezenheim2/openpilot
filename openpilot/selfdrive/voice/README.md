@@ -299,6 +299,7 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 |---|---|
 | Chip says **comma: setup** | Run the setup steps, then `voiced check`, then reboot. |
 | Chip says **plug in the mic** | Check the USB-C mic; with a hub, use a powered one. |
+| You have to say "Hey comma" loudly | The USB-C mic's own level is set to full when it's opened, and its sound is turned up 3x for listening. For more, SSH in: `echo -n 5 > /data/params/d/VoiceMicBoost` (1-8; too high makes road noise sound like words). |
 | It hears the trigger words but not the command | Speak a little slower, keep it short, and say the keywords from the tables. |
 | It answers with only a chime | Run `make_clips` once while online (again after an update that adds commands). |
 | The chip shows *Hey Comma*, not your trigger words | A word isn't in the speech model's dictionary, or it's too short: pick other words. |
