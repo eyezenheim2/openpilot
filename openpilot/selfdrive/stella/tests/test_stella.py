@@ -2,7 +2,7 @@ import json
 
 from openpilot.selfdrive.stella.cabin import CabinRecorder
 from openpilot.selfdrive.stella.intents import Command
-from openpilot.selfdrive.stella.stellad import CHIME, Stella, ratio_list
+from openpilot.selfdrive.stella.stellad import CHIME, LINES, Stella, ratio_list
 
 
 class FakeParams:
@@ -98,7 +98,8 @@ def test_steer_ratio_standstill_only_from_the_list(tmp_path):
   s.tick(1.0, {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3})
   s.hear("stella change steer ratio to sixteen point one".split(), 1.0)
   assert s.params.get_bool("FixedSteerRatioEnabled") and s.params.get("FixedSteerRatio") == 16.1
-  assert s.params.get("FixedSteerRatioBase") == 15.3 and said[-1] == [CHIME, "16", "point", "1"]
+  assert s.params.get("FixedSteerRatioBase") == 15.3 and said[-1] == ["Steer ratio", "16", "point", "1"]
+  assert s.state(1.1)["prompt"] == {"text": "Steer ratio 16.1", "state": "done", "left": 0.0}  # big, as the offset
   s.hear("stella steer ratio twenty three".split(), 2.0)  # 125% of 15.3 is 19.1
   assert s.params.get("FixedSteerRatio") == 16.1 and "isn't in range" in s.state(2.0)["caption"]
   s.hear("stella steering tighter".split(), 3.0)
@@ -153,3 +154,36 @@ def test_cabin_chunks_land_at_their_frames_in_the_video(tmp_path):
   assert abs(loud[0] / 24000 - (100 / 20 + 1.0)) < 0.1 and abs(loud[-1] / 24000 - (100 / 20 + 3.0)) < 0.1
   # the same log times from another boot (time of day far off): left out
   assert cabin_track([(0, frames, 1_000_100 - 501.0 + 86400)], 70.0, 24000, d) is None
+
+
+def test_every_reply_is_a_narrator_clip(tmp_path):
+  """Everything she says is one of LINES (make_clips.py makes those) or a number / "point" clip the narrator has."""
+  s, said = _stella(tmp_path, LongitudinalPersonality=1, CameraOffset=0.03)
+  car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3}
+  s.tick(0.0, car)
+  t = 0.0
+  for text in ["record", "stop recording", "mic on", "mic off", "is the mic on", "experimental mode on", "chill mode",
+               "follow closer", "follow closer", "back off", "back off", "stop line assist on", "rolling stops off",
+               "match fairy tale on", "green light alert on", "lead car alert off", "show the battery", "be quiet",
+               "talk to me", "what's the offset", "the weather", "steer ratio", "steer ratio range",
+               "fixed steer ratio on", "change steer ratio to sixteen point one", "steer ratio twenty three",
+               "steering tighter", "learned steer ratio", "move left"]:
+    t += 10.0
+    s.hear(["stella"] + text.split(), t)
+    s.tick(t + 6.0, car)  # the offset prompt times out: "No change"
+  s.hear("stella move right".split(), t + 20.0)
+  s.tick(t + 20.5, dict(car, steering_pressed=True))
+  for parts in said:
+    for x in parts:
+      assert x == CHIME or x.isdigit() or x == "point" or x in LINES, (x, parts)
+
+
+def test_steer_ratio_and_offset_status_shown_big(tmp_path):
+  s, said = _stella(tmp_path, CameraOffset=-0.02)
+  s.tick(0.0, {"v_ego": 5.0, "steering_pressed": False, "learned_ratio": 15.3})
+  s.hear("stella show steer ratio".split(), 0.0)
+  assert s.state(0.1)["prompt"]["text"] == "Steer ratio 15.3 (learned)"
+  s.hear("stella show camera offset".split(), 10.0)
+  assert s.state(10.1)["prompt"]["text"] == "Camera offset: 2 centimeters right"
+  s.hear("stella steering looser".split(), 20.0)  # moving: refused, shown grey
+  assert s.state(20.1)["prompt"] == {"text": "Steer ratio: stop first", "state": "none", "left": 0.0}

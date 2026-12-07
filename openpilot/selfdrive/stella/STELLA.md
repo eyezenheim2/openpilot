@@ -13,15 +13,21 @@ curl -LO https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip && 
 cd /data/openpilot && python3 -m openpilot.selfdrive.stella.stellad check
 ```
 `check` says whether the model is there and whether it knows all of Stella's words (her name included). Then reboot.
+(No `unzip` on the comma? `python3 -m zipfile -e vosk-model-small-en-us-0.15.zip .` does the same.)
+
+Her voice (once, online): `cd /data/openpilot && python3 -m openpilot.selfdrive.stella.make_clips` makes a narrator
+clip of every line she says, in all four voices (Piper's LibriTTS voice, fetched into /data/stella/piper). Until then
+she answers with a chime and her caption.
 Until the setup is done her chip reads **"Stella: setup"** and nothing listens.
 
 ## What version 1 does and doesn't do yet
 - **Does:** everything in sections 3–5 except the "maybe later" ones; the chip (USB / INT), her captions, the big REC with
   its timer, the hold-the-wheel prompt with its countdown, the recording warning once, the Stella toggle (Settings →
   Device, and sunnylink), the cabin's sound in the overlay videos, and micd on Stella's USB-C mic (the built-in mic off by default).
-- **Her voice:** lines that have narrator clips are spoken ("Experimental mode on.", "Chill mode.", "Closer follow.",
-  "Farther follow.", steer ratio numbers like "16 point 1"); the others are a chime plus her caption on screen, until
-  the clip maker makes the new lines (section 7).
+- **Her voice:** every reply is a narrator line (stellad.LINES, plus the narrator's number clips); `make_clips.py`
+  makes the missing ones on the comma (section 7). A line still without its clip is a chime, the numbers, and her caption.
+- **The big box:** steer ratio results (status, range, a new value, refusals) and the camera offset's status show in
+  the same big box as the camera offset's result: green for a value or a change, grey when refused.
 - **Not yet:** voice A–D, "how's the drive?", debug and camera-view commands, the small REC dot on the home screen.
 - **The dashcam's mic:** with the car on, micd has the USB-C mic, so the front camera's videos take their sound from
   micd (the same samples) instead of their own `arecord`; with the car off (sentry) `arecord` as before.
@@ -238,16 +244,12 @@ Every change shows its **final value** on the driving screen, in the same bar as
 
 ---
 
-## 7. Narrator lines needed
+## 7. Narrator lines (done)
 
-The narrator's lines are pre-made clips in four voices (A–D). New lines (mic on/off, the offset and steer ratio
-replies, "Hands on the wheel", "One at a time", "No change", "Sorry, say that again?") need new clips. The clip maker
-(`tools/narration/make_voices.py`) isn't in the repo, so either:
-- **A.** run the clip maker where it lives and add the new lines, or
-- **B.** use the existing chime plus the on-screen caption for lines that don't have a clip yet.
-
-Existing clips that already fit: "Experimental mode on/off", "Chill mode", "Closer follow", "Farther follow", the
-numbers, the letters, "zero".
+Every line Stella says is in `stellad.LINES`; numbers and "point" come from the narrator's existing clips.
+`make_clips.py` (run on the comma, online) makes each missing line in all four voices with Piper's LibriTTS voice, the
+same speakers as the narrator (narration_text.VOICES), 22050 Hz mono, ends trimmed, the narrator's peak level.
+Clips already there are kept; `--force` remakes them. New lines: add them to LINES and run it again.
 
 ---
 
