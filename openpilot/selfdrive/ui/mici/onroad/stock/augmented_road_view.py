@@ -1,3 +1,5 @@
+import math
+import time
 import numpy as np
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -20,6 +22,7 @@ from openpilot.selfdrive.ui.mici.onroad.stock.confidence_ball import ConfidenceB
 from openpilot.selfdrive.ui.mici.onroad.stock.cameraview import CameraView
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import BounceFilter, FirstOrderFilter
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -206,6 +209,7 @@ class AugmentedRoadView(CameraView):
                                           alignment=TextAlignment.LEFT)
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
+    self._webcam_since: float | None = None  # webcam mode: when the REC started
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -247,6 +251,11 @@ class AugmentedRoadView(CameraView):
 
     # Update calibration before rendering
     self._update_calibration()
+
+    if ui_state.webcam_mode:  # at home: just the road camera, full screen, and REC
+      self._render_webcam()
+      return
+    self._webcam_since = None
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
@@ -323,6 +332,29 @@ class AugmentedRoadView(CameraView):
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
 
     self._bookmark_icon.render(self.rect)
+
+  def _render_webcam(self) -> None:
+    """Webcam mode (WebcamMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the
+    time recorded (loggerd records the camera as on a drive)."""
+    now = time.monotonic()
+    if self._webcam_since is None:
+      self._webcam_since = now
+    self._content_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width, self.rect.height)
+    rl.begin_scissor_mode(int(self.rect.x), int(self.rect.y), int(self.rect.width), int(self.rect.height))
+    super()._render(self._content_rect)
+    rl.end_scissor_mode()
+    s = int(now - self._webcam_since)
+    elapsed = f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+    font = gui_app.font(FontWeight.BOLD)
+    size = 26
+    tw = measure_text_cached(font, "REC " + elapsed, size, 0).x
+    box = rl.Rectangle(self.rect.x + 14, self.rect.y + 14, 22 + 12 + tw + 18, 40)
+    rl.draw_rectangle_rounded(box, 1.0, 16, rl.Color(0, 0, 0, 170))
+    pulse = 0.5 + 0.5 * math.sin(now * 2 * math.pi * 0.8)
+    cx, cy = box.x + 22, box.y + box.height / 2
+    rl.draw_circle(int(cx), int(cy), 10 + 4 * pulse, rl.Color(255, 40, 40, int(60 * pulse)))
+    rl.draw_circle(int(cx), int(cy), 9, rl.Color(255, 40, 40, 255))
+    rl.draw_text_ex(font, "REC " + elapsed, rl.Vector2(cx + 18, cy - size / 2), size, 0, rl.WHITE)
 
   def _render_offroad_text(self, rect: rl.Rectangle):
     rect = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16)
