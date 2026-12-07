@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl, BigMultiParamToggle
 
 SMART_CAMERA_VIEWS = ("road", "wide", "driver", "all")  # SmartCameraView: 0, 1, 2, 3
+GO_LIVE_LAYOUTS = ("forward", "grid", "selfie")  # GoLiveLayout: 0, 1, 2 (selfdrive/dashcam/go_live.py)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
 from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, WAKE_PARAM, wake_words
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraDialog
@@ -239,9 +240,18 @@ class DeviceLayoutMici(NavScroller):
                                                   "format h264, then Start Virtual Camera for Zoom etc. The built-in mic " +
                                                   "streams too (mic.wav, same address). Anyone on the same " +
                                                   "Wi-Fi can open it while it's on. Never applies in the car.")
+    youtube_live = BigParamControl("youtube live", "GoLive",
+                                   description="Streams the cameras and mic straight to your YouTube channel, for walking " +
+                                               "around or parked, with the comma unplugged from the car (power bank, phone " +
+                                               "hotspot). Never on a drive. Needs your stream key (YouTube Studio: Go live, " +
+                                               "Stream), set once over SSH. About 1.1 GB of data an hour. The red light " +
+                                               "shows LIVE. Off after a reboot. Or say \"hey comma, go live\".")
+    self._live_picture = BigMultiParamToggle("live picture", "GoLiveLayout", list(GO_LIVE_LAYOUTS),
+                                             description="What YouTube viewers see: forward (the road camera, you in the " +
+                                                         "corner), grid (every camera, the USB ones too) or selfie (just you).")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
-                           ("SelfieCam", selfie_cam), ("WifiWebcam", wifi_webcam))
+                           ("SelfieCam", selfie_cam), ("WifiWebcam", wifi_webcam), ("GoLive", youtube_live))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -273,6 +283,8 @@ class DeviceLayoutMici(NavScroller):
       self._smart_camera_view,
       selfie_cam,
       wifi_webcam,
+      youtube_live,
+      self._live_picture,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,
@@ -296,6 +308,9 @@ class DeviceLayoutMici(NavScroller):
     view = int(ui_state.params.get("SmartCameraView", return_default=True) or 0)
     if 0 <= view < len(SMART_CAMERA_VIEWS):
       self._smart_camera_view.set_value(SMART_CAMERA_VIEWS[view])
+    layout = int(ui_state.params.get("GoLiveLayout", return_default=True) or 0)
+    if 0 <= layout < len(GO_LIVE_LAYOUTS):
+      self._live_picture.set_value(GO_LIVE_LAYOUTS[layout])
 
   def _update_state(self):
     super()._update_state()
