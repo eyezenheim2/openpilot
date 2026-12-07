@@ -38,7 +38,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.dashcam import audio, storage
+from openpilot.selfdrive.dashcam import audio, sentry_rec, storage
 from openpilot.selfdrive.dashcam.avi import read_avi
 
 INTERNAL_ROOT = storage.INTERNAL_DIR  # /data/media/0/dashcam
@@ -420,6 +420,8 @@ def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]
   out: dict[str, list[tuple[int, Path]]] = {}
   for d in realdata.iterdir() if realdata.is_dir() else []:
     route, _, n = d.name.rpartition('--')
+    if sentry_rec.is_sentry_folder(d):
+      continue  # a home sentry minute (its qcamera.ts is the three cameras for connect), not a drive
     q = d / 'qcamera_plain.ts'
     if not q.is_file():
       q = d / 'qcamera.ts'
