@@ -102,44 +102,22 @@ def test_nothing_to_recover(tmp_path):
   assert pr.recover(tmp_path / "none.bin") is None and pr.active() is None
 
 
-def test_choices_and_restoring_a_car_by_hand(tmp_path):
-  params = P(CalibrationParams=b"accord-cal")
+def test_restore_by_hand_prefers_the_saved_car(tmp_path):
+  from types import SimpleNamespace
+  acc = cp.car_key(ACCORD, "HONDA_ACCORD_11G")
+  params = P(CalibrationParams=cal_bytes())
   pr = cp.Profiles(params, tmp_path)
-  acc, civ = cp.car_key(ACCORD, "HONDA_ACCORD_11G"), cp.car_key(CIVIC, "HONDA_CIVIC_2022")
   pr.switch(acc)
   pr.save(acc, "Honda Accord 11G …000001", ACCORD)
-  pr.switch(civ)
-  params.put("CalibrationParams", b"civic-cal")
-  pr.save(civ, "Honda Civic 2022 …000002", CIVIC)
-  assert [label for label, _ in pr.choices()] == ["Honda Civic 2022 …000002", "Honda Accord 11G …000001"]  # newest first
-  assert pr.restore_car(acc) > 0 and params.get("CalibrationParams") == b"accord-cal" and pr.active() == acc
-  assert pr.restore_car("vin_NOTSAVED") == 0
-
-
-def test_onto_the_card_as_soon_as_its_in(tmp_path, monkeypatch):
-  import os
-  from pathlib import Path
-  card = tmp_path / "card"
-  card.mkdir()
-  sd = card / "car_profiles.bin"
-  mounted = {"yes": False}
-  real_is_mount = Path.is_mount
-  monkeypatch.setattr(Path, "is_mount", lambda self: mounted["yes"] if self == card else real_is_mount(self))
-  params = P(CalibrationParams=b"accord-cal")
-  pr = cp.Profiles(params, tmp_path / "data")
-  acc = cp.car_key(ACCORD, "HONDA_ACCORD_11G")
-  pr.switch(acc)
-  pr.save(acc, "Accord", ACCORD)
-  sd.unlink(missing_ok=True)
-  assert pr.sync_sd(sd) is None and not sd.exists()  # no card: nothing
-  mounted["yes"] = True
-  assert pr.sync_sd(sd) == "copied to the sd card" and sd.exists()  # the card goes in: copied
-  assert pr.sync_sd(sd) is None  # already up to date
-  os.utime(sd, (1, 1))  # an older copy on the card
-  assert pr.sync_sd(sd) == "copied to the sd card"
-  # a reset: no cars on the comma, the card's copy comes back right away
-  pr2 = cp.Profiles(P(), tmp_path / "data-reset")
-  assert pr2.sync_sd(sd) == "recovered from the sd card" and pr2.cars()[0]["key"] == acc
+  logs = lambda car: SimpleNamespace(event_bytes=b"from-logs", summary=lambda: "Dec 7: pitch 4.3°")  # noqa: E731
+  assert pr.pick_restore(acc, logs=logs) == ("saved car", acc)  # its saved, finished one first
+  params.d.pop("CalibrationParams")
+  params.put_bool("CalibrationRelearn", True)
+  desc = pr.apply_restore(pr.pick_restore(acc, logs=logs))
+  assert "Honda Accord" in desc and params.get("CalibrationParams") == cal_bytes()
+  assert params.get_bool("CalibrationRelearn") is False  # put back on purpose
+  assert pr.pick_restore("vin_UNSAVED", logs=logs)[0] == "drive logs"  # no saved car: its logs
+  assert pr.pick_restore("vin_UNSAVED", logs=lambda car: None) is None
 
 
 def cal_bytes(done=True):

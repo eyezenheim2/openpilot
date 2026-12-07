@@ -230,6 +230,31 @@ class Profiles:
         self.params.remove(k)
     return n
 
+  def pick_restore(self, key: str | None, logs=None):
+    """What restoring car `key`'s calibration would put back: ("saved car", key) when its saved one is finished, else
+    ("drive logs", Found) from this car's drive logs (restore_calibration.py), else None. Reads only."""
+    if key:
+      f = self.root / key / "CalibrationParams.bin"
+      if f.exists() and calibrated(f.read_bytes()):
+        return ("saved car", key)
+    if logs is None:
+      from openpilot.selfdrive.locationd.restore_calibration import find_last_calibration as logs
+    found = logs(car=key)
+    return ("drive logs", found) if found is not None else None
+
+  def apply_restore(self, choice) -> str:
+    """Puts pick_restore()'s choice in. Returns a short description for the screen."""
+    src, what = choice
+    if src == "saved car":
+      self.load(what)
+      info = next((c for c in self.cars() if c['key'] == what), {})
+      desc = f"{info.get('label', 'this car')}: its saved calibration"
+    else:
+      self.params.put("CalibrationParams", what.event_bytes)
+      desc = what.summary() if hasattr(what, "summary") else "from the drive logs"
+    self.params.put_bool("CalibrationRelearn", False)  # put back on purpose: auto restore may act again
+    return desc
+
   def auto_restore(self, key: str, logs=None) -> str | None:
     """Auto restore calibration, for car `key` at a drive's start: when it's on, not relearning after a reset, and the
     comma has no finished calibration: the car's saved one (if finished), else from this car's drive logs. Returns where
@@ -237,35 +262,11 @@ class Profiles:
     p = self.params
     if not p.get_bool("AutoRestoreCalibration") or p.get_bool("CalibrationRelearn") or calibrated(p.get("CalibrationParams")):
       return None
-    f = self.root / key / "CalibrationParams.bin"
-    if f.exists() and calibrated(f.read_bytes()):
-      self.load(key)
-      return "saved car"
-    if logs is None:
-      from openpilot.selfdrive.locationd.restore_calibration import find_last_calibration as logs
-    found = logs(car=key)
-    if found is not None:
-      p.put("CalibrationParams", found.event_bytes)
-      return "drive logs"
-    return None
-
-  def restore_car(self, key: str) -> int:
-    """By hand (Settings > Device > restore from): this car's values in now, whatever car this is. Until the next drive's
-    start, which goes by the car again; meanwhile car_profilesd stops saving (they aren't its car's any more)."""
-    if not (self.root / key).is_dir():
-      return 0
-    n = self.load(key)
-    self._set_active(key)
-    return n
-
-  def choices(self) -> list[tuple[str, str]]:
-    """(label, key) of each saved car for a menu, most recently driven first; same labels told apart."""
-    out, seen = [], {}
-    for info in self.cars():
-      label = info['label']
-      seen[label] = seen.get(label, 0) + 1
-      out.append((label if seen[label] == 1 else f"{label} ({seen[label]})", info['key']))
-    return out
+    choice = self.pick_restore(key, logs)
+    if choice is None:
+      return None
+    self.apply_restore(choice)
+    return choice[0]
 
   def switch(self, key: str) -> bool:
     """At the start of a drive in car `key`: put its values in if it isn't the car they're from. True if they changed
@@ -347,7 +348,7 @@ def main() -> None:
     if time.monotonic() >= next_save:
       next_save = time.monotonic() + SAVE_S
       if profiles.active() != key:
-        continue  # another car's restored by hand (restore from): don't save its values as this car's
+        continue  # not this car's values any more: don't save them as this car's
       if params.get_bool("CalibrationRelearn") and calibrated(params.get("CalibrationParams")):
         params.put_bool("CalibrationRelearn", False)  # relearned after a reset: auto restore may act again
       try:

@@ -10,11 +10,10 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.ui.mici.layouts.settings.device.prime import PrimeScroller
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl, BigMultiParamToggle, BigMultiToggle
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl, BigMultiParamToggle
 
 SMART_CAMERA_VIEWS = ("road", "wide", "driver", "all")  # SmartCameraView: 0, 1, 2, 3
-GO_LIVE_LAYOUTS = ("forward", "grid", "selfie")
-RESTORE_FROM_LOGS = "drive logs"  # GoLiveLayout: 0, 1, 2 (selfdrive/dashcam/go_live.py)
+GO_LIVE_LAYOUTS = ("forward", "grid", "selfie")  # GoLiveLayout: 0, 1, 2 (selfdrive/dashcam/go_live.py)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
 from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, WAKE_PARAM, wake_words
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraDialog
@@ -183,43 +182,31 @@ class DeviceLayoutMici(NavScroller):
                                                      "a reset or a wipe), its own comes back by itself: its saved car " +
                                                      "profile, else its drive logs. Pressing reset calibration still " +
                                                      "relearns: it waits until that car has calibrated again.")
-    self._restore_cars: dict[str, str] = {}  # label -> car key (car_profiles), refreshed when Settings opens
-    self._restore_from = BigMultiToggle("restore from", [RESTORE_FROM_LOGS],
-                                        description="What restore calibration puts back: drive logs (the newest finished " +
-                                                    "calibration in the car you're in) or one of your saved cars (added " +
-                                                    "automatically as you drive them). Tap to choose.")
-
     def restore_calibration_callback():
-      choice = self._restore_from.value
-      if choice != RESTORE_FROM_LOGS:  # a saved car's own values (car_profiles.py)
-        try:
-          from openpilot.selfdrive.locationd.car_profiles import Profiles
-          n = Profiles(ui_state.params).restore_car(self._restore_cars.get(choice, ""))
-          if n:
-            ui_state.params.put_bool("OnroadCycleRequested", True)
-          restore_calibration_btn.set_value(f"{choice}: restored" if n else f"{choice}: nothing saved")
-        except Exception:
-          restore_calibration_btn.set_value("couldn't restore")
-        return
-
-      # the newest finished calibration from the drive logs (restore_calibration.py), in the background: it reads logs
+      # the car you're in (car_profiles.py): its saved calibration, else its drive logs; in the background (logs are slow)
       def run():
         try:
-          from openpilot.selfdrive.locationd.restore_calibration import restore
-          found = restore(ui_state.params)
-          restore_calibration_btn.set_value(found.summary() if found else "none in the drive logs")
+          from openpilot.selfdrive.locationd.car_profiles import Profiles
+          pr = Profiles(ui_state.params)
+          choice = pr.pick_restore(pr.active())
+          if choice is None:
+            restore_calibration_btn.set_value("nothing saved for this car yet")
+            return
+          desc = pr.apply_restore(choice)
+          ui_state.params.put_bool("OnroadCycleRequested", True)
+          restore_calibration_btn.set_value(f"restored: {desc}")
         except Exception:
-          restore_calibration_btn.set_value("couldn't read the drive logs")
+          restore_calibration_btn.set_value("couldn't restore")
       restore_calibration_btn.set_value("looking...")
       threading.Thread(target=run, name="restore_calibration", daemon=True).start()
 
     restore_calibration_btn = EngagedConfirmationButton("restore calibration", "restore",
                                                         gui_app.texture("icons_mici/settings/device/lkas.png", 122, 64),
                                                         restore_calibration_callback,
-                                                        description="Puts back a calibration, so you don't have to drive " +
-                                                                    "to relearn it: from your drive logs or a saved car " +
-                                                                    "(restore from, above). Only if the comma sits as it did " +
-                                                                    "in that car. Or say \"hey comma, restore calibration\".")
+                                                        description="Puts back the calibration of the car you're in: its " +
+                                                                    "saved one, else its drive logs. Usually automatic " +
+                                                                    "(auto restore calibration, above); this is by hand. Or " +
+                                                                    "say \"hey comma, restore calibration\".")
 
     reboot_btn = EngagedConfirmationCircleButton("reboot", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70),
                                                  reboot_callback, exit_on_confirm=False)
@@ -348,7 +335,6 @@ class DeviceLayoutMici(NavScroller):
       regulatory_btn,
       reset_calibration_btn,
       self._auto_restore,
-      self._restore_from,
       restore_calibration_btn,
       reboot_btn,
       self._power_off_btn,
@@ -371,19 +357,7 @@ class DeviceLayoutMici(NavScroller):
     layout = int(ui_state.params.get("GoLiveLayout", return_default=True) or 0)
     if 0 <= layout < len(GO_LIVE_LAYOUTS):
       self._live_picture.set_value(GO_LIVE_LAYOUTS[layout])
-    self._refresh_restore_cars()
 
-  def _refresh_restore_cars(self):
-    """restore from: drive logs + every saved car (car_profiles.py), so new cars show up by themselves."""
-    try:
-      from openpilot.selfdrive.locationd.car_profiles import Profiles
-      choices = Profiles(ui_state.params).choices()
-    except Exception:
-      choices = []
-    self._restore_cars = dict(choices)
-    current = self._restore_from.value
-    self._restore_from._options = [RESTORE_FROM_LOGS] + [label for label, _ in choices]
-    self._restore_from.set_value(current if current in self._restore_from._options else RESTORE_FROM_LOGS)
 
   def _update_state(self):
     super()._update_state()

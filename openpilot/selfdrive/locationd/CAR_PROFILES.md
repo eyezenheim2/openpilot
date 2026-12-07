@@ -40,7 +40,8 @@ then openpilot restarts once (a few seconds, stopped and disengaged) and you're 
 **Reset calibration still means relearn.** Pressing it (Settings, or "Hey comma, reset calibration") tells auto restore
 to stay out of it: the car relearns by driving, and auto restore is back on duty once it has calibrated again.
 
-Off (default): nothing restores by itself; **restore calibration** (button or voice) still does it by hand.
+Off (default): nothing restores by itself; **restore calibration** (Settings → Device, or "Hey comma, restore
+calibration") does it by hand, the same way: the car you're in, its saved calibration first, else its drive logs.
 
 ## After a reset (reflash, reinstall)
 
@@ -73,11 +74,6 @@ cd /data/openpilot && python3 -m openpilot.selfdrive.locationd.car_profiles list
 ```
 
 `*` is the car the comma is set up for now. Saved under `/data/car_profiles/`.
-
-## With restore calibration
-
-**Restore calibration** (Settings → Device, or "Hey comma, restore calibration") only looks at drives in the **car
-you're in now**, so it never puts back another car's calibration.
 
 ## Notes
 
