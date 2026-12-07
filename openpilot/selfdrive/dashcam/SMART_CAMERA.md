@@ -72,6 +72,9 @@ The view you're on is remembered for next time. **Swipe** to get back to the hom
 - Selfie recordings are **one continuous MP4** each, in `/data/media/0/selfie`.
 - **comma connect's live view** (the camera button by the battery) works in smart camera mode and *onroad at home*
   too, not just with the comma offroad. It's still blocked on a real drive (car ignition on).
+  At home, **ROAD** shows **every camera at once**: road, wide, driver and each recording USB camera, 1052 × 660 at
+  10 fps (made on the comma, about a third of a core while you watch). **CABIN** is the driver camera as before. On a
+  real drive both are comma's own.
 
 ### The selfie record button
 

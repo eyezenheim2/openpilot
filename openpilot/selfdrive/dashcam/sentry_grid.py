@@ -160,12 +160,12 @@ CONNECT_GAP = 2
 CONNECT_LABEL = 11  # px: the AVI's labels come out this size in the comma cameras' squares too
 
 
-def connect_layout(n: int) -> tuple[int, int, int, int]:
-  """n squares in the 526 x 330 video: (columns, rows, square width, square height), even sizes."""
+def connect_layout(n: int, width: int = QCAM_W, height: int = QCAM_H) -> tuple[int, int, int, int]:
+  """n squares in a width x height video (526 x 330: connect's): (columns, rows, square width, square height), even."""
   cols = 2 if n <= 4 else max(3, math.ceil(n / 2))
   rows = 2 if n > 1 else 1
-  w = (QCAM_W - CONNECT_GAP * (cols - 1)) // cols // 2 * 2
-  h = (QCAM_H - CONNECT_GAP * (rows - 1)) // rows // 2 * 2
+  w = (width - CONNECT_GAP * (cols - 1)) // cols // 2 * 2
+  h = (height - CONNECT_GAP * (rows - 1)) // rows // 2 * 2
   return cols, rows, w, h
 
 
@@ -181,20 +181,24 @@ C_VIDEO = ((np.arange(256) - 128) * 224 / 255 + 128).round().astype(np.uint8)
 
 
 class ConnectGrid:
-  """comma connect's picture: the comma cameras' squares out of the AVI's Grid, and each USB camera's newest JPEG."""
-  def __init__(self):
-    self.y = np.full((QCAM_H, QCAM_W), BLACK_Y, np.uint8)
-    self.u = np.full((QCAM_H // 2, QCAM_W // 2), GREY_C, np.uint8)
-    self.v = np.full((QCAM_H // 2, QCAM_W // 2), GREY_C, np.uint8)
+  """comma connect's picture: the comma cameras' squares out of the AVI's Grid, and each USB camera's newest JPEG.
+  526 x 330 for the uploaded minutes; the live view (live_grid.py) uses it at the AVI's 1052 x 660."""
+  def __init__(self, width: int = QCAM_W, height: int = QCAM_H):
+    self.width, self.height = width, height
+    self.label_px = max(CONNECT_LABEL, round(CONNECT_LABEL * height / QCAM_H))
+    self.y = np.full((height, width), BLACK_Y, np.uint8)
+    self.u = np.full((height // 2, width // 2), GREY_C, np.uint8)
+    self.v = np.full((height // 2, width // 2), GREY_C, np.uint8)
     self.usb: dict[str, tuple[int, np.ndarray, np.ndarray, np.ndarray]] = {}  # name -> (mtime_ns, Y, U, V) at size
     self.usb_size = (0, 0)
     self.labels: dict[str, np.ndarray] = {}
 
   def _label(self, text: str) -> np.ndarray:
     if text not in self.labels:
-      m = _text_mask(70, 18, [(text, CONNECT_LABEL, 5, 3)])
+      lw, lh = self.label_px * 7, round(self.label_px * 1.7)
+      m = _text_mask(lw, lh, [(text, self.label_px, 5, 3)])
       used = np.nonzero(m.any(axis=0))[0]
-      self.labels[text] = m[:, :min(70, int(used[-1]) + 5 if len(used) else 70)]
+      self.labels[text] = m[:, :min(lw, int(used[-1]) + 5 if len(used) else lw)]
     return self.labels[text]
 
   def _usb_frame(self, name: str, path: Path, mtime_ns: int, w: int, h: int):
@@ -232,10 +236,10 @@ class ConnectGrid:
       r[mm == 1] = SHADOW_Y
 
   def compose(self, grid: 'Grid', usb: list[tuple[str, Path, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The frame (Y, U, V planes, 526 x 330): the three comma cameras, then usb (usb_share.fresh())."""
+    """The frame (Y, U, V planes, width x height): the three comma cameras, then usb (usb_share.fresh())."""
     from openpilot.selfdrive.dashcam import usb_share
     n = 3 + len(usb)
-    cols, rows, w, h = connect_layout(n + 1 if n % 2 else n)  # an odd count leaves a square: the clock
+    cols, rows, w, h = connect_layout(n + 1 if n % 2 else n, self.width, self.height)  # odd: a square for the clock
     if self.usb_size != (w, h):
       self.usb = {}
     self.usb_size = (w, h)
