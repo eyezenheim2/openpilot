@@ -34,12 +34,38 @@ def test_layouts():
 
 
 def test_audio_keeps_up_with_silence():
-  class St(G.Streamer):
-    def __init__(self):  # no connection: just the clock
-      self.t0, self.samples = 0.0, 0
-  s = St()
-  assert s.audio_behind(0.1) == 0  # within MIC_PAD_S
-  assert s.audio_behind(1.0) == G.MIC_RATE
+  assert G.audio_behind(None, 0, 5.0) == 0  # nothing sent yet
+  assert G.audio_behind(0.0, 0, 0.1) == 0  # within MIC_PAD_S
+  assert G.audio_behind(0.0, 0, 1.0) == G.MIC_RATE
+
+
+def test_sender_runs_with_signals_blocked_and_reports_errors():
+  import signal
+  seen = {}
+
+  class Fake:
+    def __init__(self, url, av):
+      seen["blocked"] = signal.SIGUSR2 in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+      self.frames = 0
+
+    def add_video(self, planes, t):
+      self.frames += 1
+      if self.frames == 3:
+        raise ConnectionResetError("dropped")
+
+    def add_audio(self, pcm):
+      pass
+
+    def close(self):
+      seen["closed"] = True
+  s = G.Sender("rtmp://x", None, streamer=Fake)
+  s.start()
+  for k in range(5):
+    s.put(("v", None, k))
+    s.put(("a", np.zeros(10, np.int16)))
+  s.join(5)
+  assert seen["blocked"] and seen["closed"]  # openpilot's wake-up signals never reach the network thread
+  assert isinstance(s.error, ConnectionResetError) and s.frames == 2
 
 
 def test_streams_to_an_rtmp_server():
