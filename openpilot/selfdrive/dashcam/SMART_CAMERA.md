@@ -70,6 +70,8 @@ The view you're on is remembered for next time. **Swipe** to get back to the hom
   within 2 s. The USB cameras' own HD recordings on the card don't change. That needs PyAV with libx264 (the dashcam's). These minutes keep only their qlog and
   that video (no rlog), and they're left out of the dashcam's Google Drive videos.
 - Selfie recordings are **one continuous MP4** each, in `/data/media/0/selfie`.
+- **comma connect's live view** (the camera button by the battery) works in smart camera mode and *onroad at home*
+  too, not just with the comma offroad. It's still blocked on a real drive (car ignition on).
 
 ### The selfie record button
 
