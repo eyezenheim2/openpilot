@@ -893,7 +893,10 @@ def startStream(sdp: str, enabled: bool) -> dict:
       if CP.notCar:
         bridge_services_in.append("testJoystick")
 
-  if params.get_bool("IsOffroad"):
+  # offroad, or onroad only because of a home mode (HomeOnroadActive: no car harness, no ignition: smart camera mode,
+  # onroad at home): connect's live view works there too. Never on a real drive: the car's ignition clears
+  # IsLiveStreaming (CLEAR_ON_IGNITION_ON) and HomeOnroadActive is off then.
+  if params.get_bool("IsOffroad") or params.get_bool("HomeOnroadActive"):
     # manager owns camerad/stream_encoderd/webrtcd; flip the param and let it bring them up.
     # webrtcd clears IsLiveStreaming when the session ends
     params.put_bool("IsLiveStreaming", True)
