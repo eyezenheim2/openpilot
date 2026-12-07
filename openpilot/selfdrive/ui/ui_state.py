@@ -285,6 +285,11 @@ class UIState(UIStateSP):
       (self.home_onroad_param or self.smart_camera_param or self.selfie_cam_param)
 
   @property
+  def home_active(self) -> bool:
+    """Onroad only because of a home toggle (no car, no ignition): openpilot's alerts are hidden then."""
+    return self.started and not self.ignition and self.home_onroad
+
+  @property
   def smart_camera_mode(self) -> bool:
     """Smart camera mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
     return (self.started and not self.in_car and not self.ignition and  # the car's ignition wins

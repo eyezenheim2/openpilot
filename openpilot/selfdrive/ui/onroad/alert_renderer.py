@@ -74,6 +74,8 @@ ALERT_CRITICAL_REBOOT = Alert(
 
 def get_alert(sm: messaging.SubMaster) -> Alert | None:
   """Generate the current alert based on selfdrive state."""
+  if ui_state.home_active:  # onroad at home: the driving processes are off on purpose ("unavailable"): no alerts
+    return None
   ss = sm['selfdriveState']
 
   # Check if selfdriveState messages have stopped arriving
