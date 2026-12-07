@@ -285,7 +285,7 @@ class UIState(UIStateSP):
   @property
   def smart_camera_mode(self) -> bool:
     """Smart camera mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
-    return self.started and not self.in_car and self.smart_camera_param
+    return self.started and not self.in_car and not self.ignition and self.smart_camera_param  # the car's ignition wins
 
   def update_params(self) -> None:
     # For slower operations
