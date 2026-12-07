@@ -13,8 +13,11 @@ MIC = {"mic", "microphone", "mike"}
 NUMBER_WORDS = {
   "zero": 0, "oh": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
   "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
-  "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+  "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+  "ninety": 90, "hundred": 100,
 }
+TENS = {20, 30, 40, 50, 60, 90}
+TIMER_UNITS = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "hour": 3600, "hours": 3600}
 
 # every word Stella listens for (the recognizer's grammar); anything else is heard as unknown
 VOCABULARY = sorted({
@@ -25,7 +28,8 @@ VOCABULARY = sorted({
   "fairy", "tale", "green", "light", "alert", "alerts", "lead", "car", "show", "hide", "battery", "quiet", "be",
   "talk", "move", "scoot", "bit", "left", "right", "offset", "camera", "where", "am", "i", "steer", "steering",
   "ratio", "looser", "up", "down", "range", "fixed", "learned", "point",
-} | ON | OFF | MIC | set(NUMBER_WORDS))
+  "timer", "for", "an", "half", "cancel", "how", "much", "time", "remaining", "and",
+} | ON | OFF | MIC | set(NUMBER_WORDS) | set(TIMER_UNITS))
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ def parse_number(tokens: list[str]) -> float | None:
     return None
   i0, whole = nums[0]
   rest = [(i, n) for i, n in nums[1:]]
-  if whole == 20 and rest and rest[0][1] < 10 and rest[0][0] == i0 + 1:  # "twenty three"
+  if whole in TENS and rest and rest[0][1] < 10 and rest[0][0] == i0 + 1:  # "twenty three", "forty five"
     whole += rest[0][1]
     rest = rest[1:]
   if not rest:
@@ -71,11 +75,38 @@ def parse_number(tokens: list[str]) -> float | None:
     return None
 
 
+def parse_duration(tokens: list[str]) -> float | None:
+  """Seconds in "ten minutes", "forty five seconds", "an hour", "one and a half hours", "two hours"; None without one.
+  A number without a unit is minutes."""
+  unit = next((TIMER_UNITS[x] for x in tokens if x in TIMER_UNITS), 60)
+  nums = [x for x in tokens if x in NUMBER_WORDS or any(c.isdigit() for c in x)]
+  if nums:
+    n = parse_number([x for x in tokens if x in NUMBER_WORDS or x == "point" or any(c.isdigit() for c in x)])
+  elif ("an" in tokens or "a" in tokens) and any(x in TIMER_UNITS for x in tokens):  # "an hour", "a minute"
+    n = 1.0
+  else:
+    return None
+  if n is None:
+    return None
+  if "half" in tokens:
+    n += 0.5
+  return n * unit
+
+
 def parse(tokens: list[str]) -> Command | None:
   """The command in the words heard after "Stella", or None."""
   t = [w.lower().strip(".,?!") for w in tokens if w]
   w = set(t)
   sw = _switch(w)
+
+  # the timer: "set a timer for ten minutes", "how much time is left", "cancel the timer"
+  if "timer" in w or ("time" in w and w & {"left", "remaining"}):
+    if w & {"cancel", "stop", "off", "kill"}:
+      return Command("timer_cancel")
+    if w & {"how", "much", "left", "remaining", "what", "what's", "whats", "status"}:
+      return Command("timer_status")
+    d = parse_duration(t)
+    return Command("timer_set", d) if d else None
 
   # recording the cabin into the overlay videos (only ever started by voice)
   if "record" in w or "recording" in w:

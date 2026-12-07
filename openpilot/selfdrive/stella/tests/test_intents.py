@@ -57,3 +57,18 @@ def test_wake_and_yes_no():
   assert after_wake("mic on".split()) is None  # no wake word: nothing
   assert yes_no(["yes"]) is True and yes_no(["no"]) is False and yes_no(["yes", "no"]) is None
   assert parse_number(["nothing"]) is None
+
+
+@pytest.mark.parametrize("text,cmd", [
+  ("set a timer for ten minutes", Command("timer_set", 600)), ("timer five minutes", Command("timer_set", 300)),
+  ("timer forty five seconds", Command("timer_set", 45)), ("set a timer for an hour", Command("timer_set", 3600)),
+  ("timer one and a half hours", Command("timer_set", 5400)), ("timer twenty five", Command("timer_set", 1500)),
+  ("how much time is left", Command("timer_status")), ("what's the timer", Command("timer_status")),
+  ("cancel the timer", Command("timer_cancel")), ("stop the timer", Command("timer_cancel")),
+])
+def test_timer(text, cmd):
+  assert p(text) == cmd
+
+
+def test_timer_without_a_time_asks_again():
+  assert p("set a timer") is None
