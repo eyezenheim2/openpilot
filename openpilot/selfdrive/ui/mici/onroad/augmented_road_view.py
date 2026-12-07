@@ -665,11 +665,11 @@ class AugmentedRoadView(CameraView):
     font = gui_app.font(FontWeight.DISPLAY)
     percent_font_size = BRAKE_PCT_SIZE  # twice the PRNDL letters
     percent_extent = measure_text_cached(font, percent_text, percent_font_size, 0)
-    # over the follow-distance car icon (long_indicator.py: centered there, 100 px down), on a dark backing
-    center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
+    # centered on the screen, at the height of the follow-distance car icon (long_indicator.py: 100 px down), on a
+    # dark backing (over the "mph" while braking)
+    center_x = rect.x + rect.width / 2
     center_y = rect.y + 100
-    # slid left only as far as needed to stay on screen ("100%" is ~220 px wide; the icon is ~75 px from the edge)
-    percent_x = min(center_x - percent_extent.x / 2, rect.x + rect.width - percent_extent.x - 18)
+    percent_x = center_x - percent_extent.x / 2
     percent_y = center_y - percent_extent.y / 2
     rl.draw_rectangle_rounded(rl.Rectangle(percent_x - 10, percent_y - 2, percent_extent.x + 20, percent_extent.y + 4),
                               0.3, 10, rl.Color(0, 0, 0, 235))
