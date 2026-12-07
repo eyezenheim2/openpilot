@@ -313,3 +313,25 @@ def test_the_meter_shows_what_she_hears(tmp_path):
   assert 0.5 < st["mic_level"] < 0.7 and st["boost"] == 3
   assert s.state(0.2)["mic_level"] == 0.0  # the loudest since the last look, then reset
   assert mic_meter(0) == 0.0 and mic_meter(32767) > 0.99
+
+
+@pytest.mark.parametrize("text,name", [
+  ("sentry mode", "sentry_on"), ("turn on sentry mode", "sentry_on"), ("sentry", "sentry_on"),
+  ("sentry mode off", "sentry_off"), ("stop sentry", "sentry_off"),
+  ("is sentry mode on", "sentry_status"), ("sentry status", "sentry_status"),
+])
+def test_sentry_words(text, name):
+  assert p(text) == Command(name)
+
+
+def test_sentry_mode(tmp_path):
+  s, said = _voice(tmp_path)
+  s.hear("hey comma sentry mode".split(), 1.0)
+  assert s.params.get_bool("BlindspotCamSentry")
+  assert said[-1] == ["Sentry mode on."]
+  s.hear("hey comma is sentry on".split(), 3.0)
+  assert said[-1] == ["Sentry mode is on."]
+  s.hear("hey comma sentry mode off".split(), 5.0)
+  assert not s.params.get_bool("BlindspotCamSentry")
+  assert said[-1] == ["Sentry mode off."]
+  assert {"Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off."} <= set(LINES)

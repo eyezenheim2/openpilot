@@ -42,7 +42,7 @@ VOCABULARY = sorted({
   "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
   "reset", "calibration", "calibrate", "recalibrate", "send", "upload", "google", "drive", "all",
   "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
-  "straight", "ahead", "speaker", "doing", "how's", "hows",
+  "straight", "ahead", "speaker", "doing", "how's", "hows", "sentry",
 } | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | MIC_LEVEL | MORE | LESS | set(NUMBER_WORDS)
   | set(TIMER_UNITS))
 
@@ -183,6 +183,12 @@ def parse(tokens: list[str]) -> Command | None:
       return Command("timer_status")
     d = parse_duration(t)
     return Command("timer_set", d) if d else None
+
+  # sentry mode (BlindspotCamSentry): "sentry mode", "sentry mode off", "is sentry on" (before "record")
+  if "sentry" in w:
+    if "is" in w or "status" in w or w & {"what", "what's", "whats"}:
+      return Command("sentry_status")
+    return Command("sentry_off") if sw is False else Command("sentry_on")
 
   # recording the cabin into the overlay videos (only ever started by voice)
   if "record" in w or "recording" in w:
