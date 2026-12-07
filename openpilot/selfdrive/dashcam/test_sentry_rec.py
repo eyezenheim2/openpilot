@@ -201,3 +201,45 @@ def test_grid_keeps_each_camera_in_its_square():
   assert grid.y[y0 + 200, x0 + 300] == 180
   assert grid.y[200, 300] == g.BLACK_Y  # the road square is still empty
   assert grid.yuv420p().shape == (g.H * 3 // 2, g.W)
+
+
+def test_connect_layout_fits_every_count():
+  from openpilot.selfdrive.dashcam import sentry_grid as g
+  assert g.connect_layout(4)[:2] == (2, 2)
+  assert g.connect_layout(6)[:2] == (3, 2)
+  assert g.connect_layout(8)[:2] == (4, 2)
+  for n in (4, 6, 8):
+    cols, rows, w, h = g.connect_layout(n)
+    assert cols * w + (cols - 1) * g.CONNECT_GAP <= g.QCAM_W and rows * h + (rows - 1) * g.CONNECT_GAP <= g.QCAM_H
+    assert w % 2 == 0 and h % 2 == 0
+
+
+def test_usb_share_only_while_wanted(tmp_path):
+  from openpilot.selfdrive.dashcam import usb_share
+  want = tmp_path / "want"
+  assert not usb_share.wanted(want)
+  usb_share.want(want)
+  assert usb_share.wanted(want)
+  assert not usb_share.wanted(want, now=time.time() + 10)  # noqa: TID251  sentry stopped asking
+  usb_share.share("rear", b"jpeg", tmp_path)
+  usb_share.share(None, b"jpeg", tmp_path)  # a single unnamed camera
+  usb_share.share("left", b"jpeg", tmp_path)
+  assert [n for n, _, _ in usb_share.fresh(tmp_path)] == ["left", "rear", "usb"]
+  assert usb_share.fresh(tmp_path, now=time.time() + 10) == []  # noqa: TID251  unplugged: left out
+
+
+def test_connect_video_has_the_usb_cameras(tmp_path):
+  from PIL import Image
+  from openpilot.selfdrive.dashcam import sentry_grid as g, usb_share
+  for role, color in (("left", (255, 0, 0)), ("right", (0, 255, 0)), ("rear", (0, 0, 255))):
+    Image.new("RGB", (1280, 720), color).save(usb_share.frame_path(role, tmp_path), "JPEG")
+  usb = usb_share.fresh(tmp_path)
+  cg = g.ConnectGrid()
+  y, u, v = cg.compose(g.Grid(), usb)
+  assert y.shape == (g.QCAM_H, g.QCAM_W) and u.shape == v.shape == (g.QCAM_H // 2, g.QCAM_W // 2)
+  cols, rows, w, h = g.connect_layout(6)
+  x, y = 0 * (w + g.CONNECT_GAP), 1 * (h + g.CONNECT_GAP)  # the 4th square: left, red
+  assert cg.v[(y + h // 2) // 2, (x + w // 2) // 2] > 200  # red: high Cr
+  assert len(cg.usb) == 3
+  cg.compose(g.Grid(), usb[:1])  # cameras come and go: the layout follows
+  assert g.connect_layout(4)[:2] == (2, 2)

@@ -64,8 +64,10 @@ The view you're on is remembered for next time. **Swipe** to get back to the hom
 
   The same name is the same minute. When space runs low, the oldest sentry minutes are deleted first (unless a drive is
   older). Older `narrow` / `wide` / `dm` `.hevc` minutes are deleted the same way.
-- **comma connect:** the same three-camera picture (526 × 330, H.264) becomes each minute's `qcamera.ts`, so connect
-  plays it like a drive's video. That needs PyAV with libx264 (the dashcam's). These minutes keep only their qlog and
+- **comma connect:** each minute's `qcamera.ts` (526 × 330, H.264) shows the three comma cameras **plus every USB
+  camera that's recording** (left, right, rear, front), so connect plays them all like a drive's video. 3–4 cameras
+  are 2 × 2, 5–6 are 3 × 2, 7–8 are 4 × 2; a leftover square shows the clock. A USB camera that stops is left out
+  within 2 s. The USB cameras' own HD recordings on the card don't change. That needs PyAV with libx264 (the dashcam's). These minutes keep only their qlog and
   that video (no rlog), and they're left out of the dashcam's Google Drive videos.
 - Selfie recordings are **one continuous MP4** each, in `/data/media/0/selfie`.
 

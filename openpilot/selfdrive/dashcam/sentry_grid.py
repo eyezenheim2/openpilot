@@ -9,13 +9,19 @@
 Each camera's frame is shrunk by picking pixels (no filtering) right out of camerad's NV12 buffer, so a frame of all
 three costs a few ms. Two outputs per minute:
   - an MJPEG AVI (avi.py) at 1052 x 660 for the sentry folder: plays in VLC, no video encoder needed;
-  - comma connect's qcamera.ts (H.264, 526 x 330 like comma's own) when PyAV with libx264 is there.
+  - comma connect's qcamera.ts (H.264, 526 x 330 like comma's own) when PyAV with libx264 is there. That one also has
+    the USB cameras (usb_share.py), each in its own square (ConnectGrid):
+
+      up to 4 squares: 2 x 2     up to 6: 3 x 2     up to 8: 4 x 2
+      road, wide, driver, then left, right, rear, front; the clock in a square left over
 """
 from datetime import datetime
 from fractions import Fraction
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+
+import math
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -150,6 +156,123 @@ class Grid:
     return np.concatenate([self.y, self.u.reshape(-1, W), self.v.reshape(-1, W)])
 
 
+CONNECT_GAP = 2
+CONNECT_LABEL = 11  # px: the AVI's labels come out this size in the comma cameras' squares too
+
+
+def connect_layout(n: int) -> tuple[int, int, int, int]:
+  """n squares in the 526 x 330 video: (columns, rows, square width, square height), even sizes."""
+  cols = 2 if n <= 4 else max(3, math.ceil(n / 2))
+  rows = 2 if n > 1 else 1
+  w = (QCAM_W - CONNECT_GAP * (cols - 1)) // cols // 2 * 2
+  h = (QCAM_H - CONNECT_GAP * (rows - 1)) // rows // 2 * 2
+  return cols, rows, w, h
+
+
+def _shrink(a: np.ndarray, w: int, h: int) -> np.ndarray:
+  rows = (np.arange(h) * a.shape[0] // h)[:, None]
+  cols = (np.arange(w) * a.shape[1] // w)[None, :]
+  return a[rows, cols]
+
+
+# a full-range JPEG's YCbCr to video levels, like camerad's
+Y_VIDEO = (np.arange(256) * 219 / 255 + 16).round().astype(np.uint8)
+C_VIDEO = ((np.arange(256) - 128) * 224 / 255 + 128).round().astype(np.uint8)
+
+
+class ConnectGrid:
+  """comma connect's picture: the comma cameras' squares out of the AVI's Grid, and each USB camera's newest JPEG."""
+  def __init__(self):
+    self.y = np.full((QCAM_H, QCAM_W), BLACK_Y, np.uint8)
+    self.u = np.full((QCAM_H // 2, QCAM_W // 2), GREY_C, np.uint8)
+    self.v = np.full((QCAM_H // 2, QCAM_W // 2), GREY_C, np.uint8)
+    self.usb: dict[str, tuple[int, np.ndarray, np.ndarray, np.ndarray]] = {}  # name -> (mtime_ns, Y, U, V) at size
+    self.usb_size = (0, 0)
+    self.labels: dict[str, np.ndarray] = {}
+
+  def _label(self, text: str) -> np.ndarray:
+    if text not in self.labels:
+      m = _text_mask(70, 18, [(text, CONNECT_LABEL, 5, 3)])
+      used = np.nonzero(m.any(axis=0))[0]
+      self.labels[text] = m[:, :min(70, int(used[-1]) + 5 if len(used) else 70)]
+    return self.labels[text]
+
+  def _usb_frame(self, name: str, path: Path, mtime_ns: int, w: int, h: int):
+    """The camera's frame fitted in w x h, as video-level Y, U, V (decoded again only when it's a new one)."""
+    old = self.usb.get(name)
+    if old is not None and old[0] == mtime_ns and self.usb_size == (w, h):
+      return old[1:]
+    try:
+      im = Image.open(path)
+      im.draft('YCbCr', (w, h))  # JPEG: decoded straight at 1/2, 1/4 or 1/8 size: a few ms
+      im = im.convert('YCbCr')
+    except (OSError, ValueError, SyntaxError):
+      return old[1:] if old is not None else None
+    fw, fh, _, _ = fit(im.width, im.height, w, h)
+    a = np.asarray(im.resize((fw, fh), Image.BILINEAR))
+    y, u, v = Y_VIDEO[a[..., 0]], C_VIDEO[a[::2, ::2, 1]], C_VIDEO[a[::2, ::2, 2]]
+    self.usb[name] = (mtime_ns, y, u, v)
+    return y, u, v
+
+  def _put(self, x: int, y: int, w: int, h: int, py, pu, pv, label: str | None, box: bool = False) -> None:
+    fw, fh = py.shape[1], py.shape[0]
+    x, y = x + (w - fw) // 4 * 2, y + (h - fh) // 4 * 2
+    self.y[y:y + fh, x:x + fw] = py
+    self.u[y // 2:y // 2 + pu.shape[0], x // 2:x // 2 + pu.shape[1]] = pu
+    self.v[y // 2:y // 2 + pv.shape[0], x // 2:x // 2 + pv.shape[1]] = pv
+    if label:
+      m = self._label(label)
+      r = self.y[y:y + m.shape[0], x:x + m.shape[1]]
+      mm = m[:r.shape[0], :r.shape[1]]
+      if box:  # over the AVI's own (shrunk) label
+        r[:] = BLACK_Y
+        self.u[y // 2:(y + r.shape[0]) // 2, x // 2:(x + r.shape[1]) // 2] = GREY_C
+        self.v[y // 2:(y + r.shape[0]) // 2, x // 2:(x + r.shape[1]) // 2] = GREY_C
+      r[mm == 255] = TEXT_Y
+      r[mm == 1] = SHADOW_Y
+
+  def compose(self, grid: 'Grid', usb: list[tuple[str, Path, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The frame (Y, U, V planes, 526 x 330): the three comma cameras, then usb (usb_share.fresh())."""
+    from openpilot.selfdrive.dashcam import usb_share
+    n = 3 + len(usb)
+    cols, rows, w, h = connect_layout(n + 1 if n % 2 else n)  # an odd count leaves a square: the clock
+    if self.usb_size != (w, h):
+      self.usb = {}
+    self.usb_size = (w, h)
+    self.y[:] = BLACK_Y
+    self.u[:] = GREY_C
+    self.v[:] = GREY_C
+    squares = [(i, None) for i in (ROAD, WIDE, DRIVER)] + [(None, u) for u in usb]
+    if n % 2:
+      squares.append((CLOCK, None))
+    for k, (cam, u) in enumerate(squares):
+      x, y = (k % cols) * (w + CONNECT_GAP), (k // cols) * (h + CONNECT_GAP)
+      if cam is not None:  # one of the AVI's squares (its label and the clock come with it)
+        gx, gy = SPOTS[cam]
+        fw, fh, _, _ = fit(TILE_W, TILE_H, w, h)
+        py = _shrink(grid.y[gy:gy + TILE_H, gx:gx + TILE_W], fw, fh)
+        pu = _shrink(grid.u[gy // 2:(gy + TILE_H) // 2, gx // 2:(gx + TILE_W) // 2], fw // 2, fh // 2)
+        pv = _shrink(grid.v[gy // 2:(gy + TILE_H) // 2, gx // 2:(gx + TILE_W) // 2], fw // 2, fh // 2)
+        self._put(x, y, w, h, py, pu, pv, LABELS.get(cam) if cols > 2 else None, box=True)  # 2 x 2: the AVI's own
+      else:
+        name, path, mtime_ns = u
+        f = self._usb_frame(name, path, mtime_ns, w, h)
+        if f is not None:
+          self._put(x, y, w, h, *f, usb_share.LABELS.get(name, name.upper()))
+    return self.y, self.u, self.v
+
+
+def video_frame(av, planes: tuple[np.ndarray, np.ndarray, np.ndarray]):
+  """A yuv420p VideoFrame from Y, U, V planes (each row padded to the frame's own line size)."""
+  h, w = planes[0].shape
+  f = av.VideoFrame(w, h, 'yuv420p')
+  for plane, a in zip(f.planes, planes, strict=True):
+    if plane.line_size != a.shape[1]:
+      a = np.pad(a, ((0, 0), (0, plane.line_size - a.shape[1])))
+    plane.update(np.ascontiguousarray(a).tobytes())
+  return f
+
+
 class TsWriter:
   """comma connect's qcamera.ts for one minute: H.264 at 526 x 330, frames timed by when they were taken."""
   def __init__(self, path: Path, av):
@@ -163,12 +286,13 @@ class TsWriter:
     self.last_pts = -1
     self.frames = 0
 
-  def add(self, grid: Grid, t: float) -> None:
+  def add(self, planes: tuple[np.ndarray, np.ndarray, np.ndarray], t: float) -> None:
+    """planes: the 526 x 330 frame's Y, U, V (ConnectGrid.compose)."""
     self.t0 = t if self.t0 is None else self.t0
     pts = round((t - self.t0) * FPS)
     if pts <= self.last_pts:
       return
-    f = self.av.VideoFrame.from_ndarray(grid.yuv420p(), format='yuv420p').reformat(width=QCAM_W, height=QCAM_H)
+    f = video_frame(self.av, planes)
     f.pts, f.time_base = pts, Fraction(1, FPS)
     self.c.mux(self.s.encode(f))
     self.last_pts = pts
