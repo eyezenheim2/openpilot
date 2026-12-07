@@ -235,6 +235,7 @@ def hardware_thread(end_event, hw_queue) -> None:
   should_start_prev = False
   in_car = False
   home_onroad = False
+  home_onroad_active = False
   engaged_prev = False
   pwrsave = False
   network_metered_prev: bool | None = None
@@ -286,10 +287,13 @@ def hardware_thread(end_event, hw_queue) -> None:
       # the harness connected, only the car's own ignition counts
       if in_car:
         home_onroad = False
-      else:
-        if sm.frame % HOME_ONROAD_CHECK == 0:
-          home_onroad = params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode")
-        onroad_conditions["ignition"] = onroad_conditions["ignition"] or home_onroad
+      elif sm.frame % HOME_ONROAD_CHECK == 0:
+        home_onroad = params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode")
+      active = home_onroad and not onroad_conditions["ignition"]  # onroad only because of it: process_config keeps
+      if active != home_onroad_active:                              # the driving processes (models etc.) off, cooler
+        home_onroad_active = active
+        params.put_bool("HomeOnroadActive", active)
+      onroad_conditions["ignition"] = onroad_conditions["ignition"] or home_onroad
 
     elif (time.monotonic() - sm.recv_time['pandaStates']) > DISCONNECT_TIMEOUT:
       if onroad_conditions["ignition"]:
