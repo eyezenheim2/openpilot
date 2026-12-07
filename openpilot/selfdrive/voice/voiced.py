@@ -74,6 +74,7 @@ TOGGLES = {  # command -> (param, value, caption)
   "green_alert_off": ("GreenLightAlert", False, "Green light alerts off"),
   "lead_alert_on": ("LeadDepartAlert", True, "Lead car alerts on"), "lead_alert_off": ("LeadDepartAlert", False, "Lead car alerts off"),
   "battery_show": ("ShowBatteryBadge", True, "Battery shown"), "battery_hide": ("ShowBatteryBadge", False, "Battery hidden"),
+  "sentry_on": ("BlindspotCamSentry", True, "Sentry mode on"), "sentry_off": ("BlindspotCamSentry", False, "Sentry mode off"),
   "mic_on": ("RecordAudio", True, "Mic's on. I'm recording the cabin for comma connect."),
   "mic_off": ("RecordAudio", False, "Okay, going quiet."),
   "voice_off": ("DriveNarrationVoice", False, "Going quiet"), "voice_on": ("DriveNarrationVoice", True, "I'm back"),
@@ -124,7 +125,7 @@ LINES = [
   "That's as close as it goes.", "That's as far as it goes.",
   "Stop line assist on.", "Stop line assist off.", "Rolling stops.", "Full stops at signs.",
   "Green light alerts on.", "Green light alerts off.", "Lead car alerts on.", "Lead car alerts off.",
-  "Battery shown.", "Battery hidden.", "Matching Fairy Tale.", "Own stops.",
+  "Battery shown.", "Battery hidden.", "Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off.", "Matching Fairy Tale.", "Own stops.",
   "Sorry, say that again?", "Okay, no change.", "One at a time.", "Hands on the wheel.",
   "No change. Hands on the wheel first.", "Camera offset,", "plus", "minus", "zero",
   "Steer ratio", "fixed.", "learned.", "Learned steer ratio.", "The steer ratio isn't learned yet.",
@@ -302,8 +303,10 @@ class Voice:
       key, value, text = TOGGLES[n]
       p.put_bool(key, value)
       self._reply(text, None, t)
-      if n == "mic_on":
+      if n in ("mic_on", "sentry_on"):  # sentry records the cabin's sound too
         self._warn_once(t)
+    elif n == "sentry_status":
+      self._reply("Sentry mode is on" if p.get_bool("BlindspotCamSentry") else "Sentry mode is off", None, t)
     elif n == "mic_status":
       self._reply("The mic is on" if p.get_bool("RecordAudio") else "The mic is off", None, t)
     elif n == "record_start":
