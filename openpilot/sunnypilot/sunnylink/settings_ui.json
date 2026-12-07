@@ -1658,6 +1658,12 @@
               "description": "Say \"Hey comma, \u2026\" to change settings by voice, through the USB-C mic (plugged in). Nothing is saved unless you say \"Hey comma, record\"."
             },
             {
+              "key": "HomeOnroad",
+              "widget": "toggle",
+              "title": "Onroad at Home",
+              "description": "Plugged in at home (no car harness), show the driving screen anyway to try the screen, cameras and voice assistant. Never applies in the car."
+            },
+            {
               "key": "BuiltinMic",
               "widget": "toggle",
               "title": "Built-in Mic",

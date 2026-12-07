@@ -36,6 +36,7 @@ NetworkType = log.DeviceState.NetworkType
 NetworkStrength = log.DeviceState.NetworkStrength
 TEMP_TAU = 5.   # 5s time constant
 DISCONNECT_TIMEOUT = 5.  # wait 5 seconds before going offroad after disconnect so you get an alert
+HOME_ONROAD_CHECK = 10  # pandaStates frames between looks at the HomeOnroad toggle (~1 s)
 PANDA_STATES_TIMEOUT = round(1000 / SERVICE_LIST['pandaStates'].frequency * 1.5)  # 1.5x the expected pandaState frequency
 ONROAD_CYCLE_TIME = 1  # seconds to wait offroad after requesting an onroad cycle
 
@@ -233,6 +234,7 @@ def hardware_thread(end_event, hw_queue) -> None:
   offroad_temp_filter = FirstOrderFilter(0., TEMP_TAU, DT_HW, initialized=False)
   should_start_prev = False
   in_car = False
+  home_onroad = False
   engaged_prev = False
   pwrsave = False
   network_metered_prev: bool | None = None
@@ -279,6 +281,15 @@ def hardware_thread(end_event, hw_queue) -> None:
       pandaState = pandaStates[0]
 
       in_car = pandaState.harnessStatus != log.PandaState.HarnessStatus.notConnected
+
+      # HomeOnroad: plugged in at home (no car harness), go onroad anyway to see the driving screen. Never in a car: with
+      # the harness connected, only the car's own ignition counts
+      if in_car:
+        home_onroad = False
+      else:
+        if sm.frame % HOME_ONROAD_CHECK == 0:
+          home_onroad = params.get_bool("HomeOnroad")
+        onroad_conditions["ignition"] = onroad_conditions["ignition"] or home_onroad
 
     elif (time.monotonic() - sm.recv_time['pandaStates']) > DISCONNECT_TIMEOUT:
       if onroad_conditions["ignition"]:
