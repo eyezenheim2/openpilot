@@ -19,7 +19,7 @@ On the comma: **Settings → Device**, after *built-in mic*. In sunnylink: the *
 | **smart camera** | Which camera smart camera mode starts on: **road**, **wide**, **driver** or **all**. |
 | **selfie cam** | Starts straight on the driver camera, mirrored like a selfie. Records only with its record button. |
 | **wifi webcam** | The driver camera and the built-in mic over Wi-Fi to a computer, as a webcam and mic through OBS. See [WiFi webcam](#wifi-webcam-the-driver-camera-on-your-computer). |
-| **Sentry Mode** *(sunnylink only, Developer page)* | Recording on for smart camera mode, and the cabin's sound in the car. See [Sentry](#sentry-and-sound). |
+| **Sentry Mode** *(sunnylink only, Developer page)* | Recording on for smart camera mode, and the cabin's sound in the car. **Turns itself off when the comma reboots.** See [Sentry](#sentry-and-sound). |
 
 Each one starts openpilot by itself within about a second of turning it on (no need to turn on *onroad at home* too),
 and turning it off goes back to the home screen.
