@@ -327,7 +327,10 @@ def main() -> None:
 
   if profiles.active() != key:
     if ready():
+      new_car = profiles.active() is not None and not (profiles.root / key).is_dir()
       if profiles.switch(key):
+        if new_car:
+          params.put("CarProfileNotice", label)  # the screen says: new car, calibration reset, drive a few minutes
         cloudlog.event("car_profiles: switched", car=label, key=key, known=(profiles.root / key).is_dir())
         params.put_bool("OnroadCycleRequested", True)
         return  # the restart starts this again, with this car active
