@@ -87,7 +87,8 @@ sections:
     title: WiFi Webcam
     description: At home, the driver camera streams over Wi-Fi to a computer on the same network (the comma's screen
       shows the address). In OBS, add a Media Source with input format h264, then Start Virtual Camera to use it in
-      Zoom and other apps. Anyone on the same Wi-Fi can open it while it's on. Never applies in the car.
+      Zoom and other apps. The comma's built-in mic streams too (mic.wav at the same address). Anyone on the same Wi-Fi
+      can open it while it's on. Never applies in the car.
   - key: BuiltinMic
     widget: toggle
     title: Built-in Mic

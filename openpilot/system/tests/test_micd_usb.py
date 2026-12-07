@@ -81,3 +81,9 @@ def test_recording_at_home_takes_the_external_mic_first():
   assert wanted_source(False, False, True, home_recording=True) == 'usb'
   assert wanted_source(False, False, False, home_recording=True) == 'int'  # no USB-C mic: the built-in one
   assert wanted_source(False, False, False) is None  # not recording: as before
+
+
+def test_the_wifi_webcam_uses_the_built_in_mic():
+  from openpilot.system.micd import wanted_source
+  assert wanted_source(False, False, True, webcam=True) == 'int'
+  assert wanted_source(False, False, False) is None

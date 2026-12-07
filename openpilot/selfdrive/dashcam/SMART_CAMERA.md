@@ -1,7 +1,8 @@
 # Smart camera 📷 — your comma as a 3-camera camera at home
 
 Unplug the comma from the car, power it from a charger or a power bank, and it becomes a camera station: the road
-camera, the wide camera and the driver (selfie) camera, on screen and recorded, with sound. No car needed.
+camera, the wide camera and the driver (selfie) camera, on screen and recorded, with sound. It can also be a **wifi
+webcam and mic** for your computer (Zoom, Teams, Discord through OBS). No car needed.
 
 Part of the `planted_steering2` branch. **It never does anything in the car** (see [Safety](#safety)).
 
@@ -17,7 +18,7 @@ On the comma: **Settings → Device**, after *built-in mic*. In sunnylink: the *
 | **smart camera mode** | The cameras full screen, with no overlays. Records with **sentry** on. |
 | **smart camera** | Which camera smart camera mode starts on: **road**, **wide**, **driver** or **all**. |
 | **selfie cam** | Starts straight on the driver camera, mirrored like a selfie. Records only with its record button. |
-| **wifi webcam** | The driver camera over Wi-Fi to a computer, as a webcam through OBS. See [WiFi webcam](#wifi-webcam-the-driver-camera-on-your-computer). |
+| **wifi webcam** | The driver camera and the built-in mic over Wi-Fi to a computer, as a webcam and mic through OBS. See [WiFi webcam](#wifi-webcam-the-driver-camera-on-your-computer). |
 | **Sentry Mode** *(sunnylink only, Developer page)* | Recording on for smart camera mode, and the cabin's sound in the car. See [Sentry](#sentry-and-sound). |
 
 Each one starts openpilot by itself within about a second of turning it on (no need to turn on *onroad at home* too),
@@ -85,21 +86,62 @@ The driver camera streams over **Wi-Fi** to a computer on the same network, and 
 No cable to the computer.
 
 **On the comma:** Settings → Device → **wifi webcam** on. The screen shows the driver camera with the face box and,
-at the bottom, the address to open, like *Webcam: http://192.168.12.170:8090/cam.h264* (green with a viewer count
+at the bottom, the address to open, like *Webcam: http://192.168.1.50:8090/cam.h264* (green with a viewer count
 once something watches). The comma has to be on the same Wi-Fi as the computer (or the computer on its hotspot).
 
-**In OBS** (free, obsproject.com):
-1. Sources → **+** → **Media Source**.
-2. Uncheck **Local File**. **Input:** the address from the comma's screen. **Input Format:** `h264`.
-   Uncheck *Restart playback when source becomes active*; set *Network Buffering* to the lowest.
-3. Resize it to fill the canvas, then **Start Virtual Camera**.
-4. In Zoom / Teams / Discord / the browser, pick **OBS Virtual Camera** as the camera.
+**In OBS** (free, [obsproject.com](https://obsproject.com)):
+
+1. In **Sources**, click **+** → **Media Source** → name it (e.g. *comma*) → **OK**. The properties open.
+2. Set it up as in the picture (the numbers match):
+
+![OBS Media Source settings for the comma webcam](docs/obs_media_source.png)
+
+| # | Setting | Set to |
+|---|---|---|
+| 1 | Local File | unchecked |
+| 2 | Restart playback when source becomes active | unchecked |
+| 3 | Network Buffering | all the way left, **0 MB** (more = seconds of delay) |
+| 4 | Input | the address on the comma's screen, e.g. `http://192.168.1.50:8090/cam.h264` |
+| 5 | Input Format | `h264` (without it OBS may stay black) |
+| 6 | OK | |
+| 7 | **Start Virtual Camera** (Controls) | it reads *Stop Virtual Camera* once it's on |
+
+3. *Optional, less delay:* scroll down in the same window and put `fflags=nobuffer` in **FFmpeg Options**:
+
+![OBS FFmpeg Options: fflags=nobuffer](docs/obs_ffmpeg_options.png)
+
+4. Right-click the source in the preview → **Transform** → **Fit to screen**, so it fills the canvas.
+5. In Zoom / Teams / Discord / Google Meet, pick **OBS Virtual Camera** as the camera.
+
+The picture comes up within a second or two of OK (it waits for the comma's next full frame). The comma's screen then
+reads *Webcam: streaming to 1 viewer* in green. Still black? Right-click the source → **Restart**, and check
+[Troubleshooting](#troubleshooting).
+
+### The comma as a mic too
+
+While the wifi webcam is on, the comma's **built-in mic** streams at the same address with `mic.wav` instead of
+`cam.h264`, e.g. `http://192.168.1.50:8090/mic.wav`.
+
+**In OBS:** add a second **Media Source** (e.g. *comma mic*): uncheck **Local File**, **Input** the `mic.wav` address,
+**Input Format** empty, **Network Buffering** 0 MB. Its level shows in OBS's *Audio Mixer*. If the sound runs ahead of
+the picture, right-click it in the mixer → **Advanced Audio Properties** → **Sync Offset** (e.g. 300 ms).
+
+**In Zoom / Teams / Discord:** OBS's Virtual Camera carries only the picture, so the sound goes through a free
+virtual audio cable:
+1. Install **VB-Cable** (vb-audio.com/Cable, Windows/Mac) and restart.
+2. OBS → **Settings** → **Audio** → **Monitoring Device**: **CABLE Input**.
+3. In the *Audio Mixer*, the comma mic's **⋮** → **Advanced Audio Properties** → **Audio Monitoring**:
+   **Monitor and Output**.
+4. In Zoom, pick **CABLE Output** as the microphone.
+
+16 kHz mono, as the comma hears it (good for talking). The comma's mic is on only while the wifi webcam is.
 
 Check it without OBS: open `http://<the comma's address>:8090/` in a browser (a help page), or play the stream in VLC
 (*Open Network Stream*).
 
 - 1280×720 at 20 fps from the comma's hardware video encoder (almost no extra load), about 0.3–0.5 s behind.
-- Video only. Mirrored or not is up to the app (Zoom mirrors your own preview only).
+- The picture and, separately, the built-in mic (see below). Mirrored or not is up to the app (Zoom mirrors your
+  own preview only).
 - Runs fine on a power bank, so the comma can sit anywhere in Wi-Fi range.
 - ⚠️ Anyone on the same Wi-Fi can open the stream while it's on. Turn it off when you're done.
 
@@ -163,6 +205,10 @@ Use a **USB-C PD power bank of 18 W or more**. A small 5 V / 2 A one may not kee
 | Selfie: only a `.wav`, no `.mp4` | Making the MP4 needs PyAV (the dashcam's). `grep selfie /data/log/swaglog.* \| tail` shows what happened. |
 | No sound | Plug in the USB-C mic (or the built-in one is used). Check the mic meter on the driving screen. |
 | Webcam: "connect the comma to Wi-Fi" | The comma isn't on a network: join the same Wi-Fi as the computer. |
+| Webcam: "no video, restarting the stream" | It restarts the comma's live encoder by itself (up to 3 times). "reboot the comma" after that: the camera itself is stuck. |
+| Webcam mic: no level in OBS's Audio Mixer | Is the mic source's Input the `mic.wav` address (not `cam.h264`)? Check `http://<address>:8090/mic.wav` plays in VLC. |
+| Webcam mic: Zoom hears nothing | Zoom's mic must be **CABLE Output**, and the comma mic's Audio Monitoring **Monitor and Output** (OBS's Monitoring Device: CABLE Input). |
+| Webcam mic: it's the USB-C mic, not the built-in one | With *hey comma* on and a USB-C mic plugged in, the assistant keeps that one. Unplug it to use the built-in mic. |
 | Webcam: OBS shows nothing | Input Format must be `h264`; check `http://<address>:8090/` loads in a browser first; same Wi-Fi? |
 | Comma reboots on the power bank | It needs more power: an 18 W+ USB-C PD bank, or *onroad at home* / one camera instead of *all*. |
 

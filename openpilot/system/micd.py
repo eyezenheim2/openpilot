@@ -114,7 +114,8 @@ def pick_input(devices) -> tuple[int | None, float]:
   return None, float(SAMPLE_RATE)
 
 
-def wanted_source(assistant_on: bool, builtin_on: bool, usb_present: bool, home_recording: bool = False) -> str | None:
+def wanted_source(assistant_on: bool, builtin_on: bool, usb_present: bool, home_recording: bool = False,
+                  webcam: bool = False) -> str | None:
   """Which mic micd uses: the assistant is the external (USB-C) mic, so with her on and it plugged in, that one; else the
   built-in one only if its setting is on (off by default); else none (nothing listens, no sound level for soundd:
   alerts stay at their volume floor)."""
@@ -122,6 +123,8 @@ def wanted_source(assistant_on: bool, builtin_on: bool, usb_present: bool, home_
     return 'usb'
   if home_recording:  # recording at home (selfie, or smart camera with sentry): the external mic first, else the built-in one
     return 'usb' if usb_present else 'int'
+  if webcam:  # the wifi webcam's mic (webcam.py, /mic.wav): the comma's built-in mic
+    return 'int'
   if builtin_on:
     return 'int'
   return None
@@ -262,7 +265,8 @@ class Mic:
     params = Params()
 
     while True:
-      want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present(), _home_recording(params))
+      want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present(), _home_recording(params),
+                             _webcam(params))
       if want is None:  # neither mic is on: nothing listens
         _write_source('off')
         time.sleep(CHECK_S)
@@ -283,10 +287,16 @@ class Mic:
           self.update()
           if time.monotonic() - checked > CHECK_S:
             checked = time.monotonic()
-            now_want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present(), _home_recording(params))
+            now_want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present(), _home_recording(params),
+                             _webcam(params))
             if now_want != want:  # a toggle flipped, or the USB mic plugged in / pulled out: switch over
               cloudlog.event("micd: switching mic", to=now_want)
               break
+
+
+def _webcam(params) -> bool:
+  """The wifi webcam on at home: its mic stream uses the built-in mic."""
+  return params.get_bool("HomeOnroadActive") and params.get_bool("WifiWebcam")
 
 
 def _home_recording(params) -> bool:
