@@ -278,3 +278,38 @@ def test_the_mic_turned_up_for_the_recognizer():
   l = np.frombuffer(boost(loud.tobytes(), 3.0), '<i2')
   assert np.abs(l).max() <= 32767 and np.abs(l).max() > 32000  # loud: rounded off, not wrapped
   assert boost(quiet.tobytes(), 1.0) == quiet.tobytes()
+
+
+@pytest.mark.parametrize("text,name", [
+  ("increase mic level", "mic_level_up"), ("decrease mic level", "mic_level_down"), ("mic level up", "mic_level_up"),
+  ("microphone sensitivity down", "mic_level_down"), ("mic level", "mic_level_status"),
+])
+def test_mic_level_words(text, name):
+  assert p(text) == Command(name)
+  assert p("mic on") == Command("mic_on") and p("volume up") == Command("volume_up")  # unchanged
+
+
+def test_mic_level_up_and_down(tmp_path):
+  s, said = _voice(tmp_path, VoiceMicBoost=3)
+  s.hear("hey comma increase mic level".split(), 0.0)
+  assert s.params.get("VoiceMicBoost") == 4 and s.boost == 4 and said[-1] == ["Mic level", "4"]
+  s.hear("hey comma decrease mic level".split(), 1.0)
+  assert s.params.get("VoiceMicBoost") == 3
+  s.params.put("VoiceMicBoost", 8)
+  s.hear("hey comma increase mic level".split(), 2.0)
+  assert said[-1] == ["That's as high as it goes."] and s.params.get("VoiceMicBoost") == 8
+  s.params.put("VoiceMicBoost", 1)
+  s.hear("hey comma decrease mic level".split(), 3.0)
+  assert said[-1] == ["That's as low as it goes."]
+
+
+def test_the_meter_shows_what_she_hears(tmp_path):
+  import numpy as np
+  from openpilot.selfdrive.voice.voiced import mic_meter
+  s, _ = _voice(tmp_path, VoiceMicBoost=3)
+  talk = (np.sin(np.arange(800) * 0.2) * 1000).astype('<i2').tobytes()  # ~-33 dBFS, ~-24 after 3x
+  s.hearing(talk)
+  st = s.state(0.0)
+  assert 0.5 < st["mic_level"] < 0.7 and st["boost"] == 3
+  assert s.state(0.2)["mic_level"] == 0.0  # the loudest since the last look, then reset
+  assert mic_meter(0) == 0.0 and mic_meter(32767) > 0.99

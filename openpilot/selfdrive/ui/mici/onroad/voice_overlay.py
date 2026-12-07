@@ -8,6 +8,8 @@
   memo      a big pulsing "MEMO 0:12" at the top while she records a voice memo
   timer     a big countdown at the top while its timer runs ("Hey comma, set a timer for ten minutes")
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
+  mic meter what the USB-C mic hears while she waits for "Hey comma" (after its boost), a row of dashes just under the
+            brake-pressure dashes, "MIC" on its left and the boost ("3x") on its right (draw_mic_meter)
 
 The file is read at most five times a second; a state older than 2 s (voiced stopped) shows nothing.
 """
@@ -82,6 +84,28 @@ class VoiceOverlay(Widget):
       self._prompt(rect, s["prompt"])
     if s.get("warn"):
       self._warning(rect, s["warn"])
+
+  def draw_mic_meter(self, dash_left: float, y: float, dash_w: float, gap: float, count: int, label_left: float,
+                     label_right: float, font_size: int) -> None:
+    """The passive mic level under the brake-pressure dashes (augmented_road_view._draw_fuel_gauge): one dash lit per
+    tenth, blue, the last two red (too loud); "MIC" on the left, the boost on the right. Only while she's listening
+    through the USB-C mic."""
+    self._read()
+    s = self._state
+    if not s or not s.get("on") or s.get("mic") != "usb" or not s.get("ready"):
+      return
+    level = max(0.0, min(1.0, float(s.get("mic_level") or 0.0)))
+    lit = int(round(level * count))
+    font = gui_app.font(FontWeight.DISPLAY)
+    for i in range(count):
+      col = (RED if i >= count - 2 else BLUE) if i < lit else rl.Color(70, 74, 80, 255)
+      rl.draw_rectangle_rec(rl.Rectangle(dash_left + i * (dash_w + gap), y - 1.5, dash_w, 3), col)
+    mic = "MIC"
+    ext = measure_text_cached(font, mic, font_size, 0)
+    rl.draw_text_ex(font, mic, rl.Vector2(label_left - ext.x, y - ext.y / 2), font_size, 0, GREY)
+    boost = f"{int(s.get('boost') or 1)}x"
+    ext = measure_text_cached(font, boost, font_size, 0)
+    rl.draw_text_ex(font, boost, rl.Vector2(label_right, y - ext.y / 2), font_size, 0, GREY)
 
   # ---------------------------------------------------------------- pieces
   @staticmethod

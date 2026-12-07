@@ -191,6 +191,9 @@ While recording, a big pulsing red **REC 2:15** shows at the top of the driving 
 | speaker volume up · louder · volume up | Its voice 10% louder (up to 100%) | "Volume 90 percent." |
 | speaker volume down · softer · volume down | 10% softer (down to 10%) | "Volume 70 percent." |
 | volume | Tells you | "Volume 80 percent." |
+| increase mic level · mic level up | Hears you better: the USB-C mic turned up one step (up to 8x) | "Mic level 4." |
+| decrease mic level · mic level down | One step less (down to 1x), if road noise sets it off | "Mic level 2." |
+| mic level | Tells you | "Mic level 3." |
 
 Volume is the narrator's own level (the narrator volume setting). openpilot's alerts aren't changed by it.
 
@@ -284,6 +287,9 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 - **The chip**, bottom left above the clock: your trigger words (*Hey Comma* USB), *comma: plug in the mic* or *comma: setup*. It glows while listening.
 - **Captions** at the bottom for everything it says.
 - **REC**, **TIMER** and **MEMO** banners at the top while they're running.
+- **The mic meter**, just under the brake-pressure dashes: what the USB-C mic hears while it waits for the trigger
+  words (after its boost), "MIC" on the left and the mic level (*3x*) on the right. Talking normally should light about
+  half; the last two dashes are red (too loud). It gives way to the brake % while braking.
 - **Hold-the-wheel prompt** with its countdown for camera offset changes.
 
 ## Coming later
@@ -299,7 +305,7 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 |---|---|
 | Chip says **comma: setup** | Run the setup steps, then `voiced check`, then reboot. |
 | Chip says **plug in the mic** | Check the USB-C mic; with a hub, use a powered one. |
-| You have to say "Hey comma" loudly | The USB-C mic's own level is set to full when it's opened, and its sound is turned up 3x for listening. For more, SSH in: `echo -n 5 > /data/params/d/VoiceMicBoost` (1-8; too high makes road noise sound like words). |
+| You have to say "Hey comma" loudly | The USB-C mic's own level is set to full when it's opened, and its sound is turned up 3x for listening. Say *"Hey comma, increase mic level"* (1-8x; too high makes road noise sound like words). |
 | It hears the trigger words but not the command | Speak a little slower, keep it short, and say the keywords from the tables. |
 | It answers with only a chime | Run `make_clips` once while online (again after an update that adds commands). |
 | The chip shows *Hey Comma*, not your trigger words | A word isn't in the speech model's dictionary, or it's too short: pick other words. |

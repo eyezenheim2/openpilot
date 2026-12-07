@@ -24,6 +24,9 @@ TEMPERATURE = {"temperature", "temperatures", "temp", "hot", "heat"}
 STORAGE = {"storage", "card", "space"}
 VOLUME = {"volume", "louder", "softer", "quieter"}
 SPEED = {"speed", "cruise"}
+MIC_LEVEL = {"level", "sensitivity", "boost", "gain"}
+MORE = {"increase", "up", "raise", "higher", "more", "louder"}
+LESS = {"decrease", "down", "lower", "less", "softer", "quieter"}
 TIMER_UNITS = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "hour": 3600, "hours": 3600}
 
 # every word the assistant listens for (the recognizer's grammar); anything else is heard as unknown
@@ -40,7 +43,8 @@ VOCABULARY = sorted({
   "reset", "calibration", "calibrate", "recalibrate", "send", "upload", "google", "drive", "all",
   "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
   "straight", "ahead", "speaker", "doing", "how's", "hows",
-} | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | set(NUMBER_WORDS) | set(TIMER_UNITS))
+} | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | MIC_LEVEL | MORE | LESS | set(NUMBER_WORDS)
+  | set(TIMER_UNITS))
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,13 @@ def parse(tokens: list[str]) -> Command | None:
     if "right" in w:
       return Command("pan_right")
     return None
+
+  # how well she hears: "increase mic level", "decrease mic level", "mic level" (the USB-C mic's boost)
+  if w & MIC and w & MIC_LEVEL:
+    more, less = bool(w & MORE), bool(w & LESS)
+    if more != less:
+      return Command("mic_level_up") if more else Command("mic_level_down")
+    return Command("mic_level_status")
 
   # the speaker: "speaker volume up", "louder", "volume down"
   if w & VOLUME:
