@@ -2171,7 +2171,7 @@
               "key": "BlindspotCam",
               "widget": "toggle",
               "title": "Blind-Spot Camera",
-              "description": "While onroad, stream the USB webcam (Sonix 0c45:636b). A camera icon by the speed blinks red while video comes in, and a \"no video\" warning shows if it stops."
+              "description": "While onroad, runs the USB webcams on the hub as a dashcam, up to four: front, left, right, rear. With Record on they record in HD (30 fps AVI, SD card first); they can show on the driving screen when you signal, and during home sentry they also show on comma connect in low res."
             },
             {
               "key": "BlindspotCamRecord",
