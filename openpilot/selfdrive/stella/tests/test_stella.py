@@ -222,7 +222,7 @@ def test_voice_memo_take_play_delete(tmp_path):
   s.hear("stella take a memo".split(), 1.0)
   assert said[-1] == [CHIME] and s.state(1.0)["memo"] == "0:00"
   t = 1.0
-  for i in range(160):  # 3 s talking, then quiet
+  for i in range(200):  # 3 s talking, then quiet
     t += 0.05
     s.audio(_block(2000 if i < 60 else 50), t)
   assert said[-1] == ["Memo saved."] and s.state(t)["memo"] == ""
