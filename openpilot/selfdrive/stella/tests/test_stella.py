@@ -167,7 +167,8 @@ def test_every_reply_is_a_narrator_clip(tmp_path):
                "match fairy tale on", "green light alert on", "lead car alert off", "show the battery", "be quiet",
                "talk to me", "what's the offset", "the weather", "steer ratio", "steer ratio range",
                "fixed steer ratio on", "change steer ratio to sixteen point one", "steer ratio twenty three",
-               "steering tighter", "learned steer ratio", "move left"]:
+               "steering tighter", "learned steer ratio", "timer one minute", "how much time is left",
+               "cancel the timer", "cancel the timer", "timer forty five seconds", "move left"]:
     t += 10.0
     s.hear(["stella"] + text.split(), t)
     s.tick(t + 6.0, car)  # the offset prompt times out: "No change"
@@ -187,3 +188,24 @@ def test_steer_ratio_and_offset_status_shown_big(tmp_path):
   assert s.state(10.1)["prompt"]["text"] == "Camera offset: 2 centimeters right"
   s.hear("stella steering looser".split(), 20.0)  # moving: refused, shown grey
   assert s.state(20.1)["prompt"] == {"text": "Steer ratio: stop first", "state": "none", "left": 0.0}
+
+
+def test_the_timer_counts_down_big_and_says_when_its_done(tmp_path):
+  s, said = _stella(tmp_path)
+  s.hear("stella set a timer for ten minutes".split(), 0.0)
+  assert said[-1] == ["Timer set for", "10", "minutes."] and s.state(0.0)["timer"] == "10:00"
+  assert s.state(55.5)["timer"] == "9:05"
+  s.hear("stella how much time is left".split(), 300.0)
+  assert said[-1] == ["5", "minutes left."]
+  s.tick(599.0, {})
+  assert s.state(599.0)["timer"] == "0:01"
+  s.tick(600.0, {})
+  assert said[-1] == [CHIME, "Timer done."] and s.state(600.0)["timer"] == ""
+  assert s.state(600.1)["prompt"]["text"] == "Timer done"
+  s.hear("stella cancel the timer".split(), 700.0)
+  assert s.state(700.0)["caption"] == "No timer running"
+  s.hear("stella timer forty five seconds".split(), 800.0)
+  s.hear("stella cancel the timer".split(), 810.0)
+  assert s.state(810.0)["caption"] == "Timer cancelled" and s.state(810.0)["timer"] == ""
+  s.hear("stella timer five hours".split(), 900.0)
+  assert s.state(900.0)["caption"] == "That's longer than I can time" and s.state(900.0)["timer"] == ""

@@ -32,6 +32,7 @@ WARN_S = 10.0
 STANDSTILL_V = 0.1  # m/s, as the on-screen steer ratio control
 OFFSET_STEP = 0.01  # m
 OFFSET_MAX = 0.35  # m
+TIMER_MAX_S = 160 * 60  # the narrator's numbers go to 160
 RATIO_STEP = 0.1
 RATIO_MIN_FACTOR, RATIO_MAX_FACTOR, RATIO_ABS_MAX = 0.75, 1.25, 23.33
 UNSURE_CONF = 0.6  # a number heard with less confidence than this is asked back
@@ -106,7 +107,31 @@ LINES = [
   "Steer ratio", "fixed.", "learned.", "Learned steer ratio.", "The steer ratio isn't learned yet.",
   "Can't change the steer ratio while driving. Stop first.", "Did you say", "Say yes or no.",
   "From", "to", "isn't in range.",
+  "Timer set for", "second.", "seconds.", "minute.", "minutes.", "Timer cancelled.", "No timer running.",
+  "Timer done.", "second left.", "seconds left.", "minute left.", "minutes left.", "That's longer than I can time.",
 ]
+
+
+def duration_parts(sec: float, suffix: str = ".") -> list[str]:
+  """The narrator's clips for a duration: "10", "minutes." / "45", "seconds." (whole minutes from a minute up)."""
+  sec = int(round(sec))
+  if sec >= 60:
+    n, unit = int(round(sec / 60)), "minute"
+  else:
+    n, unit = max(1, sec), "second"
+  return [str(n), f"{unit}{'s' if n != 1 else ''}{suffix}"]
+
+
+def duration_text(sec: float) -> str:
+  n, unit = duration_parts(sec, "")
+  return f"{n} {unit}"
+
+
+def clock(sec: float) -> str:
+  """The countdown: 1:05:00, 9:59, 0:07."""
+  sec = max(0, int(-(-sec // 1)))  # round up: it reads 0:00 only when it's done
+  h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+  return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
 class Stella:
@@ -125,6 +150,7 @@ class Stella:
     self.prompt: dict | None = None  # the hold-the-wheel prompt: {"text", "deadline", "state", "until", "step"}
     self.last_offset_t = -1e9
     self.rec_since: float | None = None
+    self.timer_end: float | None = None  # the timer, on the monotonic clock
     self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0}
 
   # ---------------------------------------------------------------- hearing
@@ -206,7 +232,32 @@ class Stella:
       self._show(f"Camera offset: {offset_text(v)}", True, t)
     elif n.startswith("ratio_"):
       self._ratio(cmd, t)
+    elif n.startswith("timer_"):
+      self._timer(cmd, t)
     return cmd
+
+  # ---------------------------------------------------------------- the timer
+  def _timer(self, cmd: Command, t: float) -> None:
+    n = cmd.name
+    if n == "timer_set":
+      sec = float(cmd.value or 0)
+      sec = int(round(sec / 60)) * 60 if sec >= 60 else int(round(sec))  # whole minutes, as she says it
+      if sec > TIMER_MAX_S:
+        self._reply("That's longer than I can time", None, t)
+        return
+      if sec < 1:
+        self._reply("Sorry, say that again?", None, t)
+        return
+      self.timer_end = t + sec
+      self._reply(f"Timer set for {duration_text(sec)}", ["Timer set for"] + duration_parts(sec), t)
+    elif self.timer_end is None:
+      self._reply("No timer running", None, t)
+    elif n == "timer_cancel":
+      self.timer_end = None
+      self._reply("Timer cancelled", None, t)
+    else:  # status
+      left = self.timer_end - t
+      self._reply(f"{duration_text(left)} left", duration_parts(left, " left."), t)
 
   def _show(self, text: str, ok: bool, t: float) -> None:
     """The big box on the driving screen, as the camera offset's result: green for a value or a change, grey when
@@ -317,6 +368,11 @@ class Stella:
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
     self.car = car
+    if self.timer_end is not None and t >= self.timer_end:
+      self.timer_end = None
+      self._reply("Timer done", [CHIME, "Timer done."], t)
+      if self.prompt is None or self.prompt["state"] != "wait":
+        self.prompt = {"text": "Timer done", "deadline": t, "state": "done", "until": t + 6.0, "step": 0}
     pr = self.prompt
     if pr is None:
       return
@@ -337,7 +393,8 @@ class Stella:
   def state(self, t: float, extra: dict | None = None) -> dict:
     s = {"t": t, "listening": t <= self.listen_until, "caption": self.caption[0] if t <= self.caption[1] else "",
          "warn": self.warn[0] if t <= self.warn[1] else "", "rec": self.rec_since is not None and self.cabin.on,
-         "rec_since": self.rec_since, "prompt": None}
+         "rec_since": self.rec_since, "prompt": None,
+         "timer": clock(self.timer_end - t) if self.timer_end is not None else ""}
     if self.prompt is not None:
       s["prompt"] = {"text": self.prompt["text"], "state": self.prompt["state"],
                      "left": max(0.0, self.prompt["deadline"] - t) if self.prompt["state"] == "wait" else 0.0}

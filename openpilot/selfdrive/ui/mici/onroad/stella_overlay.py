@@ -5,6 +5,7 @@
             "Stella: plug in the mic" without the USB-C mic, and "Stella: setup" until the recognizer is installed
   caption   her answer, at the bottom (her name in yellow), for a few seconds
   prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
+  timer     a big countdown at the top while Stella's timer runs ("Stella, set a timer for ten minutes")
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
 
 The file is read at most five times a second; a state older than 2 s (stellad stopped) shows nothing.
@@ -65,6 +66,8 @@ class StellaOverlay(Widget):
     now = time.monotonic()
     if s.get("rec"):
       self._rec(rect, rec_time(s.get("rec_since"), now), now)
+    if s.get("timer"):
+      self._timer(rect, str(s["timer"]))
     self._chip(rect, s, now)
     if s.get("caption"):
       self._caption(rect, s["caption"])
@@ -120,6 +123,20 @@ class StellaOverlay(Widget):
       tw = self._text_w(tag, 16) + 12
       rl.draw_rectangle_rounded(rl.Rectangle(tx, my - 11, tw, 22), 0.4, 8, BLUE)
       rl.draw_text_ex(gui_app.font(FontWeight.BOLD), tag, rl.Vector2(tx + 6, my - 8), 16, 0, WHITE)
+
+  def _timer(self, rect: rl.Rectangle, text: str) -> None:
+    """The countdown, big, top center-right (REC sits top left of center): readable at a glance."""
+    label, size, lsize = "TIMER", 64, 22
+    tw = self._text_w(text, size)
+    w = max(tw, self._text_w(label, lsize, FontWeight.SEMI_BOLD)) + 48
+    h = 22 + lsize + size + 4
+    x, y = rect.x + rect.width * 0.70 - w / 2, rect.y + 10
+    r = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(r, 0.3, 12, BACK)
+    rl.draw_rectangle_rounded_lines_ex(r, 0.3, 12, 3, BLUE)
+    lw = self._text_w(label, lsize, FontWeight.SEMI_BOLD)
+    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), label, rl.Vector2(x + (w - lw) / 2, y + 8), lsize, 0, BLUE)
+    rl.draw_text_ex(gui_app.font(FontWeight.BOLD), text, rl.Vector2(x + (w - tw) / 2, y + 12 + lsize), size, 0, WHITE)
 
   def _caption(self, rect: rl.Rectangle, text: str) -> None:
     size, h = 24, 40

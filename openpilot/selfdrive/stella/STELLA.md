@@ -141,6 +141,17 @@ Any that only change after a restart get made live or are dropped.
 | show debug / hide debug | ShowDebugInfo | "Debug on." / "Debug off." |
 | rear camera · side cameras · front camera · cameras off | BlindspotCamView | "Rear camera." … |
 
+### Timer
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| set a timer for ten minutes · timer forty five seconds · timer an hour · timer one and a half hours | Starts the timer (up to 160 minutes; a number alone is minutes; a new one replaces the old) | "Timer set for 10 minutes." |
+| how much time is left · what's the timer | Status | "5 minutes left." |
+| cancel the timer · stop the timer | Stops it | "Timer cancelled." |
+| (when it's up) | Chime, the big box "Timer done" | "Timer done." |
+
+While it runs, a **big countdown** ("TIMER 9:05") sits at the top of the driving screen. It lives in stellad, so it
+ends if the car is turned off.
+
 ### Stella herself
 | Say "Stella, …" | Does | Stella says |
 |---|---|---|
