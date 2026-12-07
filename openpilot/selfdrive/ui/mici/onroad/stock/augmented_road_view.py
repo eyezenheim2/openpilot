@@ -44,6 +44,7 @@ UNCOLORED_ALERTS = ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverU
 DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 
 
+SWITCH_S = 2.0  # s the recorder is off while it restarts for a new camera (the manager looks twice a second)
 SMART_CAMERA_ORDER = (3, 0, 1, 2)  # a tap in smart camera mode: all, road, wide, selfie (SmartCameraView)
 
 
@@ -214,6 +215,7 @@ class AugmentedRoadView(CameraView):
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
     self._smart_camera_since: float | None = None  # smart camera mode: when the REC started
+    self._switch_until: float | None = None  # the recorder restarting for a new camera until then
     self._smart_camera_views: dict = {}  # its own plain camera views (no color grade), made the first time they're shown
 
   def is_swiping_left(self) -> bool:
@@ -246,8 +248,7 @@ class AugmentedRoadView(CameraView):
       return
     super()._handle_mouse_release(mouse_pos)
 
-  @staticmethod
-  def _next_smart_camera() -> None:
+  def _next_smart_camera(self) -> None:
     """all -> road -> wide -> selfie (the driver camera) -> all. Selfie cam on: the tap leaves it, to all."""
     if ui_state.selfie_cam_param:
       ui_state.params.put_bool("SelfieCam", False)
@@ -259,6 +260,10 @@ class AugmentedRoadView(CameraView):
         else SMART_CAMERA_ORDER[0]
     ui_state.params.put("SmartCameraView", new)
     ui_state.smart_camera_view = new
+    if ui_state.sentry_param:  # the recorder restarts with the new camera: a new recording, REC from 0:00
+      ui_state.params.put_bool("SmartCameraSwitching", True)
+      self._switch_until = time.monotonic() + SWITCH_S
+      self._smart_camera_since = None
 
   def _render(self, rect: rl.Rectangle):
     # Offroad shows the side panel in its disengaged state with text in the camera area
@@ -360,7 +365,13 @@ class AugmentedRoadView(CameraView):
     """Smart camera mode (SmartCameraMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the
     time recorded (loggerd records the camera as on a drive)."""
     now = time.monotonic()
-    if self._smart_camera_since is None:
+    if self._switch_until is not None and now >= self._switch_until:
+      self._switch_until = None
+      ui_state.params.put_bool("SmartCameraSwitching", False)
+    recording = ui_state.sentry_param and self._switch_until is None  # at home it records only with sentry on
+    if not recording:
+      self._smart_camera_since = None
+    elif self._smart_camera_since is None:
       self._smart_camera_since = now
     self._content_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width, self.rect.height)
     r = self._content_rect
@@ -387,6 +398,8 @@ class AugmentedRoadView(CameraView):
         lf = gui_app.font(FontWeight.BOLD)
         rl.draw_text_ex(lf, label, rl.Vector2(pane.x + 8, pane.y + pane.height - 24), 16, 0, rl.Color(255, 255, 255, 200))
     rl.end_scissor_mode()
+    if self._smart_camera_since is None:  # not recording (sentry off, or switching cameras): no REC
+      return
     s = int(now - self._smart_camera_since)
     elapsed = f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
     font = gui_app.font(FontWeight.BOLD)

@@ -291,6 +291,10 @@ def hardware_thread(end_event, hw_queue) -> None:
         home_onroad = params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")
       active = home_onroad and not onroad_conditions["ignition"]  # onroad only because of it: process_config keeps
       if active != home_onroad_active:                              # the driving processes (models etc.) off, cooler
+        if home_onroad_active and onroad_conditions["ignition"]:
+          # the car's ignition came on during a home mode: a short offroad cycle, so every process (and the recorder's
+          # choice of cameras) starts fresh as for a normal drive
+          offroad_cycle_count = sm.frame
         home_onroad_active = active
         params.put_bool("HomeOnroadActive", active)
       onroad_conditions["ignition"] = onroad_conditions["ignition"] or home_onroad

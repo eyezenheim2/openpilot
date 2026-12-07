@@ -119,7 +119,8 @@ class UIState(UIStateSP):
     self.in_car: bool = False  # a car harness connected (pandaStates)
     self.home_onroad_param: bool = False  # HomeOnroad: onroad with no car harness, at home (hardwared does the same)
     self.smart_camera_view: int = 0  # SmartCameraView: 0 road, 1 wide, 2 driver, 3 all
-    self.selfie_cam_param: bool = False  # SelfieCam: smart camera mode on the driver camera
+    self.selfie_cam_param: bool = False
+    self.sentry_param: bool = False  # BlindspotCamSentry: at home, records only with it on  # SelfieCam: smart camera mode on the driver camera
     self.smart_camera_param: bool = False  # SmartCameraMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -300,6 +301,7 @@ class UIState(UIStateSP):
     self.home_onroad_param = self.params.get_bool("HomeOnroad")
     self.smart_camera_param = self.params.get_bool("SmartCameraMode")
     self.selfie_cam_param = self.params.get_bool("SelfieCam")
+    self.sentry_param = self.params.get_bool("BlindspotCamSentry")
     try:
       self.smart_camera_view = int(self.params.get("SmartCameraView", return_default=True) or 0)
     except (TypeError, ValueError):
