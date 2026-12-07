@@ -156,7 +156,7 @@ ends if the car is turned off.
 ### Voice memos
 | Say "Stella, …" | Does | Stella says |
 |---|---|---|
-| take a memo · voice memo · record a memo · new note | Chime, then records you (the USB-C mic) until 2.5 s of quiet, up to 2 minutes; a big pulsing "MEMO 0:12" while it records | "Memo saved." (or "Nothing to save." if you said nothing) |
+| take a memo · voice memo · record a memo · new note | Chime, then records you (the USB-C mic) until 3 s of quiet once you've talked (8 s to start), up to 2 minutes; a big pulsing "MEMO 0:12" while it records | "Memo saved." (or "Nothing to save." if you said nothing) |
 | play my memo · play the last memo | Plays the newest memo through the narrator | — |
 | delete my memo | Deletes the newest memo | "Memo deleted." |
 | cancel the memo | Stops one being recorded, nothing kept | "Memo cancelled." |

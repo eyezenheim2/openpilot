@@ -1,4 +1,5 @@
-"""Stella's voice memos: "Stella, take a memo", then talk; it ends after a few seconds of quiet (or 2 minutes), and
+"""Stella's voice memos: "Stella, take a memo", then talk; it ends after 3 s of quiet once you've talked (or 2 minutes; nothing
+saved if you haven't started within 8 s), and
 "Stella, play my memo" plays the last one back. One WAV each in /data/stella/memos (16 kHz mono, the USB-C mic),
 named by the time: memo_20261206_161012.wav. Nothing else is kept; "Stella, delete my memo" removes the last one.
 """
@@ -10,9 +11,10 @@ import numpy as np
 
 MEMO_DIR = Path('/data/stella/memos')
 RATE = 16000
-START_DELAY_S = 0.6  # her chime plays first: not part of the memo
-QUIET_END_S = 2.5  # this long quiet after you've spoken ends the memo
-NOTHING_S = 6.0  # no voice this long after the start: nothing saved
+START_DELAY_S = 1.0  # her chime (and its echo in the cabin) plays first: not part of the memo
+QUIET_END_S = 3.0  # this long quiet after you've spoken ends the memo
+NOTHING_S = 8.0  # no voice this long after the start: nothing saved
+TALK_S = 0.5  # this much voice before the memo counts as started: a chime, a click or a bump isn't talking
 MAX_S = 120.0
 VOICE_X = 2.5  # a block this many times louder than the cabin's background counts as voice
 VOICE_MIN = 60.0  # int16 RMS: never below this
@@ -33,6 +35,7 @@ class MemoRecorder:
     self.path: Path | None = None
     self._w: wave.Wave_write | None = None
     self._heard = False
+    self._voice_s = 0.0
     self._last_voice = 0.0
 
   @property
@@ -42,6 +45,7 @@ class MemoRecorder:
   def start(self, t: float) -> None:
     self.started = t + START_DELAY_S
     self._heard = False
+    self._voice_s = 0.0
     self._last_voice = self.started
     stem = time.strftime("memo_%Y%m%d_%H%M%S", time.localtime(self.clock()))
     self.path, i = self.dir / f"{stem}.wav", 2
@@ -64,7 +68,10 @@ class MemoRecorder:
       self._w.setframerate(RATE)
     self._w.writeframes(pcm)
     if level > max(self.floor * VOICE_X, VOICE_MIN):
-      self._heard, self._last_voice = True, t
+      self._voice_s += len(pcm) / 2 / RATE
+      self._last_voice = t
+      if self._voice_s >= TALK_S:
+        self._heard = True
     if not self._heard and t - self.started >= NOTHING_S:
       return self._finish(keep=False)
     if (self._heard and t - self._last_voice >= QUIET_END_S) or t - self.started >= MAX_S:
