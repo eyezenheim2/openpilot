@@ -124,6 +124,37 @@ def test_compress_makes_speech_louder_without_clipping():
     assert rms(y) > 1.3 * rms(x), text  # at least ~2.3 dB louder on average
 
 
+def test_punch_is_louder_in_the_speaker_band_and_cuts_bass():
+  from openpilot.selfdrive.ui.audio_routing import COMP_PEAK, _read_clip, highpass, punch
+  from openpilot.selfdrive.ui.narration_text import clip_name
+  from pathlib import Path
+  root = Path(__file__).resolve().parents[2] / "assets" / "sounds" / "narration" / "voice_a"
+  band_rms = lambda a, r: float(np.sqrt(np.mean(highpass(a, r, 400.0) ** 2)))  # noqa: E731
+  for text in ("Lead car slowing.", "It's", "65"):
+    x, rate = _read_clip(root / f"{clip_name(text)}.wav")
+    y = punch(x, rate)
+    assert len(y) == len(x)
+    assert np.abs(y).max() == pytest.approx(COMP_PEAK, rel=1e-3)
+    assert band_rms(y, rate) > 1.4 * band_rms(x, rate), text  # ~3 dB+ louder where the speaker can play
+
+
+def test_highpass_removes_bass_keeps_voice():
+  from openpilot.selfdrive.ui.audio_routing import highpass
+  rate = 16000
+  t = np.arange(rate) / rate
+  low = highpass(np.sin(2 * np.pi * 80 * t).astype(np.float32), rate)
+  mid = highpass(np.sin(2 * np.pi * 1500 * t).astype(np.float32), rate)
+  assert np.abs(low).max() < 0.15
+  assert np.abs(mid).max() > 0.95
+
+
+def test_soft_limit_keeps_full_scale_and_lifts_quiet_parts():
+  from openpilot.selfdrive.ui.audio_routing import soft_limit
+  y = soft_limit(np.array([-1.0, -0.2, 0.0, 0.2, 1.0], np.float32))
+  assert y[0] == pytest.approx(-1.0) and y[-1] == pytest.approx(1.0) and y[2] == 0.0
+  assert y[3] > 0.4  # 0.2 comes up a lot
+
+
 def test_line_carries_its_volume():
   p, now = NarrationPlayer(48000), time.monotonic()
   assert p.handle_request({**request(["Stop sign."]), "volume": 40}, now=now) and p.volume == 40

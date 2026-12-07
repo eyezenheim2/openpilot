@@ -37,12 +37,14 @@ def part_path(part: str, voice: str, clip_dir: Path, memo_dir: Path = MEMO_DIR) 
     return memo_dir / name
   return clip_dir / voice / f"{clip_name(part)}.wav"
 USB_HINT = "usb"
-# voice clips get gentle compression on load: quiet syllables come up, peaks stay put, so speech sounds louder
-# on the comma four's fixed-gain speaker (the chime is left as is)
+# voice clips get "punch" on load so speech sounds louder on the comma four's fixed-gain speaker (the chime is left as is):
+# cut the bass the little speaker can't play, compress so quiet syllables come up, then a soft limiter for extra density
+PUNCH_HIGHPASS_HZ = 280.0  # 2nd-order Butterworth-shaped cut below this
+PUNCH_LIMIT_DRIVE = 2.5  # tanh soft limiter drive (1 = almost none)
 COMP_BLOCK_S = 0.005  # envelope resolution
 COMP_RELEASE_S = 0.08
-COMP_THRESHOLD = 0.12  # envelope level where compression starts (full scale = 1)
-COMP_RATIO = 3.0
+COMP_THRESHOLD = 0.05  # envelope level where compression starts (full scale = 1)
+COMP_RATIO = 5.0
 COMP_PEAK = 0.97  # makeup gain brings the peak back up to this
 
 
@@ -119,8 +121,26 @@ def line_seconds(voice: str, parts: list[str], clip_dir: Path = NARRATION_DIR) -
   return total
 
 
+def highpass(x: np.ndarray, rate: int, cutoff_hz: float = PUNCH_HIGHPASS_HZ) -> np.ndarray:
+  """Zero-phase bass cut (2nd-order Butterworth magnitude, applied in the frequency domain). numpy only."""
+  if len(x) < 2 or cutoff_hz <= 0:
+    return x
+  spec = np.fft.rfft(x)
+  f = np.fft.rfftfreq(len(x), 1.0 / rate)
+  mag = np.zeros_like(f)
+  mag[1:] = 1.0 / np.sqrt(1.0 + (cutoff_hz / f[1:]) ** 4)
+  return np.fft.irfft(spec * mag, len(x)).astype(np.float32)
+
+
+def soft_limit(x: np.ndarray, drive: float = PUNCH_LIMIT_DRIVE) -> np.ndarray:
+  """tanh soft limiter scaled so full scale stays full scale: louder average level, no hard clipping."""
+  if len(x) == 0 or drive <= 0:
+    return x
+  return (np.tanh(drive * x) / np.tanh(drive)).astype(np.float32)
+
+
 def compress(x: np.ndarray, rate: int) -> np.ndarray:
-  """Gentle speech compressor: blockwise peak envelope with instant attack and smooth release, ratio above a threshold,
+  """Speech compressor: blockwise peak envelope with instant attack and smooth release, ratio above a threshold,
   then makeup gain to COMP_PEAK. Runs once per clip when it's loaded."""
   if len(x) == 0:
     return x
@@ -134,6 +154,15 @@ def compress(x: np.ndarray, rate: int) -> np.ndarray:
     env[i] = level
   gain = np.where(env > COMP_THRESHOLD, (np.maximum(env, 1e-9) / COMP_THRESHOLD) ** (1 / COMP_RATIO - 1), 1.0)
   y = x * np.repeat(gain, block)[:len(x)]
+  peak = np.abs(y).max()
+  return (y * (COMP_PEAK / peak)).astype(np.float32) if peak > 0 else y
+
+
+def punch(x: np.ndarray, rate: int) -> np.ndarray:
+  """Bass cut, compression, soft limiter: about +5-6 dB louder speech in the band the comma four's speaker plays."""
+  if len(x) == 0:
+    return x
+  y = soft_limit(compress(highpass(x, rate), rate))
   peak = np.abs(y).max()
   return (y * (COMP_PEAK / peak)).astype(np.float32) if peak > 0 else y
 
@@ -161,13 +190,13 @@ class NarrationPlayer:
   def _clip(self, voice: str, text: str) -> np.ndarray:
     if text.startswith(MEMO_PREFIX):  # a voice memo: read each time (memos come and go), evened out like the clips
       x, rate = _read_clip(part_path(text, voice, self.clip_dir, self.memo_dir))
-      return _resample(compress(x, rate), rate, self.sample_rate)
+      return _resample(punch(x, rate), rate, self.sample_rate)
     key = (voice, text) if text != CHIME else ("", CHIME)
     if key not in self._cache:
       path = self.clip_dir / CHIME_FILE if text == CHIME else self.clip_dir / voice / f"{clip_name(text)}.wav"
       x, rate = _read_clip(path)
       if text != CHIME:
-        x = compress(x, rate)
+        x = punch(x, rate)
       self._cache[key] = _resample(x, rate, self.sample_rate)
     return self._cache[key]
 
