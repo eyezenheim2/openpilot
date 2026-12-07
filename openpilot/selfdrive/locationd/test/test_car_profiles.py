@@ -63,3 +63,34 @@ def test_keeps_three_cars(tmp_path):
     pr.save(cp.car_key(vin, "X"), f"car{i}", vin)
   keys = [c["key"] for c in pr.cars()]
   assert len(keys) == 3 and "vin_" + ACCORD not in keys  # the least recently driven one went
+
+
+def test_survives_a_reset(tmp_path):
+  ACC = cp.car_key(ACCORD, "HONDA_ACCORD_11G")
+  CIV = cp.car_key(CIVIC, "HONDA_CIVIC_2022")
+  sd = tmp_path / "sd" / "car_profiles.bin"
+  sd.parent.mkdir()
+  params = P(CalibrationParams=b"accord-cal")
+  pr = cp.Profiles(params, tmp_path / "data")
+  pr.switch(ACC)
+  pr.save(ACC, "Accord", ACCORD)
+  pr.switch(CIV)
+  params.put("CalibrationParams", b"civic-cal")
+  pr.save(CIV, "Civic", CIVIC)
+  sd.write_bytes(params.get(cp.BUNDLE_PARAM))  # what export() writes when the card is mounted
+  bundle = params.get(cp.BUNDLE_PARAM)
+
+  # the reset: /data erased, sunnylink's restore puts the backed-up setting back
+  for source, fresh_params, sd_path in (("sunnylink backup", P(**{cp.BUNDLE_PARAM: bundle}), tmp_path / "none.bin"),
+                                        ("sd card", P(), sd)):
+    pr2 = cp.Profiles(fresh_params, tmp_path / f"data-after-{source[:2]}")
+    assert pr2.recover(sd_path) == source
+    assert {c["key"] for c in pr2.cars()} == {ACC, CIV}
+    assert pr2.switch(ACC)  # the first drive after the reset: the Accord's own calibration goes in, restart
+    assert fresh_params.get("CalibrationParams") == b"accord-cal"
+    assert pr2.recover(sd_path) is None  # only when /data/car_profiles is empty
+
+
+def test_nothing_to_recover(tmp_path):
+  pr = cp.Profiles(P(), tmp_path / "data")
+  assert pr.recover(tmp_path / "none.bin") is None and pr.active() is None
