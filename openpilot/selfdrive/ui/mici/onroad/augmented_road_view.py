@@ -62,7 +62,7 @@ ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 SCREENSHOT_LONG_TOUCH_SECONDS = 5
 SCREENSHOT_STATUS_SECONDS = 3.0
 HUD_CONTROLS_SECONDS = 5.0
-BRAKE_PCT_SIZE = 68  # the brake %: twice the PRNDL letters (34)
+BRAKE_PCT_SIZE = 56  # the brake %: a bit smaller than twice the PRNDL letters (34)
 # the big brake % only once you'd feel it: 15% is 0.6 m/s^2 (about 0.06 g) of braking asked for (100% = 4 m/s^2).
 # Below that it's like lifting off the gas; the dashes under PRNDL still show any braking.
 BRAKE_PCT_FELT = 0.15
@@ -666,7 +666,7 @@ class AugmentedRoadView(CameraView):
     rect = self._content_rect
     percent_text = f"{round(brake_pressure * 100)}%"
     font = gui_app.font(FontWeight.DISPLAY)
-    percent_font_size = BRAKE_PCT_SIZE  # twice the PRNDL letters
+    percent_font_size = BRAKE_PCT_SIZE
     percent_extent = measure_text_cached(font, percent_text, percent_font_size, 0)
     # centered on the screen, at the height of the follow-distance car icon (long_indicator.py: 100 px down), on a
     # dark backing (over the "mph" while braking)
