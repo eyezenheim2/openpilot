@@ -145,6 +145,35 @@ class Profiles:
         continue
     return None
 
+  def newest(self) -> float:
+    """When any car's values were last saved (0: none)."""
+    try:
+      return max((f.stat().st_mtime for f in self.root.glob('*/*.bin') if not f.parent.name.endswith(('.new', '.old'))),
+                 default=0.0)
+    except OSError:
+      return 0.0
+
+  def sync_sd(self, sd_path: Path = SD_BUNDLE) -> str | None:
+    """The SD card, as soon as it's in (car_profiles_sd.py, parked or driving): every car copied onto it when it has
+    none or an older copy; or, after a reset (no cars here), the card's back here. Returns what it did, or None."""
+    try:
+      if not sd_path.parent.is_mount():
+        return None
+      card = sd_path.stat().st_mtime if sd_path.exists() else 0.0
+    except OSError:
+      return None
+    if not self.cars():
+      return "recovered from the sd card" if card and self.recover(sd_path) else None
+    if card >= self.newest():
+      return None
+    tmp = sd_path.with_suffix('.tmp')
+    try:
+      tmp.write_bytes(self.pack())
+      tmp.replace(sd_path)
+      return "copied to the sd card"
+    except OSError:
+      return None
+
   def save(self, key: str, label: str, vin: str = "") -> int:
     """The current values in params into this car's profile (written beside, then swapped in). Returns how many."""
     d = self.root / key
