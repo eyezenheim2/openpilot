@@ -66,7 +66,7 @@ def not_home(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def records(started: bool, params: Params, CP: car.CarParams) -> bool:
   # recording: always on a drive; at home only in smart camera mode (onroad at home is just the screen)
-  return not_home(started, params, CP) or params.get_bool("SmartCameraMode")
+  return not_home(started, params, CP) or params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")
 
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started

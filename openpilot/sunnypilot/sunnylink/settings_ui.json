@@ -1694,6 +1694,12 @@
               ]
             },
             {
+              "key": "SelfieCam",
+              "widget": "toggle",
+              "title": "Selfie Cam",
+              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie, and recorded even with driver camera recording off. Never applies in the car."
+            },
+            {
               "key": "BuiltinMic",
               "widget": "toggle",
               "title": "Built-in Mic",

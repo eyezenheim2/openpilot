@@ -119,6 +119,7 @@ class UIState(UIStateSP):
     self.in_car: bool = False  # a car harness connected (pandaStates)
     self.home_onroad_param: bool = False  # HomeOnroad: onroad with no car harness, at home (hardwared does the same)
     self.smart_camera_view: int = 0  # SmartCameraView: 0 road, 1 wide, 2 driver, 3 all
+    self.selfie_cam_param: bool = False  # SelfieCam: smart camera mode on the driver camera
     self.smart_camera_param: bool = False  # SmartCameraMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -281,17 +282,19 @@ class UIState(UIStateSP):
   def home_onroad(self) -> bool:
     """Onroad at home: no car harness and the HomeOnroad (or SmartCameraMode) toggle on, as hardwared decides."""
     return not self.in_car and self.panda_type != log.PandaState.PandaType.unknown and \
-      (self.home_onroad_param or self.smart_camera_param)
+      (self.home_onroad_param or self.smart_camera_param or self.selfie_cam_param)
 
   @property
   def smart_camera_mode(self) -> bool:
     """Smart camera mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
-    return self.started and not self.in_car and not self.ignition and self.smart_camera_param  # the car's ignition wins
+    return (self.started and not self.in_car and not self.ignition and  # the car's ignition wins
+            (self.smart_camera_param or self.selfie_cam_param))
 
   def update_params(self) -> None:
     # For slower operations
     self.home_onroad_param = self.params.get_bool("HomeOnroad")
     self.smart_camera_param = self.params.get_bool("SmartCameraMode")
+    self.selfie_cam_param = self.params.get_bool("SelfieCam")
     try:
       self.smart_camera_view = int(self.params.get("SmartCameraView", return_default=True) or 0)
     except (TypeError, ValueError):
