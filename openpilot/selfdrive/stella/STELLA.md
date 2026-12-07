@@ -185,6 +185,23 @@ Only one step at a time: asking again while one is pending or settling gets *"On
 The final value shows on the driving screen for a few seconds after every change (for example **CAMERA OFFSET +0.03**
 or **FIXED STEER RATIO ON 16.1**).
 
+### 🎯 Reset calibration (stopped and disengaged only)
+
+The same reset as **Settings → Device → Reset Calibration**: it clears the learned camera calibration (and the learned
+torque, vehicle and steering-delay values) and restarts openpilot's driving processes, so openpilot relearns them as you drive.
+
+| Say | Stella says |
+|---|---|
+| reset calibration · recalibrate · redo the calibration | "Reset calibration? Say yes or no." |
+| *(then)* yes | "Calibration reset. It relearns as you drive." |
+| *(then)* no · *(or nothing for 5 s)* | "Okay, no change." / nothing changes |
+
+- **She always asks first.** Only "yes" within 5 seconds resets; "no" or silence leaves everything as it was.
+- **Disengaged only**, like the Settings button (openpilot and MADS both off): *"Disengage to reset calibration."*
+- **Stopped only**, since the reset briefly restarts openpilot: *"Stop first to reset calibration."*
+- **She finishes talking first.** The reset happens about 3 seconds after her answer, and only if you're still stopped
+  and disengaged.
+
 ---
 
 ## On screen

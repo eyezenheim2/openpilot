@@ -23,6 +23,8 @@ def p(text):
   ("show the battery", "battery_show"), ("hide the battery", "battery_hide"),
   ("be quiet", "voice_off"), ("talk to me", "voice_on"), ("i'm back", "voice_on"),
   ("move left", "offset_left"), ("a bit right", "offset_right"), ("scoot left", "offset_left"),
+  ("reset calibration", "calib_reset"), ("reset the calibration please", "calib_reset"), ("recalibrate", "calib_reset"),
+  ("can you redo the calibration", "calib_reset"),
   ("what's the offset", "offset_status"), ("where am i", "offset_status"),
   ("show camera offset", "offset_status"), ("camera offset", "offset_status"), ("offset status", "offset_status"),
   ("show steer ratio", "ratio_status"), ("steer ratio", "ratio_status"),
