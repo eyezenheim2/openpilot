@@ -19,3 +19,5 @@ openpilot/common/hardware/comma/updater filter=lfs diff=lfs merge=lfs -text
 openpilot/selfdrive/modeld/models/driving_supercombo.onnx -filter -diff -merge -text
 # drive narration voice clips: regular files (see tools/narration/README.md)
 openpilot/selfdrive/assets/sounds/narration/** -filter -diff -merge -text
+# SMART_CAMERA.md's pictures: regular files, so they show on GitHub without the LFS server
+openpilot/selfdrive/dashcam/docs/*.png -filter -diff -merge -text

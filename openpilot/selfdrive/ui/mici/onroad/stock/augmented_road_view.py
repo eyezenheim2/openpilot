@@ -467,6 +467,10 @@ class AugmentedRoadView(CameraView):
       text, color = "Webcam: couldn't start", rl.Color(255, 170, 0, 255)
     elif state == "no_wifi":
       text, color = "Webcam: connect the comma to Wi-Fi", rl.Color(255, 170, 0, 255)
+    elif state == "restarting":
+      text, color = "Webcam: no video, restarting the stream...", rl.Color(255, 170, 0, 255)
+    elif state == "no_video":
+      text, color = "Webcam: no video from the camera - reboot the comma", rl.Color(255, 90, 60, 255)
     else:
       text, color = "Webcam: starting...", rl.Color(200, 200, 200, 255)
     font = gui_app.font(FontWeight.BOLD)

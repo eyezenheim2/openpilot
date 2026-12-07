@@ -236,7 +236,8 @@ class DeviceLayoutMici(NavScroller):
     wifi_webcam = BigParamControl("wifi webcam", "WifiWebcam",
                                       description="At home: the driver camera streams over Wi-Fi to a computer on the same " +
                                                   "network (the screen shows the address). In OBS: Media Source, input " +
-                                                  "format h264, then Start Virtual Camera for Zoom etc. Anyone on the same " +
+                                                  "format h264, then Start Virtual Camera for Zoom etc. The built-in mic " +
+                                                  "streams too (mic.wav, same address). Anyone on the same " +
                                                   "Wi-Fi can open it while it's on. Never applies in the car.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
