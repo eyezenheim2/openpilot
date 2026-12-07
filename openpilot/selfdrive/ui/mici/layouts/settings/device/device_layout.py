@@ -215,8 +215,12 @@ class DeviceLayoutMici(NavScroller):
     builtin_mic = BigParamControl("built-in mic", "BuiltinMic", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
                                   description="The comma's own mic, when the assistant's USB-C mic isn't in use. Off: the alerts " +
                                               "don't get louder in a noisy cabin (they stay at their volume floor).")
+    home_onroad = BigParamControl("onroad at home", "HomeOnroad",
+                                  description="Plugged in at home (no car harness): show the driving screen anyway, to try " +
+                                              "the screen, the cameras and the voice assistant. Never applies in the car: " +
+                                              "there only the car turning on starts openpilot.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
-                           ("BuiltinMic", builtin_mic))
+                           ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -243,6 +247,7 @@ class DeviceLayoutMici(NavScroller):
       voice,
       self._wake_btn,
       builtin_mic,
+      home_onroad,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,
