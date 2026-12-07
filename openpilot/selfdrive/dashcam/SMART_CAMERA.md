@@ -231,7 +231,7 @@ YouTube** in sunnylink (that puts the comma onroad by itself). **"Hey comma, sto
 | **grid** | every camera side by side, the USB ones too |
 | **selfie** | just you |
 
-- 1280 × 720, 20 fps, about **2.5 Mbps** (~1.1 GB of data an hour) + the mic (the USB-C mic, else the comma's).
+- 1280 × 720 at an exact 30 fps (a new picture 15 times a second), about **2.5 Mbps** (~1.1 GB of data an hour) + the mic (the USB-C mic, else the comma's).
 - If the connection drops it reconnects by itself (2 s, 4 s … up to 30 s apart).
 - The screen's **red light shows LIVE** while it streams.
 - How it's doing: `cat /dev/shm/golive_status.json` (live, connecting, retrying with the error, no_key).

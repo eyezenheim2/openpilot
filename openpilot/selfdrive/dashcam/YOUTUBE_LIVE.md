@@ -120,11 +120,11 @@ The comma's screen shows a **blinking red light with LIVE** while it streams, so
 
 ## Data, power and heat
 
-Measured on a comma four, streaming the forward picture for about 9 minutes:
+Measured on a comma four, streaming the forward picture for about 9 minutes (before the switch to 30 fps, at 20):
 
 | | |
 |---|---|
-| **Video** | 1280 × 720, 20 frames a second, H.264, about 2.5 Mbps (a full frame every 2 s) |
+| **Video** | 1280 × 720 at an exact 30 frames a second (a new picture 15 times a second, each sent twice, like OBS), H.264, about 2.5 Mbps (a full frame every 2 s) |
 | **Sound** | The USB-C mic if plugged in, else the comma's own, as AAC 48 kHz. No mic: silence, so YouTube keeps the stream |
 | **Data** | About **1.1 GB an hour** of your phone plan |
 | **Frames** | 10,337 sent in 8.6 minutes: the full 20 a second, none dropped |
@@ -158,7 +158,7 @@ chmod +x /data/cputemp
 date +%s; cat /dev/shm/golive_status.json; echo; pgrep -af go_live
 ```
 
-Good: `"state": "live"`, the `time` within a second or two of the first number, `frames` going up about 20 a second,
+Good: `"state": "live"`, the `time` within a second or two of the first number, `frames` going up about 30 a second,
 and a `go_live` process.
 
 | State | Means |
@@ -176,6 +176,7 @@ and a `go_live` process.
 |---|---|
 | Studio says "Connect streaming software to go live" while the comma says `live` | The key on the comma isn't the one selected in Studio: compare them under Stream settings |
 | Studio shows the preview but viewers don't | Auto-start is off: click **Go live** in Studio |
+| Studio stays on "Preparing stream" with Excellent health | Check the **Stream health** tab's messages; an older version sent an uneven 20 fps that YouTube couldn't process: update |
 | `retrying` with a network error | Check the hotspot has internet. A weak signal while walking: it reconnects by itself |
 | "Not while driving." when you say go live | The car's harness is plugged in: unplug the comma from the car |
 | "No YouTube stream key yet." | Step 3 |
