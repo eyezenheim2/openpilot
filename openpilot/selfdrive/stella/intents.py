@@ -30,7 +30,7 @@ VOCABULARY = sorted({
   "ratio", "looser", "up", "down", "range", "fixed", "learned", "point",
   "timer", "for", "an", "half", "cancel", "how", "much", "time", "remaining", "and",
   "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
-  "reset", "calibration", "calibrate", "recalibrate",
+  "reset", "calibration", "calibrate", "recalibrate", "send", "upload", "google", "drive", "all",
 } | ON | OFF | MIC | set(NUMBER_WORDS) | set(TIMER_UNITS))
 
 
@@ -107,6 +107,8 @@ def parse(tokens: list[str]) -> Command | None:
 
   # voice memos: "take a memo", "play my memo", "delete my memo" (before "record": "record a memo" is a memo)
   if w & {"memo", "memos", "note"}:
+    if w & {"send", "upload"} or "drive" in w:  # "send my memo to google drive", "upload all my memos"
+      return Command("memo_upload_all") if "all" in w else Command("memo_upload")
     if "play" in w:
       return Command("memo_play")
     if w & {"delete", "erase"}:

@@ -94,11 +94,15 @@ class MemoRecorder:
     self.started = None
     return "saved" if keep else "empty"
 
-  def last(self) -> Path | None:
+  def all(self) -> list[Path]:
+    """The saved memos, oldest first (not one still being recorded)."""
     try:
-      memos = sorted(p for p in self.dir.glob('memo_*.wav') if p != self.path or not self.recording)
+      return sorted(p for p in self.dir.glob('memo_*.wav') if p != self.path or not self.recording)
     except OSError:
-      return None
+      return []
+
+  def last(self) -> Path | None:
+    memos = self.all()
     return memos[-1] if memos else None
 
   def delete_last(self) -> bool:
