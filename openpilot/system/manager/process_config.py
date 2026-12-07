@@ -66,12 +66,12 @@ def not_home(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def home_selfie(started: bool, params: Params, CP: car.CarParams) -> bool:
   # at home on the selfie view: the driver monitoring model runs, for the face box (the "in shot" green box)
-  return params.get_bool("HomeOnroadActive") and (params.get_bool("SelfieCam") or params.get_bool("UsbWebcam") or
+  return params.get_bool("HomeOnroadActive") and (params.get_bool("SelfieCam") or params.get_bool("WifiWebcam") or
                                                   params.get("SmartCameraView", return_default=True) == 2)
 
-def usb_webcam(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # at home: the driver camera to a computer over the USB-C cable (selfdrive/dashcam/usb_webcam.py)
-  return started and params.get_bool("HomeOnroadActive") and params.get_bool("UsbWebcam")
+def wifi_webcam(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # at home: the driver camera streamed over Wi-Fi, a wifi webcam (selfdrive/dashcam/webcam.py)
+  return started and params.get_bool("HomeOnroadActive") and params.get_bool("WifiWebcam")
 
 def home(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HomeOnroadActive")
@@ -163,7 +163,7 @@ procs = [
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], and_(logging, records)),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], and_(only_onroad, records)),
-  NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(or_(livestream, notcar), usb_webcam)),
+  NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(or_(livestream, notcar), wifi_webcam)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
   NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(driverview, livestream), enabled=not WEBCAM),
@@ -208,7 +208,7 @@ procs = [
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", and_(honda_objects, not_home)),
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
   PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
-  PythonProcess("usb_webcamd", "openpilot.selfdrive.dashcam.usb_webcam", usb_webcam, enabled=not PC),  # webcam over USB-C
+  PythonProcess("webcamd", "openpilot.selfdrive.dashcam.webcam", wifi_webcam, enabled=not PC),  # webcam over USB-C
   PythonProcess("blindspot_smalld", "openpilot.selfdrive.dashcam.smalld", blindspot_small),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),

@@ -3,19 +3,12 @@ import threading
 import types
 import urllib.request
 
-from openpilot.selfdrive.dashcam import usb_webcam as uw
+from openpilot.selfdrive.dashcam import webcam as uw
 
 
-def test_the_gadget_is_agnos_own_with_just_usb_networking():
-  assert f"{uw.CONFIG}/usb_gadget/g1" == uw.GADGET  # set_adb.sh's: ADB and the webcam share it
-  assert "functions/ncm.0" in uw.SETUP and "echo a600000.dwc3 > UDC" in uw.SETUP
-  assert "pidof adbd" in uw.TEARDOWN  # never unbinds ADB's connection
-
-
-def test_the_cable_network_gives_no_gateway_or_dns():
-  s = uw.network_script("usb0")
-  assert "ip addr replace 192.168.47.1/24 dev usb0" in s and "--interface=usb0" in s
-  assert "--dhcp-option=3" in s and "--dhcp-option=6" in s and "--port=0" in s
+def test_the_address_shown():
+  assert uw.stream_url("192.168.12.170") == "http://192.168.12.170:8090/cam.h264"
+  assert uw.stream_url(None).startswith("http://<comma IP>")
 
 
 def test_frames_start_at_a_keyframe():
@@ -50,4 +43,4 @@ def test_status_for_the_screen(tmp_path, monkeypatch):
   monkeypatch.setattr(uw, "STATUS", str(tmp_path / "s.json"))
   uw.write_status("ready", 1)
   st = json.loads((tmp_path / "s.json").read_text())
-  assert st["state"] == "ready" and st["viewers"] == 1 and st["url"] == "http://192.168.47.1:8090/cam.h264"
+  assert st["state"] == "ready" and st["viewers"] == 1 and st["url"].endswith(":8090/cam.h264")

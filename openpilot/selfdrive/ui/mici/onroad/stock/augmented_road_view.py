@@ -46,7 +46,7 @@ UNCOLORED_ALERTS = ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverU
 DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 
 
-USB_WEBCAM_STATUS = '/dev/shm/usb_webcam.json'  # usb_webcam.py's state
+WEBCAM_STATUS = '/dev/shm/webcam.json'  # webcam.py's state
 RECORD_BUTTON_R = 34  # px: the selfie view's record button
 SWITCH_S = 2.0  # s the recorder is off while it restarts for a new camera (the manager looks twice a second)
 SMART_CAMERA_ORDER = (3, 0, 1, 2)  # a tap in smart camera mode: all, road, wide, selfie (SmartCameraView)
@@ -258,7 +258,7 @@ class AugmentedRoadView(CameraView):
 
   @staticmethod
   def _selfie_view() -> bool:
-    return ui_state.selfie_cam_param or ui_state.usb_webcam_param or ui_state.smart_camera_view == 2
+    return ui_state.selfie_cam_param or ui_state.wifi_webcam_param or ui_state.smart_camera_view == 2
 
   def _record_button(self) -> tuple[rl.Vector2, float]:
     """The selfie view's record button: bottom right."""
@@ -407,7 +407,7 @@ class AugmentedRoadView(CameraView):
     r = self._content_rect
     rl.draw_rectangle_rec(r, rl.BLACK)
     rl.begin_scissor_mode(int(r.x), int(r.y), int(r.width), int(r.height))
-    choice = 2 if (ui_state.selfie_cam_param or ui_state.usb_webcam_param) else ui_state.smart_camera_view  # selfie / webcam
+    choice = 2 if (ui_state.selfie_cam_param or ui_state.wifi_webcam_param) else ui_state.smart_camera_view  # selfie / webcam
     if choice == 3:  # all: the road camera on the left half, wide and driver stacked on the right
       g = 2
       half_w, half_h = (r.width - g) / 2, (r.height - g) / 2
@@ -432,7 +432,7 @@ class AugmentedRoadView(CameraView):
         lf = gui_app.font(FontWeight.BOLD)
         rl.draw_text_ex(lf, label, rl.Vector2(pane.x + 8, pane.y + pane.height - 24), 16, 0, rl.Color(255, 255, 255, 200))
     rl.end_scissor_mode()
-    if ui_state.usb_webcam_param:
+    if ui_state.wifi_webcam_param:
       self._draw_webcam_status()
     elif selfie:
       self._draw_record_button(recording, now)
@@ -452,21 +452,23 @@ class AugmentedRoadView(CameraView):
     rl.draw_text_ex(font, "REC " + elapsed, rl.Vector2(cx + 18, cy - size / 2), size, 0, rl.WHITE)
 
   def _draw_webcam_status(self) -> None:
-    """USB webcam: what the computer needs (usb_webcam.py writes its state), at the bottom."""
+    """WiFi webcam: the address to open on the computer (webcam.py writes its state), at the bottom."""
     try:
-      with open(USB_WEBCAM_STATUS) as f:
+      with open(WEBCAM_STATUS) as f:
         st = json.load(f)
     except (OSError, ValueError):
       st = {}
     state, viewers = st.get("state", "starting"), int(st.get("viewers", 0) or 0)
     if state == "ready":
-      text = f"USB webcam: streaming to {viewers} viewer{'s' if viewers != 1 else ''}" if viewers else \
-        f"USB webcam ready: {st.get('url', '')}"
+      text = f"Webcam: streaming to {viewers} viewer{'s' if viewers != 1 else ''}" if viewers else \
+        f"Webcam: {st.get('url', '')}"
       color = rl.Color(40, 230, 90, 255) if viewers else rl.WHITE
     elif state == "error":
-      text, color = "USB webcam: couldn't start the USB connection", rl.Color(255, 170, 0, 255)
+      text, color = "Webcam: couldn't start", rl.Color(255, 170, 0, 255)
+    elif state == "no_wifi":
+      text, color = "Webcam: connect the comma to Wi-Fi", rl.Color(255, 170, 0, 255)
     else:
-      text, color = "USB webcam: starting...", rl.Color(200, 200, 200, 255)
+      text, color = "Webcam: starting...", rl.Color(200, 200, 200, 255)
     font = gui_app.font(FontWeight.BOLD)
     size = 20
     w = measure_text_cached(font, text, size, 0).x

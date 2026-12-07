@@ -364,7 +364,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SmartCameraMode", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"SmartCameraView", {PERSISTENT | BACKUP, INT, "0"}},
     {"SelfieCam", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"UsbWebcam", {PERSISTENT | BACKUP, BOOL, "0"}},  // at home: the driver camera to a computer over the USB-C cable (usb_webcam.py)
+    {"WifiWebcam", {PERSISTENT | BACKUP, BOOL, "0"}},  // at home: the driver camera streamed over Wi-Fi (selfdrive/dashcam/webcam.py)
     {"SmartCameraSwitching", {CLEAR_ON_MANAGER_START, BOOL}},
     {"SelfieRecording", {CLEAR_ON_MANAGER_START, BOOL}},  // UI: selfie view, its record button pressed: the driver camera records  // UI: the camera just changed: the recorder restarts with it  // at home: the driver camera full screen and recorded (like smart camera mode)  // smart camera mode's screen: 0 road (narrow), 1 wide, 2 driver, 3 all  // onroad at home like HomeOnroad, recording, the screen just the road camera and REC
     {"BuiltinMic", {PERSISTENT | BACKUP, BOOL, "0"}},  // micd: the comma's built-in mic (off: only the assistant's USB-C mic, when she's on)

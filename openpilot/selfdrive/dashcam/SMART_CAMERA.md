@@ -17,7 +17,7 @@ On the comma: **Settings → Device**, after *built-in mic*. In sunnylink: the *
 | **smart camera mode** | The cameras full screen, with no overlays. Records with **sentry** on. |
 | **smart camera** | Which camera smart camera mode starts on: **road**, **wide**, **driver** or **all**. |
 | **selfie cam** | Starts straight on the driver camera, mirrored like a selfie. Records only with its record button. |
-| **usb webcam** | The driver camera to a computer over the USB-C cable, as a webcam through OBS. See [USB webcam](#usb-webcam-the-driver-camera-on-your-computer). |
+| **wifi webcam** | The driver camera over Wi-Fi to a computer, as a webcam through OBS. See [WiFi webcam](#wifi-webcam-the-driver-camera-on-your-computer). |
 | **Sentry Mode** *(sunnylink only, Developer page)* | Recording on for smart camera mode, and the cabin's sound in the car. See [Sentry](#sentry-and-sound). |
 
 Each one starts openpilot by itself within about a second of turning it on (no need to turn on *onroad at home* too),
@@ -79,34 +79,29 @@ right after stopping), the sound is kept as a `.wav` and the MP4 is made the nex
 
 ---
 
-## USB webcam (the driver camera on your computer)
+## WiFi webcam (the driver camera on your computer)
 
-The comma's kernel can't be a true plug-in USB camera, but it can be a **USB network adapter** (the same thing its
-ADB uses). So the driver camera streams to your computer over the cable, and **OBS** turns it into a webcam.
+The driver camera streams over **Wi-Fi** to a computer on the same network, and **OBS** turns it into a webcam.
+No cable to the computer.
 
-**On the comma:** Settings → Device → **usb webcam** on. The screen shows the driver camera with the face box and, at
-the bottom, *USB webcam ready: http://192.168.47.1:8090/cam.h264* (green with a viewer count once something watches).
-
-**Plug in:** a USB-C cable from the comma to the computer. Unplug the USB-C hub / mic first: the port is the
-computer's now. The computer sees a new network adapter and gets an address (192.168.47.x) on its own. Your
-internet isn't affected: the cable only reaches the comma.
+**On the comma:** Settings → Device → **wifi webcam** on. The screen shows the driver camera with the face box and,
+at the bottom, the address to open, like *Webcam: http://192.168.12.170:8090/cam.h264* (green with a viewer count
+once something watches). The comma has to be on the same Wi-Fi as the computer (or the computer on its hotspot).
 
 **In OBS** (free, obsproject.com):
 1. Sources → **+** → **Media Source**.
-2. Uncheck **Local File**. **Input:** `http://192.168.47.1:8090/cam.h264`. **Input Format:** `h264`.
+2. Uncheck **Local File**. **Input:** the address from the comma's screen. **Input Format:** `h264`.
    Uncheck *Restart playback when source becomes active*; set *Network Buffering* to the lowest.
 3. Resize it to fill the canvas, then **Start Virtual Camera**.
 4. In Zoom / Teams / Discord / the browser, pick **OBS Virtual Camera** as the camera.
 
-Check it without OBS: open `http://192.168.47.1:8090/` in a browser (a help page), or play the stream in VLC
+Check it without OBS: open `http://<the comma's address>:8090/` in a browser (a help page), or play the stream in VLC
 (*Open Network Stream*).
 
-- 1280×720 at 20 fps from the comma's hardware video encoder (almost no extra load), about 0.3 s behind.
+- 1280×720 at 20 fps from the comma's hardware video encoder (almost no extra load), about 0.3–0.5 s behind.
 - Video only. Mirrored or not is up to the app (Zoom mirrors your own preview only).
-- The computer powers the comma through the cable. If it reboots, use a powered USB-C port or a power bank on a
-  USB-C splitter.
-- **Windows:** Windows 10 (2004+) and 11 have the driver built in; if the adapter shows a yellow mark in Device
-  Manager, update its driver and pick *UsbNcm Host Device*. **Mac / Linux:** nothing to install.
+- Runs fine on a power bank, so the comma can sit anywhere in Wi-Fi range.
+- ⚠️ Anyone on the same Wi-Fi can open the stream while it's on. Turn it off when you're done.
 
 ---
 
@@ -167,8 +162,8 @@ Use a **USB-C PD power bank of 18 W or more**. A small 5 V / 2 A one may not kee
 | No REC in road / wide / all | Sentry is off (sunnylink → Developer → Sentry Mode). |
 | Selfie: only a `.wav`, no `.mp4` | Making the MP4 needs PyAV (the dashcam's). `grep selfie /data/log/swaglog.* \| tail` shows what happened. |
 | No sound | Plug in the USB-C mic (or the built-in one is used). Check the mic meter on the driving screen. |
-| USB webcam: no network adapter on the computer | Use a data USB-C cable (not charge-only); unplug and replug; the screen should say *ready*. |
-| USB webcam: OBS shows nothing | Input Format must be `h264`; check `http://192.168.47.1:8090/` loads in a browser first. |
+| Webcam: "connect the comma to Wi-Fi" | The comma isn't on a network: join the same Wi-Fi as the computer. |
+| Webcam: OBS shows nothing | Input Format must be `h264`; check `http://<address>:8090/` loads in a browser first; same Wi-Fi? |
 | Comma reboots on the power bank | It needs more power: an 18 W+ USB-C PD bank, or *onroad at home* / one camera instead of *all*. |
 
 ---
