@@ -289,7 +289,7 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 - **REC**, **TIMER** and **MEMO** banners at the top while they're running.
 - **The mic meter**, just under the brake-pressure dashes: what the USB-C mic hears while it waits for the trigger
   words (after its boost), "MIC" on the left and the mic level (*3x*) on the right. Talking normally should light about
-  half; the last two dashes are red (too loud). It gives way to the brake % while braking.
+  half; the last two dashes are red (too loud).
 - **Hold-the-wheel prompt** with its countdown for camera offset changes.
 
 ## Coming later
