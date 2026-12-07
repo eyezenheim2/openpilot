@@ -125,7 +125,8 @@ def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
   assert shown.caption == ('Stop sign', 'Stopping', (230, 70, 60)) and shown.stop_sign
   assert gone.caption == () and not gone.stop_sign
   with_box, without = q.video_overlay(q.QCAM_SIZE, shown), q.video_overlay(q.QCAM_SIZE, gone)
-  assert with_box.getpixel((263, q.BORDER + 10))[3] > 0 and without.getpixel((263, q.BORDER + 10))[3] == 0  # the box on top
+  yb = 330 - q.border(526) - int(330 * 0.03) - 5
+  assert with_box.getpixel((263, yb))[3] > 0 and without.getpixel((263, yb))[3] == 0  # the box at the bottom
   x, y = q.QCAM_SIZE[0] - q.BORDER - 10 - int(330 * 0.105), q.BORDER + 10 + int(330 * 0.21) + 10 + int(330 * 0.09)
   assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
 
