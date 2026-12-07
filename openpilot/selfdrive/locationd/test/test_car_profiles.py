@@ -94,3 +94,17 @@ def test_survives_a_reset(tmp_path):
 def test_nothing_to_recover(tmp_path):
   pr = cp.Profiles(P(), tmp_path / "data")
   assert pr.recover(tmp_path / "none.bin") is None and pr.active() is None
+
+
+def test_choices_and_restoring_a_car_by_hand(tmp_path):
+  params = P(CalibrationParams=b"accord-cal")
+  pr = cp.Profiles(params, tmp_path)
+  acc, civ = cp.car_key(ACCORD, "HONDA_ACCORD_11G"), cp.car_key(CIVIC, "HONDA_CIVIC_2022")
+  pr.switch(acc)
+  pr.save(acc, "Honda Accord 11G …000001", ACCORD)
+  pr.switch(civ)
+  params.put("CalibrationParams", b"civic-cal")
+  pr.save(civ, "Honda Civic 2022 …000002", CIVIC)
+  assert [label for label, _ in pr.choices()] == ["Honda Civic 2022 …000002", "Honda Accord 11G …000001"]  # newest first
+  assert pr.restore_car(acc) > 0 and params.get("CalibrationParams") == b"accord-cal" and pr.active() == acc
+  assert pr.restore_car("vin_NOTSAVED") == 0

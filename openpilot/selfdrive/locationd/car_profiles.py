@@ -184,6 +184,24 @@ class Profiles:
         self.params.remove(k)
     return n
 
+  def restore_car(self, key: str) -> int:
+    """By hand (Settings > Device > restore from): this car's values in now, whatever car this is. Until the next drive's
+    start, which goes by the car again; meanwhile car_profilesd stops saving (they aren't its car's any more)."""
+    if not (self.root / key).is_dir():
+      return 0
+    n = self.load(key)
+    self._set_active(key)
+    return n
+
+  def choices(self) -> list[tuple[str, str]]:
+    """(label, key) of each saved car for a menu, most recently driven first; same labels told apart."""
+    out, seen = [], {}
+    for info in self.cars():
+      label = info['label']
+      seen[label] = seen.get(label, 0) + 1
+      out.append((label if seen[label] == 1 else f"{label} ({seen[label]})", info['key']))
+    return out
+
   def switch(self, key: str) -> bool:
     """At the start of a drive in car `key`: put its values in if it isn't the car they're from. True if they changed
     (openpilot's driving processes then need a restart to use them)."""
@@ -254,12 +272,15 @@ def main() -> None:
     time.sleep(1)
     if time.monotonic() >= next_save:
       next_save = time.monotonic() + SAVE_S
+      if profiles.active() != key:
+        continue  # another car's restored by hand (restore from): don't save its values as this car's
       try:
         profiles.save(key, label, vin)
       except OSError:
         cloudlog.exception("car_profiles: save failed")
   try:
-    profiles.save(key, label, vin)  # the drive's end
+    if profiles.active() == key:
+      profiles.save(key, label, vin)  # the drive's end
   except OSError:
     pass
 
