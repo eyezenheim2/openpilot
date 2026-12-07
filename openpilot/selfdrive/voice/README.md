@@ -169,21 +169,21 @@ These change how the car steers, so the assistant is strict about them.
 
 ### ↔️ Camera offset (while driving)
 
-Shifts where the car sits in the lane: **+ is left, − is right**, up to **±35 cm**. There's no "center", since every
+Shifts where the car sits in the lane: **+ is left, − is right**, up to **±0.35**, read out just as the screen shows it (e.g. "minus zero point zero three" for −0.03). There's no "center", since every
 mount is different; you find your own spot.
 
 | Say | Does |
 |---|---|
-| move left · a bit left · scoot left | **+1 cm** (left) |
-| move right · a bit right · scoot right | **−1 cm** (right) |
+| move left · a bit left · scoot left | **+0.01** (left) |
+| move right · a bit right · scoot right | **−0.01** (right) |
 | what's the offset? · where am I | Tells you the current value, no change |
 
 **Every change needs your hands on the wheel:**
 
 1. *"Hey comma, move left."* → It says **"Hands on the wheel."** Nothing changes yet.
-2. The screen shows **"Hold the wheel to move left 1 cm"** with a 5-second countdown.
+2. The screen shows **"Hold the wheel for +0.01"** with a 5-second countdown.
 3. **Hold the wheel with a light turning force** (the car's steering sensor has to feel it; resting hands aren't enough).
-   - Felt → green **"Moved: 3 cm left"**, and exactly one 1 cm step is applied.
+   - Felt → green **"Moved: +0.03"** (it says "Camera offset, plus zero point zero three"), and exactly one 0.01 step is applied.
    - Not felt in 5 s → grey **"No change"**, and it says *"No change. Hands on the wheel first."*
 
 Only one step at a time: asking again while one is pending or settling gets *"One at a time."* At the limit:

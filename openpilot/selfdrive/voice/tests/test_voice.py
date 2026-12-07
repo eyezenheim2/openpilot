@@ -65,7 +65,7 @@ def test_recording_starts_only_by_voice_with_the_one_time_warning(tmp_path):
   assert s.state(30.1)["warn"] == ""  # the warning only once
 
 
-def test_camera_offset_waits_for_the_wheel_one_cm_at_a_time(tmp_path):
+def test_camera_offset_waits_for_the_wheel_one_step_at_a_time(tmp_path):
   s, said = _voice(tmp_path, CameraOffset=0.02)
   car = {"v_ego": 15.0, "steering_pressed": False, "learned_ratio": 15.3}
   s.hear("hey comma move left".split(), 0.0)
@@ -75,7 +75,7 @@ def test_camera_offset_waits_for_the_wheel_one_cm_at_a_time(tmp_path):
   s.hear("hey comma move left".split(), 1.0)  # while one is waiting
   assert s.state(1.0)["caption"] == "One at a time"
   s.tick(2.0, dict(car, steering_pressed=True))  # hands on the wheel: one step
-  assert s.params.get("CameraOffset") == 0.03 and s.state(2.0)["prompt"]["text"] == "Moved: 3 centimeters left"
+  assert s.params.get("CameraOffset") == 0.03 and s.state(2.0)["prompt"]["text"] == "Moved: +0.03"
   s.hear("hey comma move right".split(), 3.0)  # within 2 s of the change
   assert s.state(3.0)["caption"] == "One at a time"
   s.hear("hey comma move right".split(), 9.0)
@@ -185,7 +185,8 @@ def test_steer_ratio_and_offset_status_shown_big(tmp_path):
   s.hear("hey comma show steer ratio".split(), 0.0)
   assert s.state(0.1)["prompt"]["text"] == "Steer ratio 15.3 (learned)"
   s.hear("hey comma show camera offset".split(), 10.0)
-  assert s.state(10.1)["prompt"]["text"] == "Camera offset: 2 centimeters right"
+  assert s.state(10.1)["prompt"]["text"] == "Camera offset: -0.02"
+  assert said[-1] == ["Camera offset,", "minus", "zero", "point", "zero", "2"]
   s.hear("hey comma steering looser".split(), 20.0)  # moving: refused, shown grey
   assert s.state(20.1)["prompt"] == {"text": "Steer ratio: stop first", "state": "none", "left": 0.0}
 
