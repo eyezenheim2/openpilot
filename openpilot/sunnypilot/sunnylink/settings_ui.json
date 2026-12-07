@@ -1658,16 +1658,36 @@
               "description": "Say \"Hey comma, \u2026\" to change settings by voice, through the USB-C mic (plugged in). Nothing is saved unless you say \"Hey comma, record\"."
             },
             {
+              "key": "HomeFeatures",
+              "widget": "toggle",
+              "title": "Home Features",
+              "description": "The at-home modes, with the comma unplugged from the car: onroad at home, smart camera mode (and its sentry recording), selfie cam, wifi webcam and YouTube live. Off (default): stock, none of them start. Never affects the car."
+            },
+            {
               "key": "HomeOnroad",
               "widget": "toggle",
               "title": "Onroad at Home",
-              "description": "Plugged in at home (no car harness), show the driving screen anyway to try the screen, cameras and voice assistant. Never applies in the car."
+              "description": "Plugged in at home (no car harness), show the driving screen anyway to try the screen, cameras and voice assistant. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
             },
             {
               "key": "SmartCameraMode",
               "widget": "toggle",
               "title": "Smart Camera Mode",
-              "description": "At home (no car harness), openpilot starts and records the road camera like a drive; the screen shows just the camera with a REC icon, no overlays. Never applies in the car."
+              "description": "At home (no car harness), openpilot starts and records the road camera like a drive; the screen shows just the camera with a REC icon, no overlays. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
             },
             {
               "key": "SmartCameraView",
@@ -1691,19 +1711,40 @@
                   "value": 3,
                   "label": "All"
                 }
+              ],
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
               ]
             },
             {
               "key": "SelfieCam",
               "widget": "toggle",
               "title": "Selfie Cam",
-              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie. Its on-screen record button saves the video with sound (the USB-C mic, else the built-in one) as an MP4 in /data/media/0/selfie. Recording people needs their consent in California. Never applies in the car."
+              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie. Its on-screen record button saves the video with sound (the USB-C mic, else the built-in one) as an MP4 in /data/media/0/selfie. Recording people needs their consent in California. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
             },
             {
               "key": "WifiWebcam",
               "widget": "toggle",
               "title": "WiFi Webcam",
-              "description": "At home, the driver camera streams over Wi-Fi to a computer on the same network (the comma's screen shows the address). In OBS, add a Media Source with input format h264, then Start Virtual Camera to use it in Zoom and other apps. The comma's built-in mic streams too (mic.wav at the same address). Anyone on the same Wi-Fi can open it while it's on. Never applies in the car."
+              "description": "At home, the driver camera streams over Wi-Fi to a computer on the same network (the comma's screen shows the address). In OBS, add a Media Source with input format h264, then Start Virtual Camera to use it in Zoom and other apps. The comma's built-in mic streams too (mic.wav at the same address). Anyone on the same Wi-Fi can open it while it's on. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
             },
             {
               "key": "BuiltinMic",
@@ -2226,7 +2267,14 @@
               "key": "GoLive",
               "widget": "toggle",
               "title": "Go Live on YouTube",
-              "description": "Streams the comma's cameras and mic straight to your YouTube channel, for walking around or parked, with the comma unplugged from the car (on a power bank, on your phone's hotspot). Never on a drive. Needs your stream key (YouTube Studio > Go live > Stream), set once over SSH. About 2.5 Mbps (around 1.1 GB an hour of data). The screen's red light shows LIVE. Turns itself off when the comma reboots. Or say \"Hey comma, go live\" / \"stop live\"."
+              "description": "Streams the comma's cameras and mic straight to your YouTube channel, for walking around or parked, with the comma unplugged from the car (on a power bank, on your phone's hotspot). Never on a drive. Needs your stream key (YouTube Studio > Go live > Stream), set once over SSH. About 2.5 Mbps (around 1.1 GB an hour of data). The screen's red light shows LIVE. Turns itself off when the comma reboots. Or say \"Hey comma, go live\" / \"stop live\".",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
             },
             {
               "key": "GoLiveLayout",
@@ -2245,6 +2293,13 @@
                 {
                   "value": 2,
                   "label": "Selfie"
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
                 }
               ]
             },
