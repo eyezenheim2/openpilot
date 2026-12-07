@@ -168,7 +168,7 @@ def test_every_reply_is_a_narrator_clip(tmp_path):
                "talk to me", "what's the offset", "the weather", "steer ratio", "steer ratio range",
                "fixed steer ratio on", "change steer ratio to sixteen point one", "steer ratio twenty three",
                "steering tighter", "learned steer ratio", "timer one minute", "how much time is left",
-               "cancel the timer", "cancel the timer", "timer forty five seconds", "move left"]:
+               "cancel the timer", "cancel the timer", "timer forty five seconds", "reset calibration", "move left"]:
     t += 10.0
     s.hear(["stella"] + text.split(), t)
     s.tick(t + 6.0, car)  # the offset prompt times out: "No change"
@@ -234,3 +234,51 @@ def test_voice_memo_take_play_delete(tmp_path):
   assert said[-1] == ["Memo cancelled."] and not s.memo.recording
   s.hear("stella delete my memo".split(), t + 20)
   assert said[-1] == ["Memo deleted."] and s.memo.last() is None
+
+
+def test_reset_calibration_asks_first_disengaged_and_stopped_only(tmp_path):
+  calib = {"CalibrationParams": b"c", "LiveTorqueParameters": b"t", "LiveParametersV2": b"p", "LiveDelay": b"d"}
+  s, said = _stella(tmp_path, **calib)
+  # engaged: refused, nothing asked
+  s.tick(0.0, {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3, "engaged": True})
+  assert s.hear("stella reset calibration".split(), 0.0).name == "calib_reset"
+  assert said[-1] == ["Disengage to reset calibration."] and s.confirm is None
+  # disengaged but moving: refused
+  s.tick(1.0, {"v_ego": 8.0, "steering_pressed": False, "learned_ratio": 15.3, "engaged": False})
+  s.hear("stella recalibrate".split(), 1.0)
+  assert said[-1] == ["Stop first to reset calibration."]
+  # disengaged and stopped: she asks; "no" changes nothing
+  car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3, "engaged": False}
+  s.tick(2.0, car)
+  s.hear("stella reset calibration".split(), 2.0)
+  assert said[-1] == ["Reset calibration? Say yes or no."]
+  s.hear(["no"], 3.0)
+  assert said[-1] == ["Okay, no change."] and s.params.get("CalibrationParams") == b"c"
+  # asked again, "yes": she answers, then the reset a moment later
+  s.hear("stella reset calibration".split(), 10.0)
+  s.hear(["yes"], 11.0)
+  assert said[-1] == ["Calibration reset. It relearns as you drive."]
+  assert s.params.get("CalibrationParams") == b"c"  # not yet: she's still talking
+  s.tick(14.5, car)
+  assert all(s.params.get(k) is None for k in calib) and s.params.get_bool("OnroadCycleRequested")
+
+
+def test_reset_calibration_not_done_if_engaged_meanwhile(tmp_path):
+  s, said = _stella(tmp_path, CalibrationParams=b"c")
+  car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3, "engaged": False}
+  s.tick(0.0, car)
+  s.hear("stella reset calibration".split(), 0.0)
+  s.hear(["yes"], 1.0)
+  s.tick(2.0, dict(car, engaged=True))
+  s.tick(5.0, dict(car, engaged=True))
+  assert s.params.get("CalibrationParams") == b"c" and not s.params.get_bool("OnroadCycleRequested")
+
+
+def test_a_late_yes_does_nothing(tmp_path):
+  s, said = _stella(tmp_path, CalibrationParams=b"c")
+  car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 15.3, "engaged": False}
+  s.tick(0.0, car)
+  s.hear("stella reset calibration".split(), 0.0)
+  s.hear(["yes"], 9.0)  # after the 5 s to answer
+  s.tick(15.0, car)
+  assert s.params.get("CalibrationParams") == b"c"

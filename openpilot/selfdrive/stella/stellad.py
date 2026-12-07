@@ -37,6 +37,8 @@ TIMER_MAX_S = 160 * 60  # the narrator's numbers go to 160
 RATIO_STEP = 0.1
 RATIO_MIN_FACTOR, RATIO_MAX_FACTOR, RATIO_ABS_MAX = 0.75, 1.25, 23.33
 UNSURE_CONF = 0.6  # a number heard with less confidence than this is asked back
+CALIB_DELAY_S = 3.0  # s between her answer and the reset (the reset restarts openpilot's driving processes, her too)
+CALIB_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as Settings -> Device
 CHIME = "[chime]"
 WARNING = "California and some other states require everyone in the car to agree to be recorded. Tell your passengers."
 REFERENCE_CFG = Path('/data/stop_ref/reference.json')
@@ -111,6 +113,8 @@ LINES = [
   "Timer set for", "second.", "seconds.", "minute.", "minutes.", "Timer cancelled.", "No timer running.",
   "Timer done.", "second left.", "seconds left.", "minute left.", "minutes left.", "That's longer than I can time.",
   "Memo saved.", "Nothing to save.", "No memos yet.", "Memo deleted.", "Already recording a memo.", "Memo cancelled.",
+  "Reset calibration? Say yes or no.", "Calibration reset. It relearns as you drive.",
+  "Disengage to reset calibration.", "Stop first to reset calibration.",
 ]
 MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/stella/memos (soundd, audio_routing)
 
@@ -155,7 +159,8 @@ class Stella:
     self.rec_since: float | None = None
     self.timer_end: float | None = None  # the timer, on the monotonic clock
     self.memo = memo or MemoRecorder()
-    self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0}
+    self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0, "engaged": True}
+    self.calib_reset_at: float | None = None  # the reset, a moment after she says so
 
   # ---------------------------------------------------------------- hearing
   def hear(self, words: list[str], t: float, min_conf: float = 1.0) -> Command | None:
@@ -240,7 +245,39 @@ class Stella:
       self._timer(cmd, t)
     elif n.startswith("memo_"):
       self._memo(cmd, t)
+    elif n.startswith("calib_"):
+      self._calibration(cmd, t)
     return cmd
+
+  # ---------------------------------------------------------------- reset calibration (as Settings -> Device)
+  def _calib_refusal(self) -> str | None:
+    """Why the calibration can't be reset now, or None: disengaged (as the Settings button) and stopped (it restarts
+    openpilot's driving processes)."""
+    if self.car.get("engaged", True):
+      return "Disengage to reset calibration"
+    if abs(float(self.car.get("v_ego", 0.0))) > STANDSTILL_V:
+      return "Stop first to reset calibration"
+    return None
+
+  def _calibration(self, cmd: Command, t: float) -> None:
+    why = self._calib_refusal()
+    if why is not None:
+      self.confirm = None
+      self._reply(why, None, t)
+      self._show(why, False, t)
+      return
+    if cmd.name == "calib_reset":  # asked first, always: "yes" resets, "no" or silence doesn't
+      self.confirm = (Command("calib_reset_yes"), t + CONFIRM_S)
+      self._reply("Reset calibration? Say yes or no", None, t)
+      return
+    self._reply("Calibration reset. It relearns as you drive", None, t)
+    self._show("Calibration reset", True, t)
+    self.calib_reset_at = t + CALIB_DELAY_S
+
+  def _do_calib_reset(self) -> None:
+    for k in CALIB_PARAMS:
+      self.params.remove(k)
+    self.params.put_bool("OnroadCycleRequested", True)
 
   # ---------------------------------------------------------------- voice memos
   def _memo(self, cmd: Command, t: float) -> None:
@@ -408,6 +445,10 @@ class Stella:
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
     self.car = car
+    if self.calib_reset_at is not None and t >= self.calib_reset_at:
+      self.calib_reset_at = None
+      if self._calib_refusal() is None:  # still disengaged and stopped
+        self._do_calib_reset()
     if self.timer_end is not None and t >= self.timer_end:
       self.timer_end = None
       self._reply("Timer done", [CHIME, "Timer done."], t)
@@ -509,7 +550,8 @@ def main() -> None:
       pass
 
   pm = messaging.PubMaster(['customReservedRawData0'])
-  sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters'], poll='rawAudioData')
+  sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters', 'selfdriveState', 'selfdriveStateSP'],
+                           poll='rawAudioData')
   stella = Stella(params, say=say)
   clean_old()
   rec, model_dir, enabled, checked, written, mic = None, None, False, -1e9, -1e9, ""
@@ -539,7 +581,9 @@ def main() -> None:
         stella.cabin.stop()
         stella.rec_since = None
     cs = sm['carState']
-    stella.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed),
+    engaged = (not sm.valid['selfdriveState'] or sm['selfdriveState'].enabled or  # unknown counts as engaged
+               (sm.valid['selfdriveStateSP'] and sm['selfdriveStateSP'].mads.enabled))
+    stella.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed), "engaged": bool(engaged),
                     "learned_ratio": float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0})
     try:
       mic = Path('/dev/shm/micd_source').read_text().strip() if t - written > 0.2 else mic

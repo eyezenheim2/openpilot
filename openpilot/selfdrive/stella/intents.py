@@ -30,6 +30,7 @@ VOCABULARY = sorted({
   "ratio", "looser", "up", "down", "range", "fixed", "learned", "point",
   "timer", "for", "an", "half", "cancel", "how", "much", "time", "remaining", "and",
   "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
+  "reset", "calibration", "calibrate", "recalibrate",
 } | ON | OFF | MIC | set(NUMBER_WORDS) | set(TIMER_UNITS))
 
 
@@ -99,6 +100,10 @@ def parse(tokens: list[str]) -> Command | None:
   t = [w.lower().strip(".,?!") for w in tokens if w]
   w = set(t)
   sw = _switch(w)
+
+  # calibration: "reset calibration", "recalibrate" (Stella asks yes or no first)
+  if "recalibrate" in w or (w & {"calibration", "calibrate"} and w & {"reset", "redo"}):
+    return Command("calib_reset")
 
   # voice memos: "take a memo", "play my memo", "delete my memo" (before "record": "record a memo" is a memo)
   if w & {"memo", "memos", "note"}:
