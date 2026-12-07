@@ -4,6 +4,10 @@ Unplug the comma from the car, power it from a charger or a power bank, and it b
 camera, the wide camera and the driver (selfie) camera, on screen and recorded, with sound. It can also be a **wifi
 webcam and mic** for your computer (Zoom, Teams, Discord through OBS). No car needed.
 
+> **Turn on "home features" first** (Settings → Device, or sunnylink's **Home Features**). It's the master switch for
+> every mode on this page and is **off by default**: with it off the comma is stock at home, and these settings are
+> hidden.
+
 Part of the `planted_steering2` branch. **It never does anything in the car** (see [Safety](#safety)).
 
 ---

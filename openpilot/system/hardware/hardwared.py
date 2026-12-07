@@ -288,8 +288,10 @@ def hardware_thread(end_event, hw_queue) -> None:
       if in_car:
         home_onroad = False
       elif sm.frame % HOME_ONROAD_CHECK == 0:
-        home_onroad = (params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam") or
-                       params.get_bool("WifiWebcam") or params.get_bool("GoLive"))  # GoLive: streaming (go_live.py)
+        # HomeFeatures: the master switch (off: stock, none of the home modes start)
+        home_onroad = params.get_bool("HomeFeatures") and (
+          params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam") or
+          params.get_bool("WifiWebcam") or params.get_bool("GoLive"))  # GoLive: streaming (go_live.py)
       active = home_onroad and not onroad_conditions["ignition"]  # onroad only because of it: process_config keeps
       if active != home_onroad_active:                              # the driving processes (models etc.) off, cooler
         if home_onroad_active and onroad_conditions["ignition"]:

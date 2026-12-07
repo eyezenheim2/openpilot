@@ -84,7 +84,11 @@ cat /data/params/d/YouTubeStreamKey; echo
 
 ## 5. Go live
 
-Any of these:
+First, once: turn on **home features** (Settings → Device, or sunnylink's **Home Features**). It's the master switch for
+everything at home and is **off by default** (stock): with it off, YouTube live, smart camera mode and the other home
+modes don't start and their settings are hidden.
+
+Then any of these:
 
 | How | |
 |---|---|
@@ -179,6 +183,7 @@ and a `go_live` process.
 | Studio stays on "Preparing stream" with Excellent health | Check the **Stream health** tab's messages; an older version sent an uneven 20 fps that YouTube couldn't process: update |
 | `retrying` with a network error | Check the hotspot has internet. A weak signal while walking: it reconnects by itself |
 | "Not while driving." when you say go live | The car's harness is plugged in: unplug the comma from the car |
+| The youtube live toggle isn't there, or turning it on does nothing | Turn on **home features** first (Settings → Device) |
 | "No YouTube stream key yet." | Step 3 |
 | It stutters on YouTube, or Stream health warns about the bitrate | A weak signal: ask for a lower setting (15 fps / 960 × 540 / ~1.5 Mbps) |
 | The comma reboots on the power bank | A 5 A / 100 W cable, a 45 W+ bank, or feed the USB hub from the bank's second port |
@@ -224,7 +229,7 @@ For anyone reading the code:
 
 - **`selfdrive/dashcam/go_live.py`** (`golived`): runs only onroad at home (`HomeOnroadActive`: no car harness, no
   ignition) with `GoLive` on (`process_config.go_live`). `GoLive` itself counts as a home mode in hardwared, so turning it
-  on brings the comma onroad.
+  on brings the comma onroad, as long as `HomeFeatures` (the home modes' master switch) is on.
 - **Pictures**: the cameras come straight from camerad over VisionIPC and are shrunk by picking pixels out of the NV12
   buffers (`sentry_grid.Shrinker`). Forward and selfie are drawn in `go_live.Frame`; grid reuses the sentry minutes'
   layout (`sentry_grid.ConnectGrid` at 1280 × 720, the clock square says LIVE). USB cameras come from blindspotd through
