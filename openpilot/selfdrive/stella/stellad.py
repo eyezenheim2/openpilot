@@ -73,6 +73,42 @@ def offset_text(v: float) -> str:
   return f"{cm} centimeter{'s' if cm != 1 else ''} {'left' if v > 0 else 'right'}"
 
 
+def _range_parts(values: list[float]) -> list[str]:
+  return ["From"] + ratio_parts(values[0]) + ["to"] + ratio_parts(values[-1])
+
+
+def offset_parts(v: float) -> list[str]:
+  """The narrator's clips for an offset: "3", "centimeters left." (or "Zero.")."""
+  cm = int(round(abs(v) * 100))
+  if cm == 0:
+    return ["Zero."]
+  return [str(cm), f"centimeter{'s' if cm != 1 else ''} {'left' if v > 0 else 'right'}."]
+
+
+def spoken(text: str) -> str:
+  """A caption as its narrator clip's text: ends with a full stop (the narrator pauses after it)."""
+  return text if text[-1:] in ".?!" else text + "."
+
+
+# Stella's own narrator clips (made on the comma by make_clips.py, in every voice); numbers, "point" and the lines the
+# narrator already had come from the existing clips. Every reply below is one of these, or built from them.
+LINES = [
+  "Recording the cabin.", "Recording stopped.", "Mic's on. I'm recording the cabin for comma connect.",
+  "Okay, going quiet.", "The mic is on.", "The mic is off.", "Going quiet.", "I'm back.",
+  "Experimental mode on.", "Chill mode.", "Closer follow.", "Farther follow.",
+  "That's as close as it goes.", "That's as far as it goes.",
+  "Stop line assist on.", "Stop line assist off.", "Rolling stops.", "Full stops at signs.",
+  "Green light alerts on.", "Green light alerts off.", "Lead car alerts on.", "Lead car alerts off.",
+  "Battery shown.", "Battery hidden.", "Matching Fairy Tale.", "Own stops.",
+  "Sorry, say that again?", "Okay, no change.", "One at a time.", "Hands on the wheel.",
+  "No change. Hands on the wheel first.", "Camera offset,", "centimeter left.", "centimeters left.",
+  "centimeter right.", "centimeters right.", "Zero.",
+  "Steer ratio", "fixed.", "learned.", "Learned steer ratio.", "The steer ratio isn't learned yet.",
+  "Can't change the steer ratio while driving. Stop first.", "Did you say", "Say yes or no.",
+  "From", "to", "isn't in range.",
+]
+
+
 class Stella:
   """What Stella does with what she hears; no audio or messaging here (testable)."""
   def __init__(self, params, say=lambda parts: None, cabin: CabinRecorder | None = None, warned_file: Path = WARNED_FILE,
@@ -100,7 +136,7 @@ class Stella:
         cmd, self.confirm = self.confirm[0], None
         if ans:
           return self.do(Command(cmd.name, cmd.value), t)
-        self._reply("Okay, no change", [CHIME], t)
+        self._reply("Okay, no change", None, t)
         return None
     rest = after_wake(words)
     if rest is None:
@@ -114,11 +150,11 @@ class Stella:
     self.listen_until = -1e9
     cmd = parse(rest)
     if cmd is None:
-      self._reply("Sorry, say that again?", [CHIME], t)
+      self._reply("Sorry, say that again?", None, t)
       return None
     if cmd.value is not None and min_conf < UNSURE_CONF:
       self.confirm = (cmd, t + CONFIRM_S)
-      self._reply(f"Did you say {cmd.value:.1f}? Say yes or no", [CHIME] + ratio_parts(cmd.value), t)
+      self._reply(f"Did you say {cmd.value:.1f}? Say yes or no", ["Did you say"] + ratio_parts(cmd.value) + ["Say yes or no."], t)
       return cmd
     return self.do(cmd, t)
 
@@ -129,21 +165,21 @@ class Stella:
     if n in TOGGLES:
       key, value, text = TOGGLES[n]
       p.put_bool(key, value)
-      self._reply(text, [CHIME], t)
+      self._reply(text, None, t)
       if n == "mic_on":
         self._warn_once(t)
     elif n == "mic_status":
-      self._reply("The mic is on" if p.get_bool("RecordAudio") else "The mic is off", [CHIME], t)
+      self._reply("The mic is on" if p.get_bool("RecordAudio") else "The mic is off", None, t)
     elif n == "record_start":
       if not self.cabin.on:
         self.cabin.start()
         self.rec_since = t
-      self._reply("Recording the cabin", [CHIME], t)
+      self._reply("Recording the cabin", None, t)
       self._warn_once(t)
     elif n == "record_stop":
       self.cabin.stop()
       self.rec_since = None
-      self._reply("Recording stopped", [CHIME], t)
+      self._reply("Recording stopped", None, t)
     elif n == "experimental_on":
       p.put_bool("ExperimentalMode", True)
       self._reply("Experimental mode on", ["Experimental mode on."], t)
@@ -154,26 +190,35 @@ class Stella:
       cur = int(p.get("LongitudinalPersonality", return_default=True) or 1)
       new = max(0, cur - 1) if n == "follow_closer" else min(2, cur + 1)
       if new == cur:
-        self._reply("That's as close as it goes" if n == "follow_closer" else "That's as far as it goes", [CHIME], t)
+        self._reply("That's as close as it goes" if n == "follow_closer" else "That's as far as it goes", None, t)
       else:
         p.put("LongitudinalPersonality", new)
         self._reply("Closer follow" if n == "follow_closer" else "Farther follow",
                     ["Closer follow."] if n == "follow_closer" else ["Farther follow."], t)
     elif n in ("match_on", "match_off"):
       self._set_match(n == "match_on")
-      self._reply("Matching Fairy Tale" if n == "match_on" else "Own stops", [CHIME], t)
+      self._reply("Matching Fairy Tale" if n == "match_on" else "Own stops", None, t)
     elif n in ("offset_left", "offset_right"):
       self._offset_request(+1 if n == "offset_left" else -1, t)
     elif n == "offset_status":
       v = float(p.get("CameraOffset", return_default=True) or 0.0)
-      self._reply(f"Camera offset: {offset_text(v)}", [CHIME], t)
+      self._reply(f"Camera offset: {offset_text(v)}", ["Camera offset,"] + offset_parts(v), t)
+      self._show(f"Camera offset: {offset_text(v)}", True, t)
     elif n.startswith("ratio_"):
       self._ratio(cmd, t)
     return cmd
 
-  def _reply(self, text: str, parts: list[str], t: float) -> None:
+  def _show(self, text: str, ok: bool, t: float) -> None:
+    """The big box on the driving screen, as the camera offset's result: green for a value or a change, grey when
+    refused. Never over a hold-the-wheel prompt that's still waiting."""
+    if self.prompt is not None and self.prompt["state"] == "wait":
+      return
+    self.prompt = {"text": text, "deadline": t, "state": "done" if ok else "none", "until": t + CAPTION_S, "step": 0}
+
+  def _reply(self, text: str, parts: list[str] | None, t: float) -> None:
+    """Caption `text`; the narrator says `parts` (default: the caption itself, one of LINES)."""
     self.caption = (text, t + CAPTION_S)
-    self.say(parts)
+    self.say(parts if parts is not None else [spoken(text)])
 
   def _warn_once(self, t: float) -> None:
     if self.warned_file.exists():
@@ -200,16 +245,16 @@ class Stella:
   # ---------------------------------------------------------------- camera offset: one step, hands on the wheel first
   def _offset_request(self, direction: int, t: float) -> None:
     if (self.prompt is not None and self.prompt["state"] == "wait") or t - self.last_offset_t < SETTLE_S:
-      self._reply("One at a time", [CHIME], t)
+      self._reply("One at a time", None, t)
       return
     v = float(self.params.get("CameraOffset", return_default=True) or 0.0)
     if abs(v + direction * OFFSET_STEP) > OFFSET_MAX + 1e-9:
-      self._reply("That's as far as it goes", [CHIME], t)
+      self._reply("That's as far as it goes", None, t)
       return
     side = "left" if direction > 0 else "right"
     self.prompt = {"text": f"Hold the wheel to move {side} 1 cm", "deadline": t + HOLD_S, "state": "wait",
                    "until": t + HOLD_S, "step": direction}
-    self._reply("Hands on the wheel", [CHIME], t)
+    self._reply("Hands on the wheel", None, t)
 
   # ---------------------------------------------------------------- steer ratio: standstill only, one value at a time
   def _ratio(self, cmd: Command, t: float) -> None:
@@ -222,42 +267,52 @@ class Stella:
     cur = float(cur) if cur else (learned if learned > 0 else base)
     if n == "ratio_status":
       if cur:
-        self._reply(f"Steer ratio {cur:.1f}, {'fixed' if enabled else 'learned'}", [CHIME] + ratio_parts(cur), t)
+        self._reply(f"Steer ratio {cur:.1f}, {'fixed' if enabled else 'learned'}",
+                    ["Steer ratio"] + ratio_parts(cur) + ["fixed." if enabled else "learned."], t)
+        self._show(f"Steer ratio {cur:.1f} ({'fixed' if enabled else 'learned'})", True, t)
       return
     if base is None:
-      self._reply("The steer ratio isn't learned yet", [CHIME], t)
+      self._reply("The steer ratio isn't learned yet", None, t)
+      self._show("Steer ratio not learned yet", False, t)
       return
     values = ratio_list(base)
     if n == "ratio_range":
-      self._reply(f"From {values[0]:.1f} to {values[-1]:.1f}", [CHIME], t)
+      self._reply(f"From {values[0]:.1f} to {values[-1]:.1f}", _range_parts(values), t)
+      self._show(f"Steer ratio range {values[0]:.1f} to {values[-1]:.1f}", True, t)
       return
     if abs(float(self.car.get("v_ego", 0.0))) > STANDSTILL_V:
       self.warn = ("Steer ratio can't be changed while driving", t + CAPTION_S)
-      self._reply("Can't change the steer ratio while driving. Stop first", [CHIME], t)
+      self._reply("Can't change the steer ratio while driving. Stop first", None, t)
+      self._show("Steer ratio: stop first", False, t)
       return
     if n == "ratio_fixed_off":
       p.put_bool("FixedSteerRatioEnabled", False)
       p.remove("FixedSteerRatioBase")
-      self._reply("Learned steer ratio", [CHIME], t)
+      self._reply("Learned steer ratio", None, t)
+      self._show(f"Steer ratio {learned:.1f} (learned)" if learned > 0 else "Learned steer ratio", True, t)
       return
     if n == "ratio_fixed_on":
       target = base
     elif n == "ratio_set":
       target = round(float(cmd.value), 1)
       if not any(abs(target - x) < 1e-6 for x in values):
-        self._reply(f"{target:.1f} isn't in range. From {values[0]:.1f} to {values[-1]:.1f}", [CHIME], t)
+        self._reply(f"{target:.1f} isn't in range. From {values[0]:.1f} to {values[-1]:.1f}",
+                    ratio_parts(target) + ["isn't in range."] + _range_parts(values), t)
+        self._show(f"{target:.1f} out of range ({values[0]:.1f} to {values[-1]:.1f})", False, t)
         return
     else:
       step = -RATIO_STEP if n == "ratio_down" else RATIO_STEP
       target = round((cur or base) + step, 1)
       if target < values[0] - 1e-6 or target > values[-1] + 1e-6:
-        self._reply("That's as far as it goes", [CHIME], t)
+        self._reply("That's as far as it goes", None, t)
+        self._show(f"Steer ratio {cur or base:.1f}: as far as it goes", False, t)
         return
     if not enabled:
       p.put("FixedSteerRatioBase", float(base))
       p.put_bool("FixedSteerRatioEnabled", True)
     p.put("FixedSteerRatio", float(target))
-    self._reply(f"Steer ratio {target:.1f}", [CHIME] + ratio_parts(target), t)
+    self._reply(f"Steer ratio {target:.1f}", ["Steer ratio"] + ratio_parts(target), t)
+    self._show(f"Steer ratio {target:.1f}", True, t)
 
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
@@ -272,10 +327,10 @@ class Stella:
         self.params.put("CameraOffset", v)
         self.last_offset_t = t
         pr.update(state="done", text=f"Moved: {offset_text(v)}", until=t + CAPTION_S)
-        self._reply(offset_text(v), [CHIME], t)
+        self._reply(offset_text(v), offset_parts(v), t)
       elif t > pr["deadline"]:
         pr.update(state="none", text="No change", until=t + CAPTION_S)
-        self._reply("No change. Hands on the wheel first", [CHIME], t)
+        self._reply("No change. Hands on the wheel first", None, t)
     elif t > pr["until"]:
       self.prompt = None
 
@@ -337,7 +392,8 @@ def main() -> None:
     vid = int(params.get("DriveNarrationVoiceId", return_default=True) or 0)
     voice = VOICES[vid][0] if 0 <= vid < len(VOICES) else VOICES[1][0]
     if not all(x == CHIME or (narration / voice / f"{clip_name(x)}.wav").exists() for x in parts):
-      parts = [CHIME]  # a line without clips yet: the chime (the caption says it)
+      # a line without its clips yet (make_clips.py not run): the chime and any numbers (the caption says the rest)
+      parts = [CHIME] + [x for x in parts if (x.isdigit() or x == "point") and (narration / voice / f"{clip_name(x)}.wav").exists()]
     params.put("DriveNarrationSay", {"id": f"stella-{time.monotonic_ns()}", "time": time.monotonic(), "voice": voice,
                                      "volume": int(params.get("DriveNarrationVolume", return_default=True) or 80),
                                      "parts": parts})
