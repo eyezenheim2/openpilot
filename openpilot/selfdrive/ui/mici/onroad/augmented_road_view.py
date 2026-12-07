@@ -587,8 +587,8 @@ class AugmentedRoadView(CameraView):
 
   def _date_layout(self, now) -> dict | None:
     """Where the date goes in the right column: under the temperature (temp_badge.py), never over it, and above the
-    follow-distance car icon (long_indicator.py, 27 px tall at y 100): the day, with the weekday over the month at its
-    right ("31 SUN/DEC")."""
+    follow-distance car icon (long_indicator.py, 27 px tall at y 100): the day, with the weekday at its top right
+    ("31 SUN")."""
     rect = self._content_rect
     if now is None:
       return None
@@ -600,7 +600,7 @@ class AugmentedRoadView(CameraView):
     day_extent = measure_text_cached(font, day, day_size, 0)
     center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
     return {"font": font, "top": top, "day": day, "day_size": day_size, "day_extent": day_extent, "center_x": center_x,
-            "weekday": now.strftime("%a").upper(), "month": now.strftime("%b").upper()}
+            "weekday": now.strftime("%a").upper()}
 
   def _draw_day_date(self) -> None:
     d = self._date_layout(gps_clock.now(ZoneInfo("America/Los_Angeles")))  # GPS time, or the internet's: none, no date
@@ -609,25 +609,21 @@ class AugmentedRoadView(CameraView):
     rect, font, top, day_size, day_extent = self._content_rect, d["font"], d["top"], d["day_size"], d["day_extent"]
     rl.draw_text_ex(font, d["day"], rl.Vector2(d["center_x"] - day_extent.x / 2, top), day_size, 0, rl.WHITE)
 
-    # the weekday over the month, just right of the day; a little smaller if they would reach the screen's edge
+    # the weekday just right of the day, level with its top; a little smaller if it would reach the screen's edge
     x = d["center_x"] + day_extent.x / 2 + max(5.0, day_size * 0.16)
     size = day_size * 0.42
     room = rect.x + rect.width - 6 - x
-    widest = max(measure_text_cached(font, t, size, 0).x for t in (d["weekday"], d["month"]))
-    if widest > room > 0:
-      size *= room / widest
-    gap = max(2.0, day_size * 0.06)
-    y = top + (day_extent.y - (2 * size + gap)) / 2
-    color = rl.Color(220, 228, 238, 255)
-    rl.draw_text_ex(font, d["weekday"], rl.Vector2(x, y), size, 0, color)
-    rl.draw_text_ex(font, d["month"], rl.Vector2(x, y + size + gap), size, 0, color)
+    width = measure_text_cached(font, d["weekday"], size, 0).x
+    if width > room > 0:
+      size *= room / width
+    rl.draw_text_ex(font, d["weekday"], rl.Vector2(x, top + day_size * 0.08), size, 0, rl.Color(220, 228, 238, 255))
 
   def _draw_ai_label(self) -> None:
     d = self._date_layout(gps_clock.now_or_system(ZoneInfo("America/Los_Angeles")))  # shown even before the date is
     if d is None:
       return
     font, day_extent = d["font"], d["day_extent"]
-    font_size = d["day_size"]  # as tall as the day, beside it on the left (the weekday and month are on its right)
+    font_size = d["day_size"]  # as tall as the day, beside it on the left (the weekday is on its right)
     text = "AI"
     text_extent = measure_text_cached(font, text, font_size, 0)
     x = d["center_x"] - day_extent.x / 2 - max(8.0, font_size * 0.3) - text_extent.x
