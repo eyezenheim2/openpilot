@@ -211,7 +211,8 @@ openpilot's alerts ("sunnypilot Unavailable") are hidden, since that's on purpos
 
 ## Go live on YouTube (walking or parked)
 
-The comma streams its cameras and mic **straight to your YouTube channel**: no laptop, no OBS. Unplug it from the car,
+The comma streams its cameras and mic **straight to your YouTube channel**: no laptop, no OBS. The full guide, with
+troubleshooting: [YOUTUBE_LIVE.md](YOUTUBE_LIVE.md). Unplug it from the car,
 power it from the power bank (USB-C straight into the comma), and join your phone's hotspot. Never on a drive.
 
 **Once:** in YouTube Studio → **Go live** → **Stream**, copy the **stream key** (the first time, YouTube may ask you to
