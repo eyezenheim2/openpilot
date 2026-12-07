@@ -14,7 +14,7 @@ from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
-from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
+from openpilot.selfdrive.ui.mici.onroad.temp_badge import MARGIN as TEMP_MARGIN, TEXT_SIZE as TEMP_TEXT_SIZE, TempBadge
 from openpilot.selfdrive.ui.mici.onroad.net_badge import NetBadge
 from openpilot.selfdrive.ui.mici.onroad.battery_badge import BatteryBadge
 from openpilot.selfdrive.ui.mici.onroad.stella_overlay import StellaOverlay
@@ -62,6 +62,7 @@ ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 SCREENSHOT_LONG_TOUCH_SECONDS = 5
 SCREENSHOT_STATUS_SECONDS = 3.0
 HUD_CONTROLS_SECONDS = 5.0
+DATE_BOTTOM = 82  # px: the date stays above the follow-distance car icon (long_indicator.py: 27 px tall, centered at 100)
 PLANTED_SWIPE_MIN_DY = 60  # px of downward travel to open the planted steering toggle
 PLANTED_STEERING_PARAM = "PlantedSteering"
 NARRATION_VOLUME_PARAM = "DriveNarrationVolume"
@@ -584,49 +585,53 @@ class AugmentedRoadView(CameraView):
                        center_y + math.sin(math.radians(angle)) * length)
       rl.draw_line_ex(center, end, thickness, color)
 
-  def _draw_day_date(self) -> None:
+  def _date_layout(self, now) -> dict | None:
+    """Where the date goes in the right column: under the temperature (temp_badge.py), never over it, and above the
+    follow-distance car icon (long_indicator.py, 27 px tall at y 100): the day, with the weekday over the month at its
+    right ("31 SUN/DEC")."""
     rect = self._content_rect
-    now = gps_clock.now(ZoneInfo("America/Los_Angeles"))  # GPS time, or the internet's before a fix: no date with neither
     if now is None:
-      return
-    weekday = now.strftime("%a").upper()
-    day = now.strftime("%d").lstrip("0") or "0"
-
+      return None
     font = gui_app.font(FontWeight.DISPLAY)
-    center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
-    weekday_size = min(24.0, rect.height * 0.055)
-    day_size = min(88.0, rect.height * 0.19)
-    weekday_extent = measure_text_cached(font, weekday, weekday_size, 0)
+    top = rect.y + TEMP_MARGIN + TEMP_TEXT_SIZE + 6  # the thermometer's bulb ends 1 px under the temperature's text
+    bottom = rect.y + DATE_BOTTOM
+    day = now.strftime("%d").lstrip("0") or "0"
+    day_size = max(20.0, min(88.0, rect.height * 0.19, bottom - top))
     day_extent = measure_text_cached(font, day, day_size, 0)
+    center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
+    return {"font": font, "top": top, "day": day, "day_size": day_size, "day_extent": day_extent, "center_x": center_x,
+            "weekday": now.strftime("%a").upper(), "month": now.strftime("%b").upper()}
 
-    rl.draw_text_ex(font, weekday,
-                    rl.Vector2(center_x - weekday_extent.x / 2, rect.y + 22),
-                    weekday_size, 0, rl.Color(220, 228, 238, 255))
-    rl.draw_text_ex(font, day,
-                    rl.Vector2(center_x - day_extent.x / 2,
-                               rect.y + 24 + weekday_extent.y),
-                    day_size, 0, rl.WHITE)
+  def _draw_day_date(self) -> None:
+    d = self._date_layout(gps_clock.now(ZoneInfo("America/Los_Angeles")))  # GPS time, or the internet's: none, no date
+    if d is None:
+      return
+    rect, font, top, day_size, day_extent = self._content_rect, d["font"], d["top"], d["day_size"], d["day_extent"]
+    rl.draw_text_ex(font, d["day"], rl.Vector2(d["center_x"] - day_extent.x / 2, top), day_size, 0, rl.WHITE)
+
+    # the weekday over the month, just right of the day; a little smaller if they would reach the screen's edge
+    x = d["center_x"] + day_extent.x / 2 + max(5.0, day_size * 0.16)
+    size = day_size * 0.42
+    room = rect.x + rect.width - 6 - x
+    widest = max(measure_text_cached(font, t, size, 0).x for t in (d["weekday"], d["month"]))
+    if widest > room > 0:
+      size *= room / widest
+    gap = max(2.0, day_size * 0.06)
+    y = top + (day_extent.y - (2 * size + gap)) / 2
+    color = rl.Color(220, 228, 238, 255)
+    rl.draw_text_ex(font, d["weekday"], rl.Vector2(x, y), size, 0, color)
+    rl.draw_text_ex(font, d["month"], rl.Vector2(x, y + size + gap), size, 0, color)
 
   def _draw_ai_label(self) -> None:
-    rect = self._content_rect
-    now = gps_clock.now_or_system(ZoneInfo("America/Los_Angeles"))  # GPS time: the clock can be off after a reboot
-    font = gui_app.font(FontWeight.DISPLAY)
+    d = self._date_layout(gps_clock.now_or_system(ZoneInfo("America/Los_Angeles")))  # shown even before the date is
+    if d is None:
+      return
+    font, day_extent = d["font"], d["day_extent"]
+    font_size = d["day_size"]  # as tall as the day, beside it on the left (the weekday and month are on its right)
     text = "AI"
-    font_size = 36
     text_extent = measure_text_cached(font, text, font_size, 0)
-    radius = min(105.0, rect.height * 0.21)
-    center_x = rect.x + rect.width - 24 - radius
-    day = now.strftime("%d").lstrip("0") or "0"
-    day_size = min(88.0, rect.height * 0.19)
-    day_extent = measure_text_cached(font, day, day_size, 0)
-    weekday = now.strftime("%a").upper()
-    weekday_size = min(24.0, rect.height * 0.055)
-    weekday_extent = measure_text_cached(font, weekday, weekday_size, 0)
-
-    x = center_x + day_extent.x / 2 + 12
-    if x + text_extent.x > rect.x + rect.width - 8:
-      x = center_x - day_extent.x / 2 - 12 - text_extent.x
-    y = rect.y + 24 + weekday_extent.y + (day_extent.y - text_extent.y) / 2
+    x = d["center_x"] - day_extent.x / 2 - max(8.0, font_size * 0.3) - text_extent.x
+    y = d["top"] + (day_extent.y - text_extent.y) / 2
 
     # same color as the confidence ball: green/yellow/red by confidence while engaged, white on override, grey disengaged
     color = self._confidence_ball.color
