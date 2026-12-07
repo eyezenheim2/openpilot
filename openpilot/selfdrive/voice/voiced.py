@@ -147,6 +147,7 @@ LINES = [
   "openpilot is engaged.", "openpilot is off.", "Set speed", "Battery", "volts.", "A door is open.",
   "Seatbelt unbuckled.", "Doors closed.", "Engage openpilot first.", "Set speed works with openpilot's own cruise only.",
   "Couldn't change the set speed.", "No set speed yet.",
+  "Mic level", "That's as high as it goes.", "That's as low as it goes.",
 ] + GREET_EXTRAS
 MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/voice/memos (soundd, audio_routing)
 
@@ -258,6 +259,8 @@ class Voice:
     self.speed_wait: tuple[float, int, float] | None = None  # (km/h asked, as said, give up at)
     self.now = now
     self.rng = rng or random.Random()
+    self.boost = self._boost_param()  # the USB-C mic turned up this many times for the recognizer
+    self.level = 0.0  # what she hears (after the boost), 0-1, the loudest since the screen last looked
 
   # ---------------------------------------------------------------- hearing
   def hear(self, words: list[str], t: float, min_conf: float = 1.0) -> Command | None:
@@ -357,6 +360,8 @@ class Voice:
       self._pan(n, t)
     elif n.startswith("volume_"):
       self._volume(n, t)
+    elif n.startswith("mic_level_"):
+      self._mic_level(n, t)
     elif n == "car_status":
       self._car_status(t)
     elif n.startswith("speed_"):
@@ -500,6 +505,35 @@ class Voice:
       p.put(VOLUME_PARAM, new)  # before she answers: the answer is at the new level
     self._reply(f"Volume {new}%", ["Volume"] + (num_parts(new) or []) + ["percent."], t)
     self._show(f"Volume {new}%", True, t)
+
+  # ---------------------------------------------------------------- how well she hears (the mic boost)
+  def _boost_param(self) -> int:
+    try:
+      return max(1, min(BOOST_MAX, int(self.params.get(BOOST_PARAM, return_default=True) or BOOST_DEFAULT)))
+    except (TypeError, ValueError):
+      return BOOST_DEFAULT
+
+  def _mic_level(self, n: str, t: float) -> None:
+    cur = self._boost_param()
+    new = cur if n == "mic_level_status" else max(1, min(BOOST_MAX, cur + (1 if n == "mic_level_up" else -1)))
+    if n != "mic_level_status" and new == cur:
+      self._reply("That's as high as it goes" if n == "mic_level_up" else "That's as low as it goes", None, t)
+      self._show(f"Mic level {cur}x", False, t)
+      return
+    if new != cur:
+      self.params.put(BOOST_PARAM, new)
+    self.boost = new
+    self._reply(f"Mic level {new}", ["Mic level"] + (num_parts(new) or []), t)
+    self._show(f"Mic level {new}x", True, t)
+
+  def hearing(self, pcm: bytes) -> bytes:
+    """One block of the USB-C mic, turned up for the recognizer; its level kept for the screen's meter."""
+    import numpy as np
+    out = boost(pcm, float(self.boost))
+    x = np.frombuffer(out, '<i2').astype(np.float64)
+    if len(x):
+      self.level = max(self.level, mic_meter(float(np.sqrt(np.mean(x * x)))))
+    return out
 
   # ---------------------------------------------------------------- car status
   def _car_status(self, t: float) -> None:
@@ -835,7 +869,9 @@ class Voice:
       self.prompt = None
 
   def state(self, t: float, extra: dict | None = None) -> dict:
-    s = {"t": t, "listening": t <= self.listen_until, "caption": self.caption[0] if t <= self.caption[1] else "",
+    level, self.level = self.level, 0.0  # the loudest since the last look
+    s = {"mic_level": round(level, 3), "boost": self.boost,
+         "t": t, "listening": t <= self.listen_until, "caption": self.caption[0] if t <= self.caption[1] else "",
          "warn": self.warn[0] if t <= self.warn[1] else "", "rec": self.rec_since is not None and self.cabin.on,
          "rec_since": self.rec_since, "prompt": None,
          "timer": clock(self.timer_end - t) if self.timer_end is not None else "",
@@ -884,6 +920,17 @@ def pick_wake(typed: str | None, known: set[str] | None) -> tuple[tuple[str, ...
   if known is not None and any(w not in known for w in wanted):
     return DEFAULT_WAKE, False
   return wanted, True
+
+
+METER_DB = 60.0  # the meter's range: -60 dBFS (empty) to 0 dBFS (full)
+
+
+def mic_meter(rms: float) -> float:
+  """int16 RMS -> 0-1 on the screen's meter (dBFS, -60..0). Normal talking after the boost lands around half."""
+  import math
+  if rms <= 0:
+    return 0.0
+  return max(0.0, min(1.0, (20 * math.log10(rms / 32768.0) + METER_DB) / METER_DB))
 
 
 def boost(pcm: bytes, gain: float) -> bytes:
@@ -969,17 +1016,13 @@ def main() -> None:
   assistant = Voice(params, say=say)
   clean_old()
   rec, model, model_dir, enabled, checked, written, mic = None, None, None, False, -1e9, -1e9, ""
-  gain = float(BOOST_DEFAULT)
   while True:
     sm.update(100)
     t = time.monotonic()
     if t - checked > 2.0:
       checked = t
       enabled = params.get_bool(SETTING)
-      try:
-        gain = float(max(1, min(BOOST_MAX, int(params.get(BOOST_PARAM, return_default=True) or BOOST_DEFAULT))))
-      except (TypeError, ValueError):
-        gain = float(BOOST_DEFAULT)
+      assistant.boost = assistant._boost_param()  # changed in Settings or over SSH: picked up here
       wake, wake_ok = pick_wake(params.get(WAKE_PARAM), known_words(model_dir) if model_dir is not None else None)
       if wake != assistant.wake:  # new trigger words from Settings: the recognizer is remade with them
         assistant.wake, rec = wake, None
@@ -1031,7 +1074,8 @@ def main() -> None:
       pcm = bytes(sm['rawAudioData'].data)
       assistant.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
       assistant.audio(pcm, t)
-      if rec is not None and rec.AcceptWaveform(boost(pcm, gain)):  # turned up for the recognizer only
+      heard = assistant.hearing(pcm)  # turned up for the recognizer only (the meter on screen shows this)
+      if rec is not None and rec.AcceptWaveform(heard):
         res = json.loads(rec.Result())
         words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]

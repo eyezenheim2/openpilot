@@ -751,6 +751,9 @@ class AugmentedRoadView(CameraView):
     full_x = dash_left + dash_total_width + 7
     rl.draw_text_ex(font, "100%", rl.Vector2(full_x, gauge_y - full_extent.y / 2),
                     fuel_label_size, 0, gray)
+    if not braking:  # the passive mic level just under the dashes (the brake % takes that spot while braking)
+      self._voice.draw_mic_meter(dash_left, gauge_y + 14, dash_width, dash_gap, dash_count, dash_left - 7,
+                                 full_x, fuel_label_size)
 
   def _draw_gear_change_popup(self) -> None:
     if (self._gear_popup_letter is None or
