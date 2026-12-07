@@ -208,6 +208,7 @@ procs = [
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", and_(honda_objects, not_home)),
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
   PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
+  PythonProcess("sentry_recd", "openpilot.selfdrive.dashcam.sentry_rec", home, enabled=not PC),  # home sentry minutes -> media/0/sentry
   PythonProcess("webcamd", "openpilot.selfdrive.dashcam.webcam", wifi_webcam, enabled=not PC),  # webcam over USB-C
   PythonProcess("blindspot_smalld", "openpilot.selfdrive.dashcam.smalld", blindspot_small),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
