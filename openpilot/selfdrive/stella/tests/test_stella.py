@@ -168,7 +168,7 @@ def test_every_reply_is_a_narrator_clip(tmp_path):
                "talk to me", "what's the offset", "the weather", "steer ratio", "steer ratio range",
                "fixed steer ratio on", "change steer ratio to sixteen point one", "steer ratio twenty three",
                "steering tighter", "learned steer ratio", "timer one minute", "how much time is left",
-               "cancel the timer", "cancel the timer", "timer forty five seconds", "reset calibration", "move left"]:
+               "cancel the timer", "cancel the timer", "timer forty five seconds", "reset calibration", "send my memo to google drive", "move left"]:
     t += 10.0
     s.hear(["stella"] + text.split(), t)
     s.tick(t + 6.0, car)  # the offset prompt times out: "No change"

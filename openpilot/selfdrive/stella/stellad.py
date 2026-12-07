@@ -17,6 +17,7 @@ from pathlib import Path
 
 from openpilot.selfdrive.stella.cabin import CabinRecorder, clean_old
 from openpilot.selfdrive.stella.memo import MemoRecorder
+from openpilot.selfdrive.stella.memo_upload import MemoUploader
 from openpilot.selfdrive.stella.intents import VOCABULARY, Command, after_wake, parse, yes_no
 
 STATE_FILE = Path('/dev/shm/stella.json')
@@ -115,6 +116,9 @@ LINES = [
   "Memo saved.", "Nothing to save.", "No memos yet.", "Memo deleted.", "Already recording a memo.", "Memo cancelled.",
   "Reset calibration? Say yes or no.", "Calibration reset. It relearns as you drive.",
   "Disengage to reset calibration.", "Stop first to reset calibration.",
+  "Sending your memo to Google Drive.", "Sending your memos to Google Drive.", "Memo sent to Google Drive.",
+  "Memos sent to Google Drive.", "Couldn't send it. Check the internet.", "Google Drive isn't set up.",
+  "Already sending.", "All your memos are already sent.",
 ]
 MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/stella/memos (soundd, audio_routing)
 
@@ -144,7 +148,8 @@ def clock(sec: float) -> str:
 class Stella:
   """What Stella does with what she hears; no audio or messaging here (testable)."""
   def __init__(self, params, say=lambda parts: None, cabin: CabinRecorder | None = None, warned_file: Path = WARNED_FILE,
-               reference_cfg: Path = REFERENCE_CFG, memo: MemoRecorder | None = None):
+               reference_cfg: Path = REFERENCE_CFG, memo: MemoRecorder | None = None,
+               uploader: MemoUploader | None = None):
     self.params = params
     self.say = say  # narrator line: a list of clip texts ([CHIME] first); unavailable clips fall back to the chime
     self.cabin = cabin or CabinRecorder()
@@ -159,6 +164,7 @@ class Stella:
     self.rec_since: float | None = None
     self.timer_end: float | None = None  # the timer, on the monotonic clock
     self.memo = memo or MemoRecorder()
+    self.uploader = uploader or MemoUploader()
     self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0, "engaged": True}
     self.calib_reset_at: float | None = None  # the reset, a moment after she says so
 
@@ -304,6 +310,27 @@ class Stella:
         self.say([CHIME, MEMO + last.name])
     elif n == "memo_delete":
       self._reply("Memo deleted" if self.memo.delete_last() else "No memos yet", None, t)
+    elif n in ("memo_upload", "memo_upload_all"):
+      self._memo_upload(n == "memo_upload_all", t)
+
+  def _memo_upload(self, every: bool, t: float) -> None:
+    """The newest memo (or every one not sent yet) to the Voice Memos folder in Google Drive, in the background."""
+    if self.uploader.busy:
+      self._reply("Already sending", None, t)
+      return
+    if not self.uploader.configured():
+      self._reply("Google Drive isn't set up", None, t)
+      return
+    memos = self.memo.all()
+    if not memos:
+      self._reply("No memos yet", None, t)
+      return
+    paths = self.uploader.unsent(memos) if every else memos[-1:]
+    if not paths:
+      self._reply("All your memos are already sent", None, t)
+      return
+    self._reply("Sending your memos to Google Drive" if len(paths) > 1 else "Sending your memo to Google Drive", None, t)
+    self.uploader.start(paths)
 
   def audio(self, pcm: bytes, t: float) -> None:
     """One block of the USB-C mic: for the voice memo (and the background level it measures)."""
@@ -445,6 +472,13 @@ class Stella:
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
     self.car = car
+    done = self.uploader.poll()
+    if done is not None:
+      ok, tried = done
+      if ok == tried:
+        self._reply("Memos sent to Google Drive" if tried > 1 else "Memo sent to Google Drive", None, t)
+      else:
+        self._reply("Couldn't send it. Check the internet", None, t)
     if self.calib_reset_at is not None and t >= self.calib_reset_at:
       self.calib_reset_at = None
       if self._calib_refusal() is None:  # still disengaged and stopped

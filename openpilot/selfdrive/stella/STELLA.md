@@ -106,7 +106,16 @@ A big **TIMER 9:05** countdown shows at the top of the driving screen while it r
 | delete my memo | Deletes your newest memo | "Memo deleted." |
 | cancel the memo | Stops the one being recorded, keeps nothing | "Memo cancelled." |
 
+| send my memo to Google Drive · upload my memo · send the last memo to drive | Uploads your newest memo to the **Voice Memos** folder in Google Drive | "Sending your memo to Google Drive." … "Memo sent to Google Drive." |
+| upload all my memos · send all my memos to Google Drive | Uploads every memo not sent yet | "Sending your memos to Google Drive." … "Memos sent to Google Drive." |
+
 Memos are saved on the comma in `/data/stella/memos` and kept until you delete them.
+
+**Google Drive:** memos only go up when you ask. They go into a **Voice Memos** folder at the top of the same Google
+Drive the dashcam uploads to (the same rclone sign-in, see the dashcam's README, "Upload to Google Drive"); the folder
+is made the first time. The upload runs in the background, so Stella keeps listening, and it needs internet (Wi-Fi or a
+phone hotspot). Memos stay on the comma too, and "all" never sends one twice. If it can't upload she says *"Couldn't
+send it. Check the internet."*; without rclone set up, *"Google Drive isn't set up."*
 
 ### 🎤 Recording the cabin
 
