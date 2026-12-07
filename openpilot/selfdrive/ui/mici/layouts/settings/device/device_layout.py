@@ -219,12 +219,12 @@ class DeviceLayoutMici(NavScroller):
                                   description="Plugged in at home (no car harness): show the driving screen anyway, to try " +
                                               "the screen, the cameras and the voice assistant. Never applies in the car: " +
                                               "there only the car turning on starts openpilot.")
-    webcam_mode = BigParamControl("webcam mode", "WebcamMode",
+    smart_camera_mode = BigParamControl("smart camera mode", "SmartCameraMode",
                                   description="At home (no car harness): openpilot starts and records the road camera " +
                                               "like a drive, and the screen shows just the camera with a REC icon, no " +
                                               "overlays. Never applies in the car.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
-                           ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("WebcamMode", webcam_mode))
+                           ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -252,7 +252,7 @@ class DeviceLayoutMici(NavScroller):
       self._wake_btn,
       builtin_mic,
       home_onroad,
-      webcam_mode,
+      smart_camera_mode,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,

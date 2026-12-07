@@ -118,7 +118,7 @@ class UIState(UIStateSP):
     self.ignition: bool = False
     self.in_car: bool = False  # a car harness connected (pandaStates)
     self.home_onroad_param: bool = False  # HomeOnroad: onroad with no car harness, at home (hardwared does the same)
-    self.webcam_mode_param: bool = False  # WebcamMode: that, with just the road camera and REC on screen
+    self.smart_camera_param: bool = False  # SmartCameraMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
     self.personality: log.LongitudinalPersonality = log.LongitudinalPersonality.standard
@@ -278,19 +278,19 @@ class UIState(UIStateSP):
 
   @property
   def home_onroad(self) -> bool:
-    """Onroad at home: no car harness and the HomeOnroad (or WebcamMode) toggle on, as hardwared decides."""
+    """Onroad at home: no car harness and the HomeOnroad (or SmartCameraMode) toggle on, as hardwared decides."""
     return not self.in_car and self.panda_type != log.PandaState.PandaType.unknown and \
-      (self.home_onroad_param or self.webcam_mode_param)
+      (self.home_onroad_param or self.smart_camera_param)
 
   @property
-  def webcam_mode(self) -> bool:
-    """Webcam mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
-    return self.started and not self.in_car and self.webcam_mode_param
+  def smart_camera_mode(self) -> bool:
+    """Smart camera mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
+    return self.started and not self.in_car and self.smart_camera_param
 
   def update_params(self) -> None:
     # For slower operations
     self.home_onroad_param = self.params.get_bool("HomeOnroad")
-    self.webcam_mode_param = self.params.get_bool("WebcamMode")
+    self.smart_camera_param = self.params.get_bool("SmartCameraMode")
     # Update longitudinal control state
     CP_bytes = self.params.get("CarParamsPersistent")
     if CP_bytes is not None:

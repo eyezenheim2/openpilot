@@ -1664,9 +1664,9 @@
               "description": "Plugged in at home (no car harness), show the driving screen anyway to try the screen, cameras and voice assistant. Never applies in the car."
             },
             {
-              "key": "WebcamMode",
+              "key": "SmartCameraMode",
               "widget": "toggle",
-              "title": "Webcam Mode",
+              "title": "Smart Camera Mode",
               "description": "At home (no car harness), openpilot starts and records the road camera like a drive; the screen shows just the camera with a REC icon, no overlays. Never applies in the car."
             },
             {

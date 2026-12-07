@@ -288,7 +288,7 @@ def hardware_thread(end_event, hw_queue) -> None:
         home_onroad = False
       else:
         if sm.frame % HOME_ONROAD_CHECK == 0:
-          home_onroad = params.get_bool("HomeOnroad") or params.get_bool("WebcamMode")
+          home_onroad = params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode")
         onroad_conditions["ignition"] = onroad_conditions["ignition"] or home_onroad
 
     elif (time.monotonic() - sm.recv_time['pandaStates']) > DISCONNECT_TIMEOUT:
