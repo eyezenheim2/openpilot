@@ -335,3 +335,30 @@ def test_sentry_mode(tmp_path):
   assert not s.params.get_bool("BlindspotCamSentry")
   assert said[-1] == ["Sentry mode off."]
   assert {"Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off."} <= set(LINES)
+
+
+@pytest.mark.parametrize("text,name,value", [
+  ("go live", "golive_on", None), ("start streaming", "golive_on", None), ("go live on youtube", "golive_on", None),
+  ("stop live", "golive_off", None), ("end the stream", "golive_off", None), ("stop streaming", "golive_off", None),
+  ("forward view", "golive_layout", 0), ("grid view", "golive_layout", 1), ("show the grid", "golive_layout", 1),
+  ("selfie view", "golive_layout", 2),
+])
+def test_golive_words(text, name, value):
+  assert p(text) == Command(name, value)
+
+
+def test_go_live(tmp_path):
+  s, said = _voice(tmp_path, HomeOnroadActive=True)
+  s.hear("hey comma go live".split(), 1.0)
+  assert not s.params.get_bool("GoLive") and said[-1] == ["No YouTube stream key yet."]
+  s.params.put("YouTubeStreamKey", "abcd-1234")
+  s.hear("hey comma go live".split(), 3.0)
+  assert s.params.get_bool("GoLive") and said[-1] == ["Going live on YouTube."]
+  s.hear("hey comma grid view".split(), 5.0)
+  assert s.params.get("GoLiveLayout") == 1 and said[-1] == ["Grid view."]
+  s.hear("hey comma stop live".split(), 7.0)
+  assert not s.params.get_bool("GoLive") and said[-1] == ["Stream ended."]
+  d, said2 = _voice(tmp_path / "drive", YouTubeStreamKey="abcd-1234")  # onroad without a home mode: a drive
+  d.hear("hey comma go live".split(), 1.0)
+  assert not d.params.get_bool("GoLive") and said2[-1] == ["Not while driving."]
+  assert {"Going live on YouTube.", "Stream ended.", "Not while driving.", "Grid view."} <= set(LINES)

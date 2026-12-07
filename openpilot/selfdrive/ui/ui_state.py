@@ -124,6 +124,7 @@ class UIState(UIStateSP):
     self.sentry_param: bool = False  # BlindspotCamSentry: at home, the cameras record only with it on
     self.selfie_recording: bool = False  # SelfieRecording: the selfie view's record button is on
     self.live_streaming: bool = False  # IsLiveStreaming: comma connect's live view is open (rec_light.py)
+    self.go_live_param: bool = False  # GoLive: streaming to YouTube (go_live.py)
     self.smart_camera_param: bool = False  # SmartCameraMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -286,7 +287,7 @@ class UIState(UIStateSP):
   def home_onroad(self) -> bool:
     """Onroad at home: no car harness and the HomeOnroad (or SmartCameraMode) toggle on, as hardwared decides."""
     return not self.in_car and self.panda_type != log.PandaState.PandaType.unknown and \
-      (self.home_onroad_param or self.smart_camera_param or self.selfie_cam_param or self.wifi_webcam_param)
+      (self.home_onroad_param or self.smart_camera_param or self.selfie_cam_param or self.wifi_webcam_param or self.go_live_param)
 
   @property
   def home_active(self) -> bool:
@@ -297,7 +298,7 @@ class UIState(UIStateSP):
   def smart_camera_mode(self) -> bool:
     """Smart camera mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
     return (self.started and not self.in_car and not self.ignition and  # the car's ignition wins
-            (self.smart_camera_param or self.selfie_cam_param or self.wifi_webcam_param))
+            (self.smart_camera_param or self.selfie_cam_param or self.wifi_webcam_param or self.go_live_param))
 
   def update_params(self) -> None:
     # For slower operations
@@ -308,6 +309,7 @@ class UIState(UIStateSP):
     self.sentry_param = self.params.get_bool("BlindspotCamSentry")
     self.selfie_recording = self.params.get_bool("SelfieRecording")
     self.live_streaming = self.params.get_bool("IsLiveStreaming")
+    self.go_live_param = self.params.get_bool("GoLive")
     try:
       self.smart_camera_view = int(self.params.get("SmartCameraView", return_default=True) or 0)
     except (TypeError, ValueError):

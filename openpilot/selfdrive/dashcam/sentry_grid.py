@@ -63,10 +63,10 @@ def fit(w: int, h: int, tw: int = TILE_W, th: int = TILE_H) -> tuple[int, int, i
 
 class Shrinker:
   """Picks a camera's small picture out of an NV12 buffer of one size (rows and columns worked out once)."""
-  def __init__(self, width: int, height: int, stride: int, uv_offset: int):
+  def __init__(self, width: int, height: int, stride: int, uv_offset: int, tw: int = TILE_W, th: int = TILE_H):
     self.key = (width, height, stride, uv_offset)
     self.stride, self.uv_offset, self.height = stride, uv_offset, height
-    fw, fh, self.x, self.y = fit(width, height)
+    fw, fh, self.x, self.y = fit(width, height, tw, th)
     self.rows = (np.arange(fh) * height // fh)[:, None]
     self.cols = (np.arange(fw) * width // fw)[None, :]
     self.rows2 = (np.arange(fh // 2) * (height // 2) // (fh // 2))[:, None]
@@ -91,7 +91,8 @@ def _text_mask(w: int, h: int, lines: list[tuple[str, int, int, int]]) -> np.nda
 
 class Grid:
   """The picture of all three cameras, kept as video-level YUV 4:2:0 (Y: H x W, U and V: H/2 x W/2)."""
-  def __init__(self):
+  def __init__(self, title: str = "SENTRY"):
+    self.title = title  # the clock square's heading (go_live.py: LIVE)
     self.y = np.full((H, W), BLACK_Y, np.uint8)
     self.u = np.full((H // 2, W // 2), GREY_C, np.uint8)
     self.v = np.full((H // 2, W // 2), GREY_C, np.uint8)
@@ -136,7 +137,7 @@ class Grid:
     if s == self.clock_for:
       return
     self.clock_for = s
-    m = _text_mask(TILE_W, TILE_H, [("SENTRY", 44, 40, 70), (now.strftime("%a %b %-d %Y"), 30, 40, 150),
+    m = _text_mask(TILE_W, TILE_H, [(self.title, 44, 40, 70), (now.strftime("%a %b %-d %Y"), 30, 40, 150),
                                     (now.strftime("%-I:%M:%S %p"), 52, 40, 200)])
     x, y = SPOTS[CLOCK]
     r = self.y[y:y + TILE_H, x:x + TILE_W]

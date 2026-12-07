@@ -125,7 +125,9 @@ LINES = [
   "That's as close as it goes.", "That's as far as it goes.",
   "Stop line assist on.", "Stop line assist off.", "Rolling stops.", "Full stops at signs.",
   "Green light alerts on.", "Green light alerts off.", "Lead car alerts on.", "Lead car alerts off.",
-  "Battery shown.", "Battery hidden.", "Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off.", "Matching Fairy Tale.", "Own stops.",
+  "Battery shown.", "Battery hidden.", "Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off.",
+  "Going live on YouTube.", "Stream ended.", "Not while driving.", "No YouTube stream key yet.",
+  "Forward view.", "Grid view.", "Selfie view.", "Matching Fairy Tale.", "Own stops.",
   "Sorry, say that again?", "Okay, no change.", "One at a time.", "Hands on the wheel.",
   "No change. Hands on the wheel first.", "Camera offset,", "plus", "minus", "zero",
   "Steer ratio", "fixed.", "learned.", "Learned steer ratio.", "The steer ratio isn't learned yet.",
@@ -305,6 +307,22 @@ class Voice:
       self._reply(text, None, t)
       if n in ("mic_on", "sentry_on"):  # sentry records the cabin's sound too
         self._warn_once(t)
+    elif n == "golive_on":
+      if not p.get_bool("HomeOnroadActive"):  # she only runs onroad: without a home mode, that's a drive
+        self._reply("Not while driving", None, t)
+      elif not (p.get("YouTubeStreamKey") or "").strip():
+        self._reply("No YouTube stream key yet", None, t)
+      else:
+        p.put_bool("GoLive", True)
+        self._reply("Going live on YouTube", None, t)
+        self._warn_once(t)
+    elif n == "golive_off":
+      p.put_bool("GoLive", False)
+      self._reply("Stream ended", None, t)
+    elif n == "golive_layout":
+      layout = int(cmd.value or 0)
+      p.put("GoLiveLayout", layout)
+      self._reply(("Forward view", "Grid view", "Selfie view")[layout], None, t)
     elif n == "sentry_status":
       self._reply("Sentry mode is on" if p.get_bool("BlindspotCamSentry") else "Sentry mode is off", None, t)
     elif n == "mic_status":

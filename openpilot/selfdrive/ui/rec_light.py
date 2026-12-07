@@ -3,7 +3,7 @@ around the car can tell (like a camera's recording light; the comma has no LED o
 
 On while (at home, no car ignition):
   - sentry records (smart camera mode, sentry on), or the selfie view's record button is on
-  - comma connect's live view is open (IsLiveStreaming)
+  - comma connect's live view is open (IsLiveStreaming), or it's streaming to YouTube (GoLive, go_live.py)
 Not on a drive: openpilot always records then, and the screen is the driving view.
 
 While the screen is in use: a small blinking red dot (and LIVE when someone's watching) in the top right corner.
@@ -31,11 +31,16 @@ def recording(ui) -> bool:
   return ui.selfie_recording if selfie else ui.sentry_param
 
 
+def live(ui) -> bool:
+  """Someone can watch: connect's live view open, or on YouTube."""
+  return bool(getattr(ui, "live_streaming", False)) or bool(getattr(ui, "go_live_param", False) and ui.smart_camera_mode)
+
+
 def active(ui) -> bool:
-  """Recording at home, or connect's live view open (never with the car's ignition on)."""
+  """Recording at home, or watched live (never with the car's ignition on)."""
   if ui.ignition:
     return False
-  return recording(ui) or (bool(getattr(ui, "live_streaming", False)) and not ui.in_car)
+  return recording(ui) or (live(ui) and not ui.in_car)
 
 
 def lit(now: float | None = None) -> bool:
@@ -44,9 +49,8 @@ def lit(now: float | None = None) -> bool:
 
 
 def label(ui) -> str:
-  live = bool(getattr(ui, "live_streaming", False))
-  rec = recording(ui)
-  return "REC · LIVE" if rec and live else "LIVE" if live else "REC"
+  on_air, rec = live(ui), recording(ui)
+  return "REC · LIVE" if rec and on_air else "LIVE" if on_air else "REC"
 
 
 def draw_corner(ui, width: float) -> None:
@@ -57,7 +61,7 @@ def draw_corner(ui, width: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(now * 2 * math.pi * BLINK_HZ)
     rl.draw_circle(int(cx), int(cy), 14 + 4 * pulse, rl.Color(255, 30, 30, int(70 * pulse)))
     rl.draw_circle(int(cx), int(cy), 11, RED)
-  if getattr(ui, "live_streaming", False):
+  if live(ui):
     font = gui_app.font(FontWeight.BOLD)
     tw = measure_text_cached(font, "LIVE", 20, 0).x
     rl.draw_text_ex(font, "LIVE", rl.Vector2(cx - 20 - tw, cy - 10), 20, 0, rl.WHITE)

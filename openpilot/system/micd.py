@@ -301,7 +301,8 @@ def _webcam(params) -> bool:
 
 def _home_recording(params) -> bool:
   """Recording with sound at home: selfie's record button, or smart camera mode with sentry on."""
-  return params.get_bool("HomeOnroadActive") and (params.get_bool("SelfieRecording") or params.get_bool("BlindspotCamSentry"))
+  return params.get_bool("HomeOnroadActive") and (params.get_bool("SelfieRecording") or params.get_bool("BlindspotCamSentry") or
+                                                  params.get_bool("GoLive"))  # GoLive: the stream's sound (go_live.py)
 
 
 def _usb_present() -> bool:

@@ -209,6 +209,36 @@ openpilot's alerts ("sunnypilot Unavailable") are hidden, since that's on purpos
 
 ---
 
+## Go live on YouTube (walking or parked)
+
+The comma streams its cameras and mic **straight to your YouTube channel**: no laptop, no OBS. Unplug it from the car,
+power it from the power bank (USB-C straight into the comma), and join your phone's hotspot. Never on a drive.
+
+**Once:** in YouTube Studio → **Go live** → **Stream**, copy the **stream key** (the first time, YouTube may ask you to
+verify your phone, and live can take up to 24 h to turn on). Then over SSH:
+
+```
+cd /data/openpilot && python3 -c "from openpilot.common.params import Params; Params().put('YouTubeStreamKey', 'PASTE-KEY')"
+```
+
+**Going live:** say **"Hey comma, go live"** (with a home mode on, e.g. smart camera mode), or turn on **Go Live on
+YouTube** in sunnylink (that puts the comma onroad by itself). **"Hey comma, stop live"** ends it. It's off after a reboot.
+
+| Picture ("Hey comma, … view", or sunnylink's Live Picture) | Viewers see |
+|---|---|
+| **forward** (default) | the road camera, you (the driver camera) in the bottom right corner |
+| **grid** | every camera side by side, the USB ones too |
+| **selfie** | just you |
+
+- 1280 × 720, 20 fps, about **2.5 Mbps** (~1.1 GB of data an hour) + the mic (the USB-C mic, else the comma's).
+- If the connection drops it reconnects by itself (2 s, 4 s … up to 30 s apart).
+- The screen's **red light shows LIVE** while it streams.
+- How it's doing: `cat /dev/shm/golive_status.json` (live, connecting, retrying with the error, no_key).
+- ⚠️ Filming in public is generally fine; recording private conversations needs everyone's consent in California.
+  (Not legal advice.)
+
+---
+
 ## Power bank
 
 It works on a power bank, not just a wall charger. At home only what's needed runs:

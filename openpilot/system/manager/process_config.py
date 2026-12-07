@@ -87,6 +87,10 @@ def records(started: bool, params: Params, CP: car.CarParams) -> bool:
   # selfie: only while its on-screen record button is on; the other cameras: with sentry on
   return params.get_bool("SelfieRecording") if selfie else params.get_bool("BlindspotCamSentry")
 
+def go_live(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # streaming to YouTube (selfdrive/dashcam/go_live.py): only onroad at home (no car, no ignition), never on a drive
+  return home(started, params, CP) and params.get_bool("GoLive")
+
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
@@ -209,6 +213,7 @@ procs = [
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
   PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
   PythonProcess("sentry_recd", "openpilot.selfdrive.dashcam.sentry_rec", home, enabled=not PC),  # home sentry minutes -> media/0/sentry
+  PythonProcess("golived", "openpilot.selfdrive.dashcam.go_live", go_live, enabled=not PC),  # live on YouTube (walking / parked)
   PythonProcess("webcamd", "openpilot.selfdrive.dashcam.webcam", wifi_webcam, enabled=not PC),  # webcam over USB-C
   PythonProcess("blindspot_smalld", "openpilot.selfdrive.dashcam.smalld", blindspot_small),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
