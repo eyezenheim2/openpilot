@@ -83,7 +83,7 @@ class MiciMainLayout(Scroller):
 
   @staticmethod
   def _stock_view() -> bool:
-    return ui_state.onroad_style == 0 or ui_state.webcam_mode  # webcam mode: the stock view, camera only
+    return ui_state.onroad_style == 0 or ui_state.smart_camera_mode  # smart camera mode: the stock view, camera only
 
   def _setup_callbacks(self):
     self._alerts_layout.set_pairing_callback(self._settings_layout.show_pairing)

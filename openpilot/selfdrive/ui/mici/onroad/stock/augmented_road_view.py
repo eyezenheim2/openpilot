@@ -209,7 +209,7 @@ class AugmentedRoadView(CameraView):
                                           alignment=TextAlignment.LEFT)
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
-    self._webcam_since: float | None = None  # webcam mode: when the REC started
+    self._smart_camera_since: float | None = None  # smart camera mode: when the REC started
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -252,10 +252,10 @@ class AugmentedRoadView(CameraView):
     # Update calibration before rendering
     self._update_calibration()
 
-    if ui_state.webcam_mode:  # at home: just the road camera, full screen, and REC
-      self._render_webcam()
+    if ui_state.smart_camera_mode:  # at home: just the road camera, full screen, and REC
+      self._render_smart_camera()
       return
-    self._webcam_since = None
+    self._smart_camera_since = None
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
@@ -333,17 +333,17 @@ class AugmentedRoadView(CameraView):
 
     self._bookmark_icon.render(self.rect)
 
-  def _render_webcam(self) -> None:
-    """Webcam mode (WebcamMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the
+  def _render_smart_camera(self) -> None:
+    """Smart camera mode (SmartCameraMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the
     time recorded (loggerd records the camera as on a drive)."""
     now = time.monotonic()
-    if self._webcam_since is None:
-      self._webcam_since = now
+    if self._smart_camera_since is None:
+      self._smart_camera_since = now
     self._content_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width, self.rect.height)
     rl.begin_scissor_mode(int(self.rect.x), int(self.rect.y), int(self.rect.width), int(self.rect.height))
     super()._render(self._content_rect)
     rl.end_scissor_mode()
-    s = int(now - self._webcam_since)
+    s = int(now - self._smart_camera_since)
     elapsed = f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
     font = gui_app.font(FontWeight.BOLD)
     size = 26
