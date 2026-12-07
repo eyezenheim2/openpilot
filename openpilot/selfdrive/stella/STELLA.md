@@ -26,6 +26,7 @@ Until the setup is done her chip reads **"Stella: setup"** and nothing listens.
   Device, and sunnylink), the cabin's sound in the overlay videos, and micd on Stella's USB-C mic (the built-in mic off by default).
 - **Her voice:** every reply is a narrator line (stellad.LINES, plus the narrator's number clips); `make_clips.py`
   makes the missing ones on the comma (section 7). A line still without its clip is a chime, the numbers, and her caption.
+- **Where she shows:** her chip centered just above the PRNDL, her captions just above it.
 - **The big box:** steer ratio results (status, range, a new value, refusals) and the camera offset's status show in
   the same big box as the camera offset's result: green for a value or a change, grey when refused.
 - **Not yet:** voice A–D, "how's the drive?", debug and camera-view commands, the small REC dot on the home screen.
@@ -151,6 +152,16 @@ Any that only change after a restart get made live or are dropped.
 
 While it runs, a **big countdown** ("TIMER 9:05") sits at the top of the driving screen. It lives in stellad, so it
 ends if the car is turned off.
+
+### Voice memos
+| Say "Stella, …" | Does | Stella says |
+|---|---|---|
+| take a memo · voice memo · record a memo · new note | Chime, then records you (the USB-C mic) until 2.5 s of quiet, up to 2 minutes; a big pulsing "MEMO 0:12" while it records | "Memo saved." (or "Nothing to save." if you said nothing) |
+| play my memo · play the last memo | Plays the newest memo through the narrator | — |
+| delete my memo | Deletes the newest memo | "Memo deleted." |
+| cancel the memo | Stops one being recorded, nothing kept | "Memo cancelled." |
+
+Memos are in /data/stella/memos (memo_YYYYMMDD_HHMMSS.wav, 16 kHz), kept until deleted.
 
 ### Stella herself
 | Say "Stella, …" | Does | Stella says |

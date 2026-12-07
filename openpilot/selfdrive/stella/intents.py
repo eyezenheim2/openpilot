@@ -29,6 +29,7 @@ VOCABULARY = sorted({
   "talk", "move", "scoot", "bit", "left", "right", "offset", "camera", "where", "am", "i", "steer", "steering",
   "ratio", "looser", "up", "down", "range", "fixed", "learned", "point",
   "timer", "for", "an", "half", "cancel", "how", "much", "time", "remaining", "and",
+  "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
 } | ON | OFF | MIC | set(NUMBER_WORDS) | set(TIMER_UNITS))
 
 
@@ -98,6 +99,16 @@ def parse(tokens: list[str]) -> Command | None:
   t = [w.lower().strip(".,?!") for w in tokens if w]
   w = set(t)
   sw = _switch(w)
+
+  # voice memos: "take a memo", "play my memo", "delete my memo" (before "record": "record a memo" is a memo)
+  if w & {"memo", "memos", "note"}:
+    if "play" in w:
+      return Command("memo_play")
+    if w & {"delete", "erase"}:
+      return Command("memo_delete")
+    if w & OFF or "cancel" in w:
+      return Command("memo_cancel")
+    return Command("memo_start")
 
   # the timer: "set a timer for ten minutes", "how much time is left", "cancel the timer"
   if "timer" in w or ("time" in w and w & {"left", "remaining"}):

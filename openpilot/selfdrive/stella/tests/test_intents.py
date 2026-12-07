@@ -72,3 +72,12 @@ def test_timer(text, cmd):
 
 def test_timer_without_a_time_asks_again():
   assert p("set a timer") is None
+
+
+@pytest.mark.parametrize("text,name", [
+  ("take a memo", "memo_start"), ("voice memo", "memo_start"), ("record a memo", "memo_start"), ("new note", "memo_start"),
+  ("play my memo", "memo_play"), ("play the last memo", "memo_play"), ("delete my memo", "memo_delete"),
+  ("cancel the memo", "memo_cancel"),
+])
+def test_memo(text, name):
+  assert p(text).name == name

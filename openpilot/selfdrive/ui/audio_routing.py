@@ -22,6 +22,20 @@ from openpilot.selfdrive.ui.narration_text import CHIME, CHIME_FILE, clip_name, 
 ASOUND_CARDS = Path("/proc/asound/cards")
 DEV_SND = Path("/dev/snd")
 NARRATION_DIR = Path(BASEDIR) / "openpilot" / "selfdrive" / "assets" / "sounds" / "narration"
+MEMO_PREFIX = "memo:"  # a part "memo:<file>" is one of Stella's voice memos (selfdrive/stella/memo.py)
+MEMO_DIR = Path("/data/stella/memos")
+
+
+def part_path(part: str, voice: str, clip_dir: Path, memo_dir: Path = MEMO_DIR) -> Path:
+  """The wav a narration part plays: the chime, a voice memo, or the voice's clip."""
+  if part == CHIME:
+    return clip_dir / CHIME_FILE
+  if part.startswith(MEMO_PREFIX):
+    name = part[len(MEMO_PREFIX):]
+    if not name.endswith(".wav") or "/" in name or os.sep in name or name.startswith("."):
+      raise ValueError(f"bad memo name: {name}")
+    return memo_dir / name
+  return clip_dir / voice / f"{clip_name(part)}.wav"
 USB_HINT = "usb"
 # voice clips get gentle compression on load: quiet syllables come up, peaks stay put, so speech sounds louder
 # on the comma four's fixed-gain speaker (the chime is left as is)
@@ -89,8 +103,11 @@ def line_seconds(voice: str, parts: list[str], clip_dir: Path = NARRATION_DIR) -
   A missing clip counts as 0 s."""
   total = 0.0
   for i, part in enumerate(parts):
-    path = clip_dir / CHIME_FILE if part == CHIME else clip_dir / voice / f"{clip_name(part)}.wav"
-    if path not in _clip_seconds_cache:
+    try:
+      path = part_path(part, voice, clip_dir)
+    except ValueError:
+      continue
+    if path not in _clip_seconds_cache or part.startswith(MEMO_PREFIX):
       try:
         with wave.open(str(path), "rb") as w:
           _clip_seconds_cache[path] = w.getnframes() / w.getframerate()
@@ -131,9 +148,10 @@ def _resample(x: np.ndarray, src: int, dst: int) -> np.ndarray:
 class NarrationPlayer:
   """Joins clips into one buffer and hands it out block by block from soundd's audio callback."""
 
-  def __init__(self, sample_rate: int, clip_dir: Path = NARRATION_DIR):
+  def __init__(self, sample_rate: int, clip_dir: Path = NARRATION_DIR, memo_dir: Path = MEMO_DIR):
     self.sample_rate = sample_rate
     self.clip_dir = clip_dir
+    self.memo_dir = memo_dir
     self._cache: dict[tuple[str, str], np.ndarray] = {}
     self._buf = np.zeros(0, np.float32)
     self._pos = 0
@@ -141,6 +159,9 @@ class NarrationPlayer:
     self.volume: int | None = None  # % sent with the current line, overrides the DriveNarrationVolume setting
 
   def _clip(self, voice: str, text: str) -> np.ndarray:
+    if text.startswith(MEMO_PREFIX):  # a voice memo: read each time (memos come and go), evened out like the clips
+      x, rate = _read_clip(part_path(text, voice, self.clip_dir, self.memo_dir))
+      return _resample(compress(x, rate), rate, self.sample_rate)
     key = (voice, text) if text != CHIME else ("", CHIME)
     if key not in self._cache:
       path = self.clip_dir / CHIME_FILE if text == CHIME else self.clip_dir / voice / f"{clip_name(text)}.wav"

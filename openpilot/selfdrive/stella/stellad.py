@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from openpilot.selfdrive.stella.cabin import CabinRecorder, clean_old
+from openpilot.selfdrive.stella.memo import MemoRecorder
 from openpilot.selfdrive.stella.intents import VOCABULARY, Command, after_wake, parse, yes_no
 
 STATE_FILE = Path('/dev/shm/stella.json')
@@ -109,7 +110,9 @@ LINES = [
   "From", "to", "isn't in range.",
   "Timer set for", "second.", "seconds.", "minute.", "minutes.", "Timer cancelled.", "No timer running.",
   "Timer done.", "second left.", "seconds left.", "minute left.", "minutes left.", "That's longer than I can time.",
+  "Memo saved.", "Nothing to save.", "No memos yet.", "Memo deleted.", "Already recording a memo.", "Memo cancelled.",
 ]
+MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/stella/memos (soundd, audio_routing)
 
 
 def duration_parts(sec: float, suffix: str = ".") -> list[str]:
@@ -137,7 +140,7 @@ def clock(sec: float) -> str:
 class Stella:
   """What Stella does with what she hears; no audio or messaging here (testable)."""
   def __init__(self, params, say=lambda parts: None, cabin: CabinRecorder | None = None, warned_file: Path = WARNED_FILE,
-               reference_cfg: Path = REFERENCE_CFG):
+               reference_cfg: Path = REFERENCE_CFG, memo: MemoRecorder | None = None):
     self.params = params
     self.say = say  # narrator line: a list of clip texts ([CHIME] first); unavailable clips fall back to the chime
     self.cabin = cabin or CabinRecorder()
@@ -151,6 +154,7 @@ class Stella:
     self.last_offset_t = -1e9
     self.rec_since: float | None = None
     self.timer_end: float | None = None  # the timer, on the monotonic clock
+    self.memo = memo or MemoRecorder()
     self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0}
 
   # ---------------------------------------------------------------- hearing
@@ -234,7 +238,43 @@ class Stella:
       self._ratio(cmd, t)
     elif n.startswith("timer_"):
       self._timer(cmd, t)
+    elif n.startswith("memo_"):
+      self._memo(cmd, t)
     return cmd
+
+  # ---------------------------------------------------------------- voice memos
+  def _memo(self, cmd: Command, t: float) -> None:
+    n = cmd.name
+    if n == "memo_start":
+      if self.memo.recording:
+        self._reply("Already recording a memo", None, t)
+        return
+      self.memo.start(t)
+      self.caption = ("Recording a memo: go ahead", t + CAPTION_S)
+      self.say([CHIME])
+    elif n == "memo_cancel":
+      if self.memo.recording:
+        self.memo.cancel()
+        self._reply("Memo cancelled", None, t)
+      else:
+        self._reply("Nothing to save", None, t)
+    elif n == "memo_play":
+      last = self.memo.last()
+      if last is None:
+        self._reply("No memos yet", None, t)
+      else:
+        self.caption = ("Playing your last memo", t + CAPTION_S)
+        self.say([CHIME, MEMO + last.name])
+    elif n == "memo_delete":
+      self._reply("Memo deleted" if self.memo.delete_last() else "No memos yet", None, t)
+
+  def audio(self, pcm: bytes, t: float) -> None:
+    """One block of the USB-C mic: for the voice memo (and the background level it measures)."""
+    ev = self.memo.feed(pcm, t)
+    if ev == "saved":
+      self._reply("Memo saved", None, t)
+    elif ev == "empty":
+      self._reply("Nothing to save", None, t)
 
   # ---------------------------------------------------------------- the timer
   def _timer(self, cmd: Command, t: float) -> None:
@@ -394,7 +434,8 @@ class Stella:
     s = {"t": t, "listening": t <= self.listen_until, "caption": self.caption[0] if t <= self.caption[1] else "",
          "warn": self.warn[0] if t <= self.warn[1] else "", "rec": self.rec_since is not None and self.cabin.on,
          "rec_since": self.rec_since, "prompt": None,
-         "timer": clock(self.timer_end - t) if self.timer_end is not None else ""}
+         "timer": clock(self.timer_end - t) if self.timer_end is not None else "",
+         "memo": clock(self.memo.elapsed(t)) if self.memo.recording else ""}
     if self.prompt is not None:
       s["prompt"] = {"text": self.prompt["text"], "state": self.prompt["state"],
                      "left": max(0.0, self.prompt["deadline"] - t) if self.prompt["state"] == "wait" else 0.0}
@@ -448,7 +489,13 @@ def main() -> None:
       return
     vid = int(params.get("DriveNarrationVoiceId", return_default=True) or 0)
     voice = VOICES[vid][0] if 0 <= vid < len(VOICES) else VOICES[1][0]
-    if not all(x == CHIME or (narration / voice / f"{clip_name(x)}.wav").exists() for x in parts):
+    def there(x: str) -> bool:
+      if x == CHIME:
+        return True
+      if x.startswith(MEMO):
+        return (stella.memo.dir / x[len(MEMO):]).exists()
+      return (narration / voice / f"{clip_name(x)}.wav").exists()
+    if not all(there(x) for x in parts):
       # a line without its clips yet (make_clips.py not run): the chime and any numbers (the caption says the rest)
       parts = [CHIME] + [x for x in parts if (x.isdigit() or x == "point") and (narration / voice / f"{clip_name(x)}.wav").exists()]
     params.put("DriveNarrationSay", {"id": f"stella-{time.monotonic_ns()}", "time": time.monotonic(), "voice": voice,
@@ -501,6 +548,7 @@ def main() -> None:
     if enabled and mic == 'usb' and sm.updated['rawAudioData']:  # Stella is the external mic: never the built-in one
       pcm = bytes(sm['rawAudioData'].data)
       stella.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
+      stella.audio(pcm, t)
       if rec is not None and rec.AcceptWaveform(pcm):
         res = json.loads(rec.Result())
         words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
