@@ -62,6 +62,7 @@ ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 SCREENSHOT_LONG_TOUCH_SECONDS = 5
 SCREENSHOT_STATUS_SECONDS = 3.0
 HUD_CONTROLS_SECONDS = 5.0
+BRAKE_PCT_SIZE = 68  # the brake %: twice the PRNDL letters (34)
 DATE_BOTTOM = 82  # px: the date stays above the follow-distance car icon (long_indicator.py: 27 px tall, centered at 100)
 PLANTED_SWIPE_MIN_DY = 60  # px of downward travel to open the planted steering toggle
 PLANTED_STEERING_PARAM = "PlantedSteering"
@@ -662,13 +663,15 @@ class AugmentedRoadView(CameraView):
     rect = self._content_rect
     percent_text = f"{round(brake_pressure * 100)}%"
     font = gui_app.font(FontWeight.DISPLAY)
-    max_radius = min(32.0, rect.height * 0.08)
-    percent_font_size = max_radius * 1.8
+    percent_font_size = BRAKE_PCT_SIZE  # twice the PRNDL letters
     percent_extent = measure_text_cached(font, percent_text, percent_font_size, 0)
-    gauge_center_x = rect.x + rect.width / 2
-    gauge_y = self._gear_block_y(rect) + 32 + 25 + 24
-    percent_x = gauge_center_x - percent_extent.x / 2
-    percent_y = gauge_y + max_radius + 10 - percent_extent.y / 2
+    # over the follow-distance car icon (long_indicator.py: centered there, 100 px down), on a dark backing
+    center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
+    center_y = rect.y + 100
+    percent_x = center_x - percent_extent.x / 2
+    percent_y = center_y - percent_extent.y / 2
+    rl.draw_rectangle_rounded(rl.Rectangle(percent_x - 10, percent_y - 2, percent_extent.x + 20, percent_extent.y + 4),
+                              0.3, 10, rl.Color(0, 0, 0, 200))
     glow_alpha = int(35 + 160 * brake_pressure)
     color = self._brake_pressure_color(brake_pressure)
     glow = rl.Color(color.r, color.g, color.b, glow_alpha)
@@ -680,8 +683,8 @@ class AugmentedRoadView(CameraView):
 
   @staticmethod
   def _gear_block_y(rect: rl.Rectangle) -> float:
-    """Anchor for the PRNDL / dash gauge / brake % block, placed at the bottom of the HUD.
-    The block spans anchor+40 (top of PRNDL) to about anchor+128 (bottom of the brake %); keep it 6 px off the edge."""
+    """Anchor for the PRNDL / dash gauge / mic meter block, placed at the bottom of the HUD (the brake % is over the
+    follow-distance car icon now). The block spans anchor+40 (top of PRNDL) to about anchor+100; 6+ px off the edge."""
     return rect.y + rect.height - 134
 
   def _draw_fuel_gauge(self) -> None:
@@ -751,9 +754,9 @@ class AugmentedRoadView(CameraView):
     full_x = dash_left + dash_total_width + 7
     rl.draw_text_ex(font, "100%", rl.Vector2(full_x, gauge_y - full_extent.y / 2),
                     fuel_label_size, 0, gray)
-    if not braking:  # the passive mic level just under the dashes (the brake % takes that spot while braking)
-      self._voice.draw_mic_meter(dash_left, gauge_y + 14, dash_width, dash_gap, dash_count, dash_left - 7,
-                                 full_x, fuel_label_size)
+    # the passive mic level just under the dashes
+    self._voice.draw_mic_meter(dash_left, gauge_y + 14, dash_width, dash_gap, dash_count, dash_left - 7,
+                               full_x, fuel_label_size)
 
   def _draw_gear_change_popup(self) -> None:
     if (self._gear_popup_letter is None or
