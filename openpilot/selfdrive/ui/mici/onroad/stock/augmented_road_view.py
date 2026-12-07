@@ -20,6 +20,7 @@ from openpilot.selfdrive.ui.mici.onroad.stock.model_renderer import ModelRendere
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.stock.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.stock.cameraview import CameraView
+from openpilot.selfdrive.ui.onroad.cameraview import CameraView as PlainCameraView
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -210,6 +211,7 @@ class AugmentedRoadView(CameraView):
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
     self._smart_camera_since: float | None = None  # smart camera mode: when the REC started
+    self._smart_camera_views: dict = {}  # its own plain camera views (no color grade), made the first time they're shown
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -340,8 +342,29 @@ class AugmentedRoadView(CameraView):
     if self._smart_camera_since is None:
       self._smart_camera_since = now
     self._content_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width, self.rect.height)
-    rl.begin_scissor_mode(int(self.rect.x), int(self.rect.y), int(self.rect.width), int(self.rect.height))
-    super()._render(self._content_rect)
+    r = self._content_rect
+    rl.draw_rectangle_rec(r, rl.BLACK)
+    rl.begin_scissor_mode(int(r.x), int(r.y), int(r.width), int(r.height))
+    choice = ui_state.smart_camera_view
+    if choice == 3:  # all: the road camera on the left half, wide and driver stacked on the right
+      g = 2
+      half_w, half_h = (r.width - g) / 2, (r.height - g) / 2
+      panes = ((VisionStreamType.VISION_STREAM_NARROW_ROAD, rl.Rectangle(r.x, r.y, half_w, r.height), "ROAD"),
+               (VisionStreamType.VISION_STREAM_WIDE_ROAD, rl.Rectangle(r.x + half_w + g, r.y, half_w, half_h), "WIDE"),
+               (VisionStreamType.VISION_STREAM_CABIN, rl.Rectangle(r.x + half_w + g, r.y + half_h + g, half_w, half_h), "DRIVER"))
+    else:
+      stream = {1: VisionStreamType.VISION_STREAM_WIDE_ROAD, 2: VisionStreamType.VISION_STREAM_CABIN}.get(
+        choice, VisionStreamType.VISION_STREAM_NARROW_ROAD)
+      panes = ((stream, r, ""),)
+    for stream, pane, label in panes:
+      view = self._smart_camera_views.get(stream)
+      if view is None:
+        view = self._smart_camera_views[stream] = PlainCameraView("camerad", stream)
+        view._set_placeholder_color(rl.BLACK)
+      view.render(pane)
+      if label:
+        lf = gui_app.font(FontWeight.BOLD)
+        rl.draw_text_ex(lf, label, rl.Vector2(pane.x + 8, pane.y + pane.height - 24), 16, 0, rl.Color(255, 255, 255, 200))
     rl.end_scissor_mode()
     s = int(now - self._smart_camera_since)
     elapsed = f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"

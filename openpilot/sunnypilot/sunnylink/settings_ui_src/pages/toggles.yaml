@@ -62,6 +62,20 @@ sections:
     title: Smart Camera Mode
     description: At home (no car harness), openpilot starts and records the road camera like a drive; the screen shows just
       the camera with a REC icon, no overlays. Never applies in the car.
+  - key: SmartCameraView
+    widget: multiple_button
+    title: Smart Camera View
+    description: Which camera smart camera mode shows on the screen. All shows the road camera on the left and the wide and
+      driver cameras on the right.
+    options:
+    - value: 0
+      label: Road
+    - value: 1
+      label: Wide
+    - value: 2
+      label: Driver
+    - value: 3
+      label: All
   - key: BuiltinMic
     widget: toggle
     title: Built-in Mic

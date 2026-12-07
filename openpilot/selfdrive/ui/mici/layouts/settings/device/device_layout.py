@@ -9,7 +9,9 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.ui.mici.layouts.settings.device.prime import PrimeScroller
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl, BigMultiParamToggle
+
+SMART_CAMERA_VIEWS = ("road", "wide", "driver", "all")  # SmartCameraView: 0, 1, 2, 3
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
 from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, WAKE_PARAM, wake_words
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraDialog
@@ -223,6 +225,9 @@ class DeviceLayoutMici(NavScroller):
                                   description="At home (no car harness): openpilot starts and records the road camera " +
                                               "like a drive, and the screen shows just the camera with a REC icon, no " +
                                               "overlays. Never applies in the car.")
+    self._smart_camera_view = BigMultiParamToggle("smart camera", "SmartCameraView", list(SMART_CAMERA_VIEWS),
+                                                  description="Which camera smart camera mode shows: road (the narrow " +
+                                                              "road camera), wide, driver, or all three at once.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode))
 
@@ -253,6 +258,7 @@ class DeviceLayoutMici(NavScroller):
       builtin_mic,
       home_onroad,
       smart_camera_mode,
+      self._smart_camera_view,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,
@@ -273,6 +279,9 @@ class DeviceLayoutMici(NavScroller):
     self._metric_toggle.set_checked(ui_state.params.get_bool("IsMetric"))
     for key, item in self._param_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    view = int(ui_state.params.get("SmartCameraView", return_default=True) or 0)
+    if 0 <= view < len(SMART_CAMERA_VIEWS):
+      self._smart_camera_view.set_value(SMART_CAMERA_VIEWS[view])
 
   def _update_state(self):
     super()._update_state()
