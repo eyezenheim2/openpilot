@@ -233,9 +233,14 @@ class DeviceLayoutMici(NavScroller):
                                              "selfie. Its record button saves the video with sound (the USB-C mic, else " +
                                              "the built-in one) as an MP4 in /data/media/0/selfie. Recording people " +
                                              "needs their consent in California. Never applies in the car.")
+    usb_webcam = BigParamControl("usb webcam", "UsbWebcam",
+                                 description="At home: plug the comma into a computer with a USB-C cable and the driver " +
+                                             "camera streams to it at http://192.168.47.1:8090/cam.h264. In OBS: Media " +
+                                             "Source (input format h264), then Start Virtual Camera for Zoom etc. The " +
+                                             "USB-C hub and mic can't be used meanwhile. Never applies in the car.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
-                           ("SelfieCam", selfie_cam))
+                           ("SelfieCam", selfie_cam), ("UsbWebcam", usb_webcam))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -266,6 +271,7 @@ class DeviceLayoutMici(NavScroller):
       smart_camera_mode,
       self._smart_camera_view,
       selfie_cam,
+      usb_webcam,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,
