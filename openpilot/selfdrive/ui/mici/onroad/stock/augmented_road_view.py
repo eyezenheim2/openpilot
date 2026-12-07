@@ -345,7 +345,7 @@ class AugmentedRoadView(CameraView):
     r = self._content_rect
     rl.draw_rectangle_rec(r, rl.BLACK)
     rl.begin_scissor_mode(int(r.x), int(r.y), int(r.width), int(r.height))
-    choice = ui_state.smart_camera_view
+    choice = 2 if ui_state.selfie_cam_param else ui_state.smart_camera_view  # selfie cam: the driver camera
     if choice == 3:  # all: the road camera on the left half, wide and driver stacked on the right
       g = 2
       half_w, half_h = (r.width - g) / 2, (r.height - g) / 2

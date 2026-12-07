@@ -228,8 +228,13 @@ class DeviceLayoutMici(NavScroller):
     self._smart_camera_view = BigMultiParamToggle("smart camera", "SmartCameraView", list(SMART_CAMERA_VIEWS),
                                                   description="Which camera smart camera mode shows: road (the narrow " +
                                                               "road camera), wide, driver, or all three at once.")
+    selfie_cam = BigParamControl("selfie cam", "SelfieCam",
+                                 description="At home (no car harness): the driver camera full screen, mirrored like a " +
+                                             "selfie, and recorded (even with driver camera recording off). Never " +
+                                             "applies in the car.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
-                           ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode))
+                           ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
+                           ("SelfieCam", selfie_cam))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -259,6 +264,7 @@ class DeviceLayoutMici(NavScroller):
       home_onroad,
       smart_camera_mode,
       self._smart_camera_view,
+      selfie_cam,
       review_training_guide_btn,
       cabin_cam_btn,
       terms_btn,
