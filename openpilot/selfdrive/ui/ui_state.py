@@ -116,6 +116,9 @@ class UIState(UIStateSP):
     self.chestnut_state = ChestnutState.DISCONNECTED
     self.started: bool = False
     self.ignition: bool = False
+    self.in_car: bool = False  # a car harness connected (pandaStates)
+    self.home_onroad_param: bool = False  # HomeOnroad: onroad with no car harness, at home (hardwared does the same)
+    self.webcam_mode_param: bool = False  # WebcamMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
     self.personality: log.LongitudinalPersonality = log.LongitudinalPersonality.standard
@@ -193,6 +196,7 @@ class UIState(UIStateSP):
         # Check ignition status across all pandas
         if self.panda_type != log.PandaState.PandaType.unknown:
           self.ignition = any(state.ignitionLine or state.ignitionCan for state in panda_states)
+          self.in_car = panda_states[0].harnessStatus != log.PandaState.HarnessStatus.notConnected
     elif not self.sm.alive["pandaStates"]:
       self.panda_type = log.PandaState.PandaType.unknown
 
@@ -204,7 +208,7 @@ class UIState(UIStateSP):
       self.light_sensor = -1
 
     # Update started state
-    self.started = self.sm["deviceState"].started and self.ignition
+    self.started = self.sm["deviceState"].started and (self.ignition or self.home_onroad)
 
     # Update body state
     if self.CP is not None and self.is_body != self.CP.notCar:
@@ -272,8 +276,21 @@ class UIState(UIStateSP):
     else:
       self.chestnut_state = ChestnutState.ACTIVE
 
+  @property
+  def home_onroad(self) -> bool:
+    """Onroad at home: no car harness and the HomeOnroad (or WebcamMode) toggle on, as hardwared decides."""
+    return not self.in_car and self.panda_type != log.PandaState.PandaType.unknown and \
+      (self.home_onroad_param or self.webcam_mode_param)
+
+  @property
+  def webcam_mode(self) -> bool:
+    """Webcam mode: onroad at home with just the road camera and a REC icon (stock view, no overlays)."""
+    return self.started and not self.in_car and self.webcam_mode_param
+
   def update_params(self) -> None:
     # For slower operations
+    self.home_onroad_param = self.params.get_bool("HomeOnroad")
+    self.webcam_mode_param = self.params.get_bool("WebcamMode")
     # Update longitudinal control state
     CP_bytes = self.params.get("CarParamsPersistent")
     if CP_bytes is not None:
