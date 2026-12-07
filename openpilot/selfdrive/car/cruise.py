@@ -4,6 +4,7 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
+from openpilot.selfdrive.voice.set_speed import SpeedRequests
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -37,6 +38,7 @@ class VCruiseHelper(VCruiseHelperSP):
     self.v_cruise_kph_last = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
+    self.voice_speed = SpeedRequests()  # "Hey comma, set speed to 45" (selfdrive/voice/set_speed.py)
 
   @property
   def v_cruise_initialized(self):
@@ -54,6 +56,10 @@ class VCruiseHelper(VCruiseHelperSP):
         # if stock cruise is completely disabled, then we can use our own set speed logic
         self._update_v_cruise_non_pcm(CS, _enabled, is_metric)
         self.update_speed_limit_assist_v_cruise_non_pcm()
+        # a set speed asked for by voice: as if the buttons had been pressed to it (engaged only; else it's dropped)
+        voice_kph = self.voice_speed.take()
+        if voice_kph is not None and _enabled:
+          self.v_cruise_kph = float(np.clip(round(voice_kph, 1), self.v_cruise_min, V_CRUISE_MAX))
         self.v_cruise_cluster_kph = self.v_cruise_kph
       else:
         self.v_cruise_kph = CS.cruiseState.speed * CV.MS_TO_KPH
