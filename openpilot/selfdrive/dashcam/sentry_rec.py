@@ -12,7 +12,8 @@ is on the screen. loggerd still starts a realdata folder each minute (its logs);
 With an SD card in (mounted at /mnt/external_realdata) they go to its sentry folder instead, same layout:
 /mnt/external_realdata/sentry/video/... The card is checked at the start of each minute.
 
-comma connect: the same picture is also encoded as H.264 at 526 x 330 (with PyAV and libx264) and becomes that
+comma connect: the same cameras, plus each USB camera that's recording (usb_share.py, from blindspotd), are encoded
+as H.264 at 526 x 330 (sentry_grid.ConnectGrid: 2 x 2, 3 x 2 or 4 x 2 squares) (with PyAV and libx264) and becomes that
 minute's qcamera.ts in its realdata folder, so connect plays the three cameras. The folder keeps only its qlog and
 that qcamera.ts (the rlog goes). Until it's in place the folder holds a sentry.lock, so the uploader and the connect
 overlay (connect_overlay.py) leave it alone; the qcamera.ts is marked done for the overlay (user.overlay), and the
@@ -223,6 +224,7 @@ class VideoMinute:
       self.path.parent.mkdir(parents=True, exist_ok=True)
       self.avi = MjpegAviWriter(self.path, sentry_grid.W, sentry_grid.H, sentry_grid.FPS, measure=True)
     self.ts = None
+    self.connect = sentry_grid.ConnectGrid()
     if ts_path is not None and av is not None:
       try:
         ts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,14 +233,15 @@ class VideoMinute:
         self.ts = None
     self.last_sync = time.monotonic()
 
-  def add(self, grid, t: float) -> None:
+  def add(self, grid, t: float, usb: list | None = None) -> None:
+    """usb: the USB cameras' frames for connect (usb_share.fresh())."""
     self.avi.write(grid.jpeg())
     if time.monotonic() - self.last_sync > 10:
       self.avi.sync()  # a power cut loses 10 s at most
       self.last_sync = time.monotonic()
     if self.ts is not None:
       try:
-        self.ts.add(grid, t)
+        self.ts.add(self.connect.compose(grid, usb or []), t)
       except Exception:
         self.ts = None  # connect gets no video for this minute; the AVI goes on
 
@@ -301,7 +304,7 @@ def main() -> None:
   import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
-  from openpilot.selfdrive.dashcam import sentry_grid, small
+  from openpilot.selfdrive.dashcam import sentry_grid, small, usb_share
 
   def stop(*_):
     raise SystemExit
@@ -322,7 +325,7 @@ def main() -> None:
   audio: AudioMinute | None = None
   video: VideoMinute | None = None
   video_seg: str | None = None
-  active, checked, next_frame = False, 0.0, time.monotonic()
+  active, checked, next_frame, next_want = False, 0.0, time.monotonic(), 0.0
 
   def close_minute():
     nonlocal audio, video, video_seg
@@ -381,8 +384,11 @@ def main() -> None:
             except Exception:
               cloudlog.exception(f"sentry: camera {i} frame")
         grid.clock(time.time())  # noqa: TID251
+        if t >= next_want:
+          usb_share.want()  # blindspotd: keep the USB cameras' frames coming for connect
+          next_want = t + 1.0
         try:
-          video.add(grid, t)
+          video.add(grid, t, usb_share.fresh() if video.ts is not None else None)
         except OSError:
           cloudlog.exception("sentry: writing the video")
           close_minute()

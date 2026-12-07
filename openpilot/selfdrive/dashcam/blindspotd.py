@@ -30,7 +30,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.dashcam import storage
 from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 from openpilot.selfdrive.dashcam import cameras
-from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart
+from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, usb_share
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -345,6 +345,7 @@ class CamSlot:
     self.video_frame = b''
     self.frame: bytes | None = None  # the newest one
     self.recorded = 0
+    self.next_share = 0.0  # home sentry's connect video (usb_share.py)
 
   @property
   def prefix(self) -> str:
@@ -448,6 +449,7 @@ def main():
   signal.signal(signal.SIGINT, on_stop)
   signal.signal(signal.SIGTERM, on_stop)
   next_status = next_rec = next_preview = next_params = 0.0
+  sharing, next_share_check = False, 0.0  # home sentry wants the frames for comma connect (usb_share.py)
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
@@ -474,6 +476,9 @@ def main():
   try:
     while not stop:
       now = time.monotonic()
+      if now >= next_share_check:
+        sharing = usb_share.wanted()
+        next_share_check = now + 1.0
       if now >= next_params:
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
@@ -692,6 +697,12 @@ def main():
           sl.last_frame_t = now
           sl.frame = sl.asm.frames[-1]
           sl.video_frame = sl.frame
+          if sharing and now >= sl.next_share:
+            sl.next_share = now + 1.0 / usb_share.SHARE_FPS
+            try:
+              usb_share.share(sl.role, ensure_dht(sl.frame))
+            except OSError:
+              pass
           if record and not paused and (fmt == VIDEO or now >= next_rec):
             try:
               if rec_dir is None:
