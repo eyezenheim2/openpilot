@@ -17,6 +17,8 @@ learned steering values (steer ratio, torque, steering delay) are thrown away wh
 3. **A different car the comma knows:** that car's own values come back, and openpilot restarts its driving processes
    once (a few seconds, while you're stopped and disengaged) so it starts from them. It's calibrated right away.
 4. **A car it hasn't seen:** it starts fresh (it learns that car by driving) instead of using another car's calibration.
+   The screen shows it once: **"new car — calibration reset. drive a few minutes, then it's remembered."** Drive
+   until it's calibrated (straight roads, over 15 mph); from then on that car is remembered, nothing more to do.
 5. **While you drive:** the car's values are saved every minute, and at the end of the drive.
 6. **Up to 3 cars.** A 4th replaces the one you drove least recently.
 
