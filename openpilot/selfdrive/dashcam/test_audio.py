@@ -148,7 +148,7 @@ def test_mic_file_kept_while_a_minute_still_needs_it(tmp_path):
 
 def test_arecord_lets_go_when_micd_is_waiting_for_the_usb_mic(tmp_path, monkeypatch):
   """arecord started first (sentry) holds the USB-C mic, so micd can't open it and writes 'usb-wait': that alone must
-  make arecord let go, or Stella never hears anything."""
+  make arecord let go, or the assistant never hears anything."""
   src = tmp_path / 'micd_source'
   real_path = audio.Path
   monkeypatch.setattr(audio, 'Path', lambda p: src if p == '/dev/shm/micd_source' else real_path(p))

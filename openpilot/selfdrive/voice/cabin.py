@@ -1,4 +1,4 @@
-"""The cabin's sound, recorded for the qcamera overlay videos while Stella was told to record (STELLA_DESIGN.md).
+"""The cabin's sound, recorded for the qcamera overlay videos while the assistant was told to record (VOICE_DESIGN.md).
 
 The recorder writes one WAV a minute (16 kHz mono) named by when it starts: cabin_<logMonoTime ns>_<unix s>.wav. The
 overlay finds the ones in its minutes by the drive's log time (the same clock), checked against the time of day when

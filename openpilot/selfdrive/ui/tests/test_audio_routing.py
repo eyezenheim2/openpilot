@@ -156,7 +156,7 @@ def test_line_seconds_matches_what_plays():
 
 
 def test_a_voice_memo_plays_from_its_folder(tmp_path):
-  """Stella's "play my memo": a part "memo:<file>" is that memo, not a narrator clip; nothing outside the folder."""
+  """The assistant's "play my memo": a part "memo:<file>" is that memo, not a narrator clip; nothing outside the folder."""
   import wave as _wave
   from openpilot.selfdrive.ui.audio_routing import MEMO_PREFIX, NarrationPlayer, part_path
   memos = tmp_path / "memos"

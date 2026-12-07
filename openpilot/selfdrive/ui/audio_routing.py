@@ -22,8 +22,8 @@ from openpilot.selfdrive.ui.narration_text import CHIME, CHIME_FILE, clip_name, 
 ASOUND_CARDS = Path("/proc/asound/cards")
 DEV_SND = Path("/dev/snd")
 NARRATION_DIR = Path(BASEDIR) / "openpilot" / "selfdrive" / "assets" / "sounds" / "narration"
-MEMO_PREFIX = "memo:"  # a part "memo:<file>" is one of Stella's voice memos (selfdrive/stella/memo.py)
-MEMO_DIR = Path("/data/stella/memos")
+MEMO_PREFIX = "memo:"  # a part "memo:<file>" is one of the assistant's voice memos (selfdrive/voice/memo.py)
+MEMO_DIR = Path("/data/voice/memos")
 
 
 def part_path(part: str, voice: str, clip_dir: Path, memo_dir: Path = MEMO_DIR) -> Path:

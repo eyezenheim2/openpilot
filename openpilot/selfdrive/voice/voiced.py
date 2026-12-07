@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""Stella: voice commands for the comma (STELLA_DESIGN.md). "Stella, …", and she does it and answers.
+"""The assistant: voice commands for the comma (VOICE_DESIGN.md). "Hey comma, …", and she does it and answers.
 
-Stella is the external mic: she listens to micd's audio only while it comes from the USB-C mic (micd uses it while the
-Stella toggle is on and it's plugged in), never the built-in one.
-Recognition is offline, on the comma (Vosk, limited to Stella's words); audio is heard, matched and dropped. Only the
-cabin recording the driver asks for ("Stella, record") is kept, for the qcamera overlay videos (cabin.py).
+The assistant is the external mic: she listens to micd's audio only while it comes from the USB-C mic (micd uses it while the
+Hey comma toggle is on and it's plugged in), never the built-in one.
+Recognition is offline, on the comma (Vosk, limited to the assistant's words); audio is heard, matched and dropped. Only the
+cabin recording the driver asks for ("Hey comma, record") is kept, for the qcamera overlay videos (cabin.py).
 
-The UI reads Stella's state from /dev/shm/stella.json (the chip, her captions, REC, the hold-the-wheel prompt).
+The UI reads the assistant's state from /dev/shm/voice.json (the chip, her captions, REC, the hold-the-wheel prompt).
 
-Setup once on the comma (online): pip install vosk, and the small English model in /data/stella/
-(see STELLA_DESIGN.md, "Setup").
+Setup once on the comma (online): pip install vosk, and the small English model in /data/voice/
+(see VOICE_DESIGN.md, "Setup").
 """
 import json
 import time
 from pathlib import Path
 
-from openpilot.selfdrive.stella.cabin import CabinRecorder, clean_old
-from openpilot.selfdrive.stella.memo import MemoRecorder
-from openpilot.selfdrive.stella.memo_upload import MemoUploader
-from openpilot.selfdrive.stella.intents import VOCABULARY, Command, after_wake, parse, yes_no
+from openpilot.selfdrive.voice.cabin import CabinRecorder, clean_old
+from openpilot.selfdrive.voice.memo import MemoRecorder
+from openpilot.selfdrive.voice.memo_upload import MemoUploader
+from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, VOCABULARY, WAKE_PARAM, Command, after_wake, parse, wake_words, yes_no
 
-STATE_FILE = Path('/dev/shm/stella.json')
-MODEL_ROOT = Path('/data/stella')
+STATE_FILE = Path('/dev/shm/voice.json')
+MODEL_ROOT = Path('/data/voice')
+OLD_ROOT = Path('/data/stella')  # where it all was before the rename: moved over once (move_old_root)
 WARNED_FILE = MODEL_ROOT / 'warned_recording'
-SETTING = "StellaEnabled"
+SETTING = "VoiceEnabled"
 
 LISTEN_S = 4.0  # s she listens after her name alone
 CONFIRM_S = 5.0  # s to answer "Did you say …?"
@@ -58,7 +59,7 @@ TOGGLES = {  # command -> (param, value, caption)
 
 
 def ratio_list(base: float) -> list[float]:
-  """The steer ratios Stella can set: 75%..125% of the base (never over 23.33), every 0.1."""
+  """The steer ratios the assistant can set: 75%..125% of the base (never over 23.33), every 0.1."""
   lo = round(min(base * RATIO_MIN_FACTOR, RATIO_ABS_MAX), 1)
   hi = round(max(lo, min(base * RATIO_MAX_FACTOR, RATIO_ABS_MAX)), 1)
   n = int(round((hi - lo) / RATIO_STEP))
@@ -95,7 +96,7 @@ def spoken(text: str) -> str:
   return text if text[-1:] in ".?!" else text + "."
 
 
-# Stella's own narrator clips (made on the comma by make_clips.py, in every voice); numbers, "point" and the lines the
+# The assistant's own narrator clips (made on the comma by make_clips.py, in every voice); numbers, "point" and the lines the
 # narrator already had come from the existing clips. Every reply below is one of these, or built from them.
 LINES = [
   "Recording the cabin.", "Recording stopped.", "Mic's on. I'm recording the cabin for comma connect.",
@@ -120,7 +121,7 @@ LINES = [
   "Memos sent to Google Drive.", "Couldn't send it. Check the internet.", "Google Drive isn't set up.",
   "Already sending.", "All your memos are already sent.",
 ]
-MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/stella/memos (soundd, audio_routing)
+MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/voice/memos (soundd, audio_routing)
 
 
 def duration_parts(sec: float, suffix: str = ".") -> list[str]:
@@ -145,8 +146,8 @@ def clock(sec: float) -> str:
   return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
-class Stella:
-  """What Stella does with what she hears; no audio or messaging here (testable)."""
+class Voice:
+  """What the assistant does with what she hears; no audio or messaging here (testable)."""
   def __init__(self, params, say=lambda parts: None, cabin: CabinRecorder | None = None, warned_file: Path = WARNED_FILE,
                reference_cfg: Path = REFERENCE_CFG, memo: MemoRecorder | None = None,
                uploader: MemoUploader | None = None):
@@ -165,6 +166,8 @@ class Stella:
     self.timer_end: float | None = None  # the timer, on the monotonic clock
     self.memo = memo or MemoRecorder()
     self.uploader = uploader or MemoUploader()
+    self.wake: tuple[str, ...] = DEFAULT_WAKE  # the trigger words (VoiceWakeWords, checked against the model in main)
+    self.wake_ok = True  # False: the ones typed in Settings aren't in the model's dictionary, so "hey comma" is used
     self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0, "engaged": True}
     self.calib_reset_at: float | None = None  # the reset, a moment after she says so
 
@@ -179,7 +182,7 @@ class Stella:
           return self.do(Command(cmd.name, cmd.value), t)
         self._reply("Okay, no change", None, t)
         return None
-    rest = after_wake(words)
+    rest = after_wake(words, self.wake)
     if rest is None:
       if t > self.listen_until:
         return None  # not called: nothing
@@ -531,14 +534,30 @@ def _find_model() -> Path | None:
 
 
 def missing_words(model_dir: Path) -> list[str]:
-  """Stella's words the model's vocabulary lacks (the recognizer ignores them); [] if the list can't be read."""
+  """The assistant's words the model's vocabulary lacks (the recognizer ignores them); [] if the list can't be read."""
+  known = known_words(model_dir)
+  return [] if known is None else [w for w in VOCABULARY if w not in known]
+
+
+def known_words(model_dir: Path) -> set[str] | None:
+  """Every word the speech model knows, or None if its list can't be read."""
   for p in (model_dir / 'graph' / 'words.txt', model_dir / 'words.txt'):
     try:
-      known = {line.split()[0] for line in p.read_text(errors='ignore').splitlines() if line.strip()}
+      return {line.split()[0] for line in p.read_text(errors='ignore').splitlines() if line.strip()}
     except OSError:
       continue
-    return [w for w in VOCABULARY if w not in known]
-  return []
+  return None
+
+
+def pick_wake(typed: str | None, known: set[str] | None) -> tuple[tuple[str, ...], bool]:
+  """The trigger words to listen for, and whether they're the ones typed in Settings: "hey comma" when nothing usable
+  was typed, or when a typed word isn't in the model's dictionary (it could never be heard)."""
+  wanted = wake_words(typed)
+  if wanted is None:
+    return DEFAULT_WAKE, not (typed or "").strip()
+  if known is not None and any(w not in known for w in wanted):
+    return DEFAULT_WAKE, False
+  return wanted, True
 
 
 def _write_state(s: dict) -> None:
@@ -550,12 +569,25 @@ def _write_state(s: dict) -> None:
     pass
 
 
+def move_old_root(old: Path = OLD_ROOT, new: Path = MODEL_ROOT) -> bool:
+  """Once, after the rename: the speech model, the voice clips and the memos move from /data/stella to /data/voice, so
+  nothing has to be set up again. True if it moved them."""
+  try:
+    if old.is_dir() and not new.exists():
+      old.rename(new)
+      return True
+  except OSError:
+    pass
+  return False
+
+
 def main() -> None:
   import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.ui.narration_text import VOICES, clip_name
 
+  move_old_root()  # first, before anything opens a folder there
   params = Params()
   narration = Path(__file__).resolve().parents[1] / 'assets' / 'sounds' / 'narration'
 
@@ -568,12 +600,12 @@ def main() -> None:
       if x == CHIME:
         return True
       if x.startswith(MEMO):
-        return (stella.memo.dir / x[len(MEMO):]).exists()
+        return (assistant.memo.dir / x[len(MEMO):]).exists()
       return (narration / voice / f"{clip_name(x)}.wav").exists()
     if not all(there(x) for x in parts):
       # a line without its clips yet (make_clips.py not run): the chime and any numbers (the caption says the rest)
       parts = [CHIME] + [x for x in parts if (x.isdigit() or x == "point") and (narration / voice / f"{clip_name(x)}.wav").exists()]
-    params.put("DriveNarrationSay", {"id": f"stella-{time.monotonic_ns()}", "time": time.monotonic(), "voice": voice,
+    params.put("DriveNarrationSay", {"id": f"voice-{time.monotonic_ns()}", "time": time.monotonic(), "voice": voice,
                                      "volume": int(params.get("DriveNarrationVolume", return_default=True) or 80),
                                      "parts": parts})
     try:
@@ -586,68 +618,75 @@ def main() -> None:
   pm = messaging.PubMaster(['customReservedRawData0'])
   sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters', 'selfdriveState', 'selfdriveStateSP'],
                            poll='rawAudioData')
-  stella = Stella(params, say=say)
+  assistant = Voice(params, say=say)
   clean_old()
-  rec, model_dir, enabled, checked, written, mic = None, None, False, -1e9, -1e9, ""
+  rec, model, model_dir, enabled, checked, written, mic = None, None, None, False, -1e9, -1e9, ""
   while True:
     sm.update(100)
     t = time.monotonic()
     if t - checked > 2.0:
       checked = t
       enabled = params.get_bool(SETTING)
+      wake, wake_ok = pick_wake(params.get(WAKE_PARAM), known_words(model_dir) if model_dir is not None else None)
+      if wake != assistant.wake:  # new trigger words from Settings: the recognizer is remade with them
+        assistant.wake, rec = wake, None
+        cloudlog.event("voice: trigger words", words=" ".join(wake))
+      assistant.wake_ok = wake_ok
       if enabled and rec is None:
         try:
           from vosk import KaldiRecognizer, Model, SetLogLevel
           SetLogLevel(-1)
-          model_dir = _find_model()
+          model_dir = model_dir or _find_model()
           if model_dir is not None:
             missing = missing_words(model_dir)
             if missing:
-              cloudlog.warning(f"stella: words the model doesn't know (ignored): {' '.join(missing)}")
-            rec = KaldiRecognizer(Model(str(model_dir)), 16000, json.dumps(VOCABULARY + ["[unk]"]))
+              cloudlog.warning(f"voice: words the model doesn't know (ignored): {' '.join(missing)}")
+            model = model or Model(str(model_dir))  # loaded once; only the recognizer is remade for new trigger words
+            rec = KaldiRecognizer(model, 16000, json.dumps(sorted(set(VOCABULARY) | set(assistant.wake)) + ["[unk]"]))
             rec.SetWords(True)
-            cloudlog.event("stella: listening", model=model_dir.name)
+            cloudlog.event("voice: listening", model=model_dir.name, wake=" ".join(assistant.wake))
         except Exception as e:
           if model_dir is None or rec is None:
-            cloudlog.warning(f"stella: not set up: {e}")
+            cloudlog.warning(f"voice: not set up: {e}")
           rec = None
       if not enabled or mic != 'usb':  # off, or the USB-C mic pulled out: no recording either
-        stella.cabin.stop()
-        stella.rec_since = None
+        assistant.cabin.stop()
+        assistant.rec_since = None
     cs = sm['carState']
     engaged = (not sm.valid['selfdriveState'] or sm['selfdriveState'].enabled or  # unknown counts as engaged
                (sm.valid['selfdriveStateSP'] and sm['selfdriveStateSP'].mads.enabled))
-    stella.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed), "engaged": bool(engaged),
+    assistant.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed), "engaged": bool(engaged),
                     "learned_ratio": float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0})
     try:
       mic = Path('/dev/shm/micd_source').read_text().strip() if t - written > 0.2 else mic
     except OSError:
       mic = ""
-    if enabled and mic == 'usb' and sm.updated['rawAudioData']:  # Stella is the external mic: never the built-in one
+    if enabled and mic == 'usb' and sm.updated['rawAudioData']:  # The assistant is the external mic: never the built-in one
       pcm = bytes(sm['rawAudioData'].data)
-      stella.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
-      stella.audio(pcm, t)
+      assistant.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
+      assistant.audio(pcm, t)
       if rec is not None and rec.AcceptWaveform(pcm):
         res = json.loads(rec.Result())
         words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]
                    or [1.0])
         if words and words != ['[unk]']:
-          cmd = stella.hear(words, t, conf)
-          cloudlog.event("stella: heard", words=" ".join(words), command=cmd.name if cmd else None)
+          cmd = assistant.hear(words, t, conf)
+          cloudlog.event("voice: heard", words=" ".join(words), command=cmd.name if cmd else None)
     if t - written > 0.2:
       written = t
-      _write_state(stella.state(t, {"on": enabled, "ready": rec is not None, "mic": mic}))
+      _write_state(assistant.state(t, {"on": enabled, "ready": rec is not None, "mic": mic,
+                                       "wake": " ".join(assistant.wake), "wake_ok": assistant.wake_ok}))
 
 
 if __name__ == "__main__":
   import sys
-  if len(sys.argv) > 1 and sys.argv[1] == "check":  # after setup: is the model there, does it know Stella's words?
+  if len(sys.argv) > 1 and sys.argv[1] == "check":  # after setup: is the model there, does it know the assistant's words?
     m = _find_model()
     print(f"model: {m}" if m else f"no model in {MODEL_ROOT}")
     if m:
       miss = missing_words(m)
-      print("all of Stella's words are known" if not miss else f"not in the model's vocabulary: {' '.join(miss)}")
+      print("all of the assistant's words are known" if not miss else f"not in the model's vocabulary: {' '.join(miss)}")
     try:
       import vosk  # noqa: F401
       print("vosk: installed")

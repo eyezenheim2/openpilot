@@ -1652,16 +1652,16 @@
               "description": "Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."
             },
             {
-              "key": "StellaEnabled",
+              "key": "VoiceEnabled",
               "widget": "toggle",
-              "title": "Stella (External Mic)",
-              "description": "Say \"Stella, \u2026\" to change settings by voice, through the USB-C mic (plugged in). Nothing is saved unless you say \"Stella, record\"."
+              "title": "Hey comma (External Mic)",
+              "description": "Say \"Hey comma, \u2026\" to change settings by voice, through the USB-C mic (plugged in). Nothing is saved unless you say \"Hey comma, record\"."
             },
             {
               "key": "BuiltinMic",
               "widget": "toggle",
               "title": "Built-in Mic",
-              "description": "The comma's own mic, when Stella's USB-C mic isn't in use. Off (default) means the alerts don't get louder in a noisy cabin; they stay at their volume floor."
+              "description": "The comma's own mic, when the assistant's USB-C mic isn't in use. Off (default) means the alerts don't get louder in a noisy cabin; they stay at their volume floor."
             }
           ]
         }

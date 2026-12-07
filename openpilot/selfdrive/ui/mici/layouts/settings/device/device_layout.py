@@ -10,7 +10,8 @@ from openpilot.selfdrive.ui.mici.layouts.settings.device.prime import PrimeScrol
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
+from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, WAKE_PARAM, wake_words
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraDialog
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
@@ -188,13 +189,33 @@ class DeviceLayoutMici(NavScroller):
                                  description="Record microphone audio while driving.\n" +
                                              "Audio is included in dashcam videos in sunnylink.")
     record_mic.set_enabled(lambda: not ui_state.engaged)
-    stella = BigParamControl("stella (external mic)", "StellaEnabled", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
-                             description="Say \"Stella, …\" to change settings by voice, through the USB-C mic (plugged in). " +
-                                         "Nothing is saved unless you say \"Stella, record\".")
+    voice = BigParamControl("hey comma (external mic)", "VoiceEnabled", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
+                             description="Say \"Hey comma, …\" to change settings by voice, through the USB-C mic (plugged in). " +
+                                         "Nothing is saved unless you say \"Hey comma, record\".")
+    def wake_text() -> str:
+      return " ".join(wake_words(ui_state.params.get(WAKE_PARAM)) or DEFAULT_WAKE)
+
+    def wake_callback(text: str):
+      words = wake_words(text)
+      if text.strip() and words is None:  # too short or not letters: keep what was there
+        gui_app.push_widget(BigDialog("", "use 2-3 words, or one long word (6+ letters)"))
+        return
+      ui_state.params.put(WAKE_PARAM, " ".join(words) if words else "")
+      self._wake_btn.set_value(wake_text())
+
+    self._wake_btn = BigButton("trigger words", wake_text(),
+                               description="What you say before a command, like \"hey comma, experimental mode on\". " +
+                                           "Type your own: 2-3 words, or one long word, that you don't say in normal talk. " +
+                                           "Leave it empty for \"hey comma\". A word the speech model doesn't know is " +
+                                           "ignored and \"hey comma\" is used: the chip on the driving screen shows which.")
+    self._wake_btn.set_click_callback(lambda: gui_app.push_widget(
+      BigInputDialog("trigger words...", ui_state.params.get(WAKE_PARAM) or "", minimum_length=0,
+                     confirm_callback=wake_callback)))
+
     builtin_mic = BigParamControl("built-in mic", "BuiltinMic", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
-                                  description="The comma's own mic, when Stella's USB-C mic isn't in use. Off: the alerts " +
+                                  description="The comma's own mic, when the assistant's USB-C mic isn't in use. Off: the alerts " +
                                               "don't get louder in a noisy cabin (they stay at their volume floor).")
-    self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("StellaEnabled", stella),
+    self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic))
 
     regulatory_btn = BigButton("regulatory info", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
@@ -219,7 +240,8 @@ class DeviceLayoutMici(NavScroller):
       self._metric_toggle,
       record_front,
       record_mic,
-      stella,
+      voice,
+      self._wake_btn,
       builtin_mic,
       review_training_guide_btn,
       cabin_cam_btn,

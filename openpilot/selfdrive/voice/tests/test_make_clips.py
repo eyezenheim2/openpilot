@@ -2,7 +2,7 @@ import wave
 
 import numpy as np
 
-from openpilot.selfdrive.stella import make_clips
+from openpilot.selfdrive.voice import make_clips
 
 
 def test_clips_like_the_narrators_own(tmp_path):
