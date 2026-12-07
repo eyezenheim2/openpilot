@@ -181,7 +181,7 @@ mount is different; you find your own spot.
 **Every change needs your hands on the wheel:**
 
 1. *"Hey comma, move left."* → It says **"Hands on the wheel."** Nothing changes yet.
-2. The screen shows **"Hold the wheel for +0.01"** with a 5-second countdown.
+2. The screen shows **"Hold the wheel to move left"** (plus) or **"Hold the wheel to move right"** (minus) with a 5-second countdown.
 3. **Hold the wheel with a light turning force** (the car's steering sensor has to feel it; resting hands aren't enough).
    - Felt → green **"Moved: +0.03"** (it says "Camera offset, plus zero point zero three"), and exactly one 0.01 step is applied.
    - Not felt in 5 s → grey **"No change"**, and it says *"No change. Hands on the wheel first."*

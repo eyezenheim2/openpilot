@@ -71,7 +71,7 @@ def test_camera_offset_waits_for_the_wheel_one_step_at_a_time(tmp_path):
   s.hear("hey comma move left".split(), 0.0)
   s.tick(0.5, car)
   st = s.state(0.5)
-  assert st["prompt"]["state"] == "wait" and "Hold the wheel" in st["prompt"]["text"] and s.params.get("CameraOffset") == 0.02
+  assert st["prompt"]["state"] == "wait" and st["prompt"]["text"] == "Hold the wheel to move left" and s.params.get("CameraOffset") == 0.02
   s.hear("hey comma move left".split(), 1.0)  # while one is waiting
   assert s.state(1.0)["caption"] == "One at a time"
   s.tick(2.0, dict(car, steering_pressed=True))  # hands on the wheel: one step

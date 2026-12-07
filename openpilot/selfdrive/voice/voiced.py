@@ -405,7 +405,7 @@ class Voice:
     if abs(v + direction * OFFSET_STEP) > OFFSET_MAX + 1e-9:
       self._reply("That's as far as it goes", None, t)
       return
-    self.prompt = {"text": f"Hold the wheel for {'+' if direction > 0 else '-'}0.01", "deadline": t + HOLD_S, "state": "wait",
+    self.prompt = {"text": f"Hold the wheel to move {'left' if direction > 0 else 'right'}", "deadline": t + HOLD_S, "state": "wait",
                    "until": t + HOLD_S, "step": direction}
     self._reply("Hands on the wheel", None, t)
 
