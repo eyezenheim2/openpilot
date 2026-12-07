@@ -58,3 +58,19 @@ def test_the_usb_mics_files_opened_to_the_audio_group(tmp_path, monkeypatch):
   stuck = fix_usb_mic_access(cards, tmp_path, has_capture=lambda card: card == 4, run=lambda cmd, **kw: ran.append(cmd))
   assert stuck == [str(tmp_path / "controlC4"), str(tmp_path / "pcmC4D0c")]  # the mic only, not the speaker
   assert ran[0][:4] == ["sudo", "-n", "chgrp", "audio"] and ran[1][:4] == ["sudo", "-n", "chmod", "g+rw"]
+
+
+def test_the_usb_mic_level_all_the_way_up():
+  from types import SimpleNamespace
+  from openpilot.system.micd import max_usb_mic_level
+  cards = " 0 [sdm845tavilsn ]: sdm845-tavil-s - sdm845-tavil-snd-card\n 1 [Microphone     ]: USB-Audio - Type-C Microphone\n"
+  calls = []
+  def run(cmd, **kw):
+    calls.append(cmd)
+    if cmd[-1] == "scontrols":
+      return SimpleNamespace(stdout="Simple mixer control 'Mic',0\nSimple mixer control 'Auto Gain Control',0\n", returncode=0)
+    return SimpleNamespace(stdout="", returncode=0)
+  done = max_usb_mic_level(cards, has_capture=lambda n: n == 1, run=run)
+  assert done == ["card1:Mic,0"]
+  assert ["amixer", "-q", "-c", "1", "sset", "Mic,0", "100%", "cap"] in calls
+  assert not any("Auto Gain Control,0" in c for c in calls)  # left as it is

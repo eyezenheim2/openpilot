@@ -266,3 +266,15 @@ def test_everything_new_she_says_has_a_clip(tmp_path):
   for parts in said:
     for x in parts:
       assert x == CHIME or x in LINES or x in narrator or (x.isdigit() and int(x) in NUMBERS) or x == "point", (x, parts)
+
+
+def test_the_mic_turned_up_for_the_recognizer():
+  import numpy as np
+  from openpilot.selfdrive.voice.voiced import boost
+  quiet = (np.sin(np.arange(1600) * 0.2) * 1000).astype('<i2')
+  loud = (np.sin(np.arange(1600) * 0.2) * 30000).astype('<i2')
+  q = np.frombuffer(boost(quiet.tobytes(), 3.0), '<i2')
+  assert abs(np.abs(q).max() - 3000) < 50  # quiet speech: about 3x
+  l = np.frombuffer(boost(loud.tobytes(), 3.0), '<i2')
+  assert np.abs(l).max() <= 32767 and np.abs(l).max() > 32000  # loud: rounded off, not wrapped
+  assert boost(quiet.tobytes(), 1.0) == quiet.tobytes()

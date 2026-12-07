@@ -359,6 +359,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShakeCalibReset", {PERSISTENT | BACKUP, BOOL, "1"}},  // shake_calibd: shaking the comma with the car off resets calibration
     {"VoiceEnabled", {PERSISTENT | BACKUP, BOOL, "1"}},  // voiced: "Hey comma, …" voice commands (selfdrive/voice/VOICE_DESIGN.md)
     {"VoiceWakeWords", {PERSISTENT | BACKUP, STRING, ""}},  // voiced: the trigger words typed in Settings -> Device ("" = "hey comma")
+    {"VoiceMicBoost", {PERSISTENT | BACKUP, INT, "3"}},  // voiced: the USB-C mic turned up this many times for the recognizer (1-8)
     {"BuiltinMic", {PERSISTENT | BACKUP, BOOL, "0"}},  // micd: the comma's built-in mic (off: only the assistant's USB-C mic, when she's on)
     {"Offroad_CalibrationReset", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_ShakeToRecalibrate", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},

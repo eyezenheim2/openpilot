@@ -65,6 +65,38 @@ def fix_usb_mic_access(cards: str, dev_snd: Path = DEV_SND, has_capture=None, ru
   return stuck
 
 
+MIXER_CTL_RE = re.compile(r"Simple mixer control '([^']+)',(\d+)")
+SKIP_CTL_RE = re.compile(r'auto gain|agc|playback|speaker|headphone|pcm', re.I)
+
+
+def usb_mic_cards(cards: str, has_capture=None) -> list[int]:
+  """Card numbers of the USB mics (USB cards that can record)."""
+  has_capture = has_capture or _card_has_capture
+  return [int(n) for n, name in CARD_RE.findall(cards) if USB_MIC_RE.search(name) and has_capture(int(n))]
+
+
+def max_usb_mic_level(cards: str, has_capture=None, run=subprocess.run) -> list[str]:
+  """The USB mic's own recording level all the way up (most start at half or less, so "Hey comma" had to be said
+  loudly): every capture control of the card to 100%, capture on. Best effort; returns the controls set."""
+  done = []
+  for card in usb_mic_cards(cards, has_capture):
+    try:
+      out = run(["amixer", "-c", str(card), "scontrols"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+      continue
+    for name, idx in MIXER_CTL_RE.findall(out or ""):
+      if SKIP_CTL_RE.search(name):
+        continue
+      ctl = f"{name},{idx}"
+      try:
+        r = run(["amixer", "-q", "-c", str(card), "sset", ctl, "100%", "cap"], capture_output=True, text=True, timeout=5)
+      except Exception:
+        continue
+      if r.returncode == 0:
+        done.append(f"card{card}:{ctl}")
+  return done
+
+
 def _card_has_capture(card: int) -> bool:
   """The card has a capture device (/proc/asound/cardN/pcm*c)."""
   try:
@@ -201,6 +233,10 @@ class Mic:
           cloudlog.warning(f"micd: opened the USB mic's device files to the audio group: {fixed}")
       except Exception as e:
         cloudlog.warning(f"micd: couldn't fix the USB mic's permissions: {e}")
+      try:
+        cloudlog.info(f"micd: USB mic level at 100%: {max_usb_mic_level(CARDS.read_text())}")
+      except Exception as e:
+        cloudlog.warning(f"micd: couldn't set the USB mic's level: {e}")
     # reload sounddevice to reinitialize portaudio
     sd._terminate()
     sd._initialize()

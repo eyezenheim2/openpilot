@@ -50,6 +50,7 @@ RATIO_MIN_FACTOR, RATIO_MAX_FACTOR, RATIO_ABS_MAX = 0.75, 1.25, 23.33
 UNSURE_CONF = 0.6  # a number heard with less confidence than this is asked back
 CALIB_DELAY_S = 3.0  # s between her answer and the reset (the reset restarts openpilot's driving processes, her too)
 CALIB_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as Settings -> Device
+BOOST_PARAM, BOOST_DEFAULT, BOOST_MAX = "VoiceMicBoost", 3, 8  # x: the USB-C mic turned up for the recognizer only
 CHIME = "[chime]"
 WARNING = "California and some other states require everyone in the car to agree to be recorded. Tell your passengers."
 REFERENCE_CFG = Path('/data/stop_ref/reference.json')
@@ -885,6 +886,16 @@ def pick_wake(typed: str | None, known: set[str] | None) -> tuple[tuple[str, ...
   return wanted, True
 
 
+def boost(pcm: bytes, gain: float) -> bytes:
+  """The mic's audio (int16) turned up `gain` times for the recognizer, so "Hey comma" is heard at a normal voice.
+  Quiet sound is raised as is; loud sound is rounded off near full scale (tanh) instead of clipping harshly."""
+  import numpy as np
+  if gain <= 1.0 or not pcm:
+    return pcm
+  x = np.frombuffer(pcm, '<i2').astype(np.float64) / 32768.0
+  return (np.tanh(x * gain) * 32767.0).astype('<i2').tobytes()
+
+
 def _own_cruise(params) -> bool | None:
   """openpilot's own cruise (pcmCruise off), from the car's params; None until they're there."""
   try:
@@ -958,12 +969,17 @@ def main() -> None:
   assistant = Voice(params, say=say)
   clean_old()
   rec, model, model_dir, enabled, checked, written, mic = None, None, None, False, -1e9, -1e9, ""
+  gain = float(BOOST_DEFAULT)
   while True:
     sm.update(100)
     t = time.monotonic()
     if t - checked > 2.0:
       checked = t
       enabled = params.get_bool(SETTING)
+      try:
+        gain = float(max(1, min(BOOST_MAX, int(params.get(BOOST_PARAM, return_default=True) or BOOST_DEFAULT))))
+      except (TypeError, ValueError):
+        gain = float(BOOST_DEFAULT)
       wake, wake_ok = pick_wake(params.get(WAKE_PARAM), known_words(model_dir) if model_dir is not None else None)
       if wake != assistant.wake:  # new trigger words from Settings: the recognizer is remade with them
         assistant.wake, rec = wake, None
@@ -1015,7 +1031,7 @@ def main() -> None:
       pcm = bytes(sm['rawAudioData'].data)
       assistant.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
       assistant.audio(pcm, t)
-      if rec is not None and rec.AcceptWaveform(pcm):
+      if rec is not None and rec.AcceptWaveform(boost(pcm, gain)):  # turned up for the recognizer only
         res = json.loads(rec.Result())
         words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]
