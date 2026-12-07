@@ -1,10 +1,11 @@
 """Stella on the driving screen (selfdrive/stella/STELLA.md), from the state stellad writes to /dev/shm/stella.json:
 
   REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
-  chip      "Stella USB" at the bottom left, just above the analog clock, while she's on; it glows while she listens after her name, reads
+  chip      "Stella USB" centered just above the PRNDL while she's on; it glows while she listens after her name, reads
             "Stella: plug in the mic" without the USB-C mic, and "Stella: setup" until the recognizer is installed
-  caption   her answer, at the bottom (her name in yellow), for a few seconds
+  caption   her answer, just above her chip (her name in yellow), for a few seconds
   prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
+  memo      a big pulsing "MEMO 0:12" at the top while she records a voice memo
   timer     a big countdown at the top while Stella's timer runs ("Stella, set a timer for ten minutes")
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
 
@@ -31,9 +32,10 @@ BLUE = rl.Color(54, 149, 255, 255)
 WHITE = rl.Color(255, 255, 255, 255)
 BACK = rl.Color(15, 15, 18, 205)
 PROMPT_S = 5.0
-# the analog clock at the bottom left of the driving screen (augmented_road_view._draw_analog_clock_icon): its hands
-# reach 100 * 0.40 * 0.84 * 1.5 = 50.4 px from a center that far above the bottom, so it fills the bottom ~101 px
-CLOCK_H = 2 * 100 * 0.40 * 0.84 * 1.5
+# the top of the PRNDL letters, centered at the bottom of the driving screen (augmented_road_view._draw_fuel_gauge:
+# the gear block's anchor is 134 px above the bottom, the letters' tops 40 px below it)
+PRNDL_TOP = 134 - 40
+CHIP_H = 34
 
 
 def rec_time(since: float | None, now: float) -> str:
@@ -71,6 +73,8 @@ class StellaOverlay(Widget):
       self._rec(rect, rec_time(s.get("rec_since"), now), now)
     if s.get("timer"):
       self._timer(rect, str(s["timer"]))
+    if s.get("memo"):
+      self._memo(rect, str(s["memo"]), now)
     self._chip(rect, s, now)
     if s.get("caption"):
       self._caption(rect, s["caption"])
@@ -109,7 +113,7 @@ class StellaOverlay(Widget):
     tag = "USB" if plugged else ""
     size, h = 22, 34
     w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
-    x, y = rect.x + 10, rect.y + rect.height - CLOCK_H - h - 10  # bottom left, just above the analog clock
+    x, y = rect.x + (rect.width - w) / 2, rect.y + rect.height - PRNDL_TOP - h - 6  # centered, just above the PRNDL
     r = rl.Rectangle(x, y, w, h)
     rl.draw_rectangle_rounded(r, 1.0, 16, BACK)
     if s.get("listening"):  # after her name: she's listening
@@ -126,6 +130,24 @@ class StellaOverlay(Widget):
       tw = self._text_w(tag, 16) + 12
       rl.draw_rectangle_rounded(rl.Rectangle(tx, my - 11, tw, 22), 0.4, 8, BLUE)
       rl.draw_text_ex(gui_app.font(FontWeight.BOLD), tag, rl.Vector2(tx + 6, my - 8), 16, 0, WHITE)
+
+  def _memo(self, rect: rl.Rectangle, text: str, now: float) -> None:
+    """Recording a voice memo: a big pulsing red dot, "MEMO" and its time, top center."""
+    size = 44
+    w = 34 + 22 + self._text_w("MEMO", size) + 18 + self._text_w(text, size) + 26
+    h = 66
+    x, y = rect.x + (rect.width - w) / 2, rect.y + 70
+    r = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(r, 0.5, 16, BACK)
+    rl.draw_rectangle_rounded_lines_ex(r, 0.5, 16, 3, RED)
+    pulse = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(now * 2 * math.pi * 1.2))
+    cx, cy = x + 34, y + h / 2
+    rl.draw_circle(int(cx), int(cy), 22 * (0.8 + 0.4 * pulse), rl.Color(255, 45, 45, int(70 * pulse)))
+    rl.draw_circle(int(cx), int(cy), 15, RED)
+    tx = cx + 30
+    rl.draw_text_ex(gui_app.font(FontWeight.BOLD), "MEMO", rl.Vector2(tx, cy - size / 2), size, 0, WHITE)
+    tx += self._text_w("MEMO", size) + 18
+    rl.draw_text_ex(gui_app.font(FontWeight.BOLD), text, rl.Vector2(tx, cy - size / 2), size, 0, rl.Color(255, 205, 205, 255))
 
   def _timer(self, rect: rl.Rectangle, text: str) -> None:
     """The countdown, big, top center-right (REC sits top left of center): readable at a glance."""
@@ -146,7 +168,7 @@ class StellaOverlay(Widget):
     name = "Stella:  "
     w = self._text_w(name, size) + self._text_w(text, size, FontWeight.SEMI_BOLD) + 36
     w = min(w, rect.width * 0.7)
-    x, y = rect.x + (rect.width - w) / 2, rect.y + rect.height - h - 12
+    x, y = rect.x + (rect.width - w) / 2, rect.y + rect.height - PRNDL_TOP - CHIP_H - 6 - h - 8  # above her chip
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.5, 12, BACK)
     rl.draw_text_ex(gui_app.font(FontWeight.BOLD), name, rl.Vector2(x + 18, y + (h - size) / 2), size, 0, YELLOW)
     rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), text, rl.Vector2(x + 18 + self._text_w(name, size), y + (h - size) / 2),

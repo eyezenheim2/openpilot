@@ -209,3 +209,28 @@ def test_the_timer_counts_down_big_and_says_when_its_done(tmp_path):
   assert s.state(810.0)["caption"] == "Timer cancelled" and s.state(810.0)["timer"] == ""
   s.hear("stella timer five hours".split(), 900.0)
   assert s.state(900.0)["caption"] == "That's longer than I can time" and s.state(900.0)["timer"] == ""
+
+
+def test_voice_memo_take_play_delete(tmp_path):
+  from openpilot.selfdrive.stella.memo import MemoRecorder
+  from openpilot.selfdrive.stella.tests.test_memo import _block
+  said = []
+  s = Stella(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
+             reference_cfg=tmp_path / 'r.json', memo=MemoRecorder(tmp_path / 'memos'))
+  s.hear("stella play my memo".split(), 0.0)
+  assert said[-1] == ["No memos yet."]
+  s.hear("stella take a memo".split(), 1.0)
+  assert said[-1] == [CHIME] and s.state(1.0)["memo"] == "0:00"
+  t = 1.0
+  for i in range(160):  # 3 s talking, then quiet
+    t += 0.05
+    s.audio(_block(2000 if i < 60 else 50), t)
+  assert said[-1] == ["Memo saved."] and s.state(t)["memo"] == ""
+  s.hear("stella play my memo".split(), t + 1)
+  assert said[-1][0] == CHIME and said[-1][1].startswith("memo:memo_") and said[-1][1].endswith(".wav")
+  s.hear("stella record a memo".split(), t + 10)  # a memo, not the cabin recording
+  assert s.memo.recording and not s.state(t + 10)["rec"]
+  s.hear("stella cancel the memo".split(), t + 12)
+  assert said[-1] == ["Memo cancelled."] and not s.memo.recording
+  s.hear("stella delete my memo".split(), t + 20)
+  assert said[-1] == ["Memo deleted."] and s.memo.last() is None

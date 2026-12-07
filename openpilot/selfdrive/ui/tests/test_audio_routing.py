@@ -153,3 +153,21 @@ def test_line_seconds_matches_what_plays():
       played += len(p.read(4096))
     assert abs(line_seconds("voice_a", parts) - played / 48000) < 0.1
   assert line_seconds("voice_a", ["not a phrase we have"]) == 0.0
+
+
+def test_a_voice_memo_plays_from_its_folder(tmp_path):
+  """Stella's "play my memo": a part "memo:<file>" is that memo, not a narrator clip; nothing outside the folder."""
+  import wave as _wave
+  from openpilot.selfdrive.ui.audio_routing import MEMO_PREFIX, NarrationPlayer, part_path
+  memos = tmp_path / "memos"
+  memos.mkdir()
+  with _wave.open(str(memos / "memo_1.wav"), "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(16000)
+    w.writeframes((np.sin(np.arange(16000) * 0.05) * 3000).astype("<i2").tobytes())
+  player = NarrationPlayer(48000, clip_dir=tmp_path / "clips", memo_dir=memos)
+  assert abs(len(player.build("voice_a", [MEMO_PREFIX + "memo_1.wav"])) - 48000) < 10
+  for bad in ("../x.wav", "memo_1.txt", ".hidden.wav"):
+    with pytest.raises(ValueError):
+      part_path(MEMO_PREFIX + bad, "voice_a", tmp_path / "clips", memos)
