@@ -122,9 +122,26 @@ reads *Webcam: streaming to 1 viewer* in green. Still black? Right-click the sou
 While the wifi webcam is on, the comma's **built-in mic** streams at the same address with `mic.wav` instead of
 `cam.h264`, e.g. `http://192.168.1.50:8090/mic.wav`.
 
-**In OBS:** add a second **Media Source** (e.g. *comma mic*): uncheck **Local File**, **Input** the `mic.wav` address,
-**Input Format** empty, **Network Buffering** 0 MB. Its level shows in OBS's *Audio Mixer*. If the sound runs ahead of
-the picture, right-click it in the mixer → **Advanced Audio Properties** → **Sync Offset** (e.g. 300 ms).
+**In OBS**, the comma isn't in *Audio Input Capture*'s list (that's for mics plugged into the computer). It's
+another stream, added like the picture:
+
+1. Sources → **+** → **Media Source** (not *Audio Input Capture*) → name it *comma mic* → **OK**.
+2. Set it up as in the picture: the same address as the video, ending in **`mic.wav`**, and **Input Format left
+   empty**:
+
+![OBS Media Source for the comma mic](docs/obs_mic_source.png)
+
+| # | Setting | Set to |
+|---|---|---|
+| 1 | Local File | unchecked |
+| 2 | Restart playback when source becomes active | unchecked |
+| 3 | Network Buffering | **0 MB** |
+| 4 | Input | e.g. `http://192.168.1.50:8090/mic.wav` |
+| 5 | Input Format | empty |
+| 6 | OK | a **comma mic** bar shows in the *Audio Mixer* and moves when you talk near the comma |
+
+3. If the sound runs ahead of the picture: in the *Audio Mixer*, the comma mic's **⋮** → **Advanced Audio
+   Properties** → **Sync Offset** (e.g. 300 ms).
 
 **In Zoom / Teams / Discord:** OBS's Virtual Camera carries only the picture, so the sound goes through a free
 virtual audio cable:
