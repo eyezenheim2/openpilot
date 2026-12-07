@@ -670,8 +670,8 @@ class Voice:
     def run():
       try:
         from openpilot.selfdrive.locationd.car_profiles import Profiles
-        from openpilot.selfdrive.locationd.restore_calibration import find_last_calibration
-        job["found"] = find_last_calibration(car=Profiles(self.params).active())  # only this car's drives
+        pr = Profiles(self.params)
+        job["profiles"], job["found"] = pr, pr.pick_restore(pr.active())  # the car you're in: saved, else its logs
       except Exception:
         job["found"] = None
       job["done"] = True
@@ -691,10 +691,10 @@ class Voice:
     if (why := self._calib_refusal("restore")) is not None:  # started driving meanwhile
       self._reply(why, None, t)
       return
-    self.params.put("CalibrationParams", found.event_bytes)
+    desc = job["profiles"].apply_restore(found)
     self.params.put_bool("OnroadCycleRequested", True)
     self._reply("Calibration restored", None, t)
-    self._show(f"Calibration restored ({found.summary()})", True, t)
+    self._show(f"Calibration restored ({desc})", True, t)
 
   def _do_calib_reset(self) -> None:
     for k in CALIB_PARAMS:
