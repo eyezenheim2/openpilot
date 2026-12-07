@@ -496,7 +496,7 @@ class Voice:
         self.params.put("CameraOffset", v)
         self.last_offset_t = t
         pr.update(state="done", text=f"Moved: {offset_text(v)}", until=t + CAPTION_S)
-        self._reply(offset_text(v), ["Camera offset,"] + offset_parts(v), t)
+        self._reply(f"Camera offset: {offset_text(v)}", ["Camera offset,"] + offset_parts(v), t)
       elif t > pr["deadline"]:
         pr.update(state="none", text="No change", until=t + CAPTION_S)
         self._reply("No change. Hands on the wheel first", None, t)
