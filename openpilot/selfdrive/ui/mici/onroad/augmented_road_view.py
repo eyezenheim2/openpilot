@@ -668,10 +668,11 @@ class AugmentedRoadView(CameraView):
     # over the follow-distance car icon (long_indicator.py: centered there, 100 px down), on a dark backing
     center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
     center_y = rect.y + 100
-    percent_x = center_x - percent_extent.x / 2
+    # slid left only as far as needed to stay on screen ("100%" is ~220 px wide; the icon is ~75 px from the edge)
+    percent_x = min(center_x - percent_extent.x / 2, rect.x + rect.width - percent_extent.x - 18)
     percent_y = center_y - percent_extent.y / 2
     rl.draw_rectangle_rounded(rl.Rectangle(percent_x - 10, percent_y - 2, percent_extent.x + 20, percent_extent.y + 4),
-                              0.3, 10, rl.Color(0, 0, 0, 200))
+                              0.3, 10, rl.Color(0, 0, 0, 235))
     glow_alpha = int(35 + 160 * brake_pressure)
     color = self._brake_pressure_color(brake_pressure)
     glow = rl.Color(color.r, color.g, color.b, glow_alpha)
