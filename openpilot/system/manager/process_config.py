@@ -59,6 +59,15 @@ def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
+def not_home(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # onroad at home (HomeOnroad / SmartCameraMode, no car harness): the driving processes stay off, so it runs cool.
+  # Only the cameras, the screen, the car interface and the voice assistant (and, in smart camera mode, recording) run
+  return not params.get_bool("HomeOnroadActive")
+
+def records(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # recording: always on a drive; at home only in smart camera mode (onroad at home is just the screen)
+  return not_home(started, params, CP) or params.get_bool("SmartCameraMode")
+
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
@@ -133,8 +142,8 @@ def and_(*fns):
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", always_run),
 
-  NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
-  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
+  NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], and_(logging, records)),
+  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], and_(only_onroad, records)),
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(livestream, notcar)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
@@ -146,39 +155,39 @@ procs = [
   PythonProcess("voiced", "openpilot.selfdrive.voice.voiced", iscar, enabled=not PC),  # "Hey comma, …" voice commands (VOICE_DESIGN.md)
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
-  PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, is_stock_model)),
+  PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(and_(only_onroad, is_stock_model), not_home)),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
-  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
+  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", and_(driverview, not_home), enabled=(WEBCAM or not PC)),
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
   PythonProcess("shake_calibd", "openpilot.selfdrive.locationd.shake_calibd", only_offroad, enabled=not PC),  # shake to reset calibration
   PythonProcess("connect_overlayd", "openpilot.selfdrive.dashcam.connect_overlay", always_run, enabled=not PC),  # the overlay on connect's video
   PythonProcess("knockd", "openpilot.selfdrive.locationd.knockd", only_onroad, enabled=not PC),  # knock twice: battery icon
-  PythonProcess("stop_recorderd", "openpilot.selfdrive.controls.lib.stop_recorder", only_onroad, enabled=not PC),  # saves clean stops
+  PythonProcess("stop_recorderd", "openpilot.selfdrive.controls.lib.stop_recorder", and_(only_onroad, not_home), enabled=not PC),  # saves clean stops
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run),
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview),
-  PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", only_onroad),
+  PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", and_(only_onroad, not_home)),
   NativeProcess("_pandad", "openpilot/selfdrive/pandad", ["./pandad"], always_run, enabled=False),
-  PythonProcess("calibrationd", "openpilot.selfdrive.locationd.calibrationd", only_onroad),
-  PythonProcess("torqued", "openpilot.selfdrive.locationd.torqued", only_onroad),
-  PythonProcess("controlsd", "openpilot.selfdrive.controls.controlsd", and_(not_joystick, iscar)),
+  PythonProcess("calibrationd", "openpilot.selfdrive.locationd.calibrationd", and_(only_onroad, not_home)),
+  PythonProcess("torqued", "openpilot.selfdrive.locationd.torqued", and_(only_onroad, not_home)),
+  PythonProcess("controlsd", "openpilot.selfdrive.controls.controlsd", and_(and_(not_joystick, iscar), not_home)),
   PythonProcess("joystickd", "openpilot.tools.joystick.joystickd", or_(joystick, notcar)),
   PythonProcess("selfdrived", "openpilot.selfdrive.selfdrived.selfdrived", only_onroad),
   PythonProcess("card", "openpilot.selfdrive.car.card", only_onroad),
   PythonProcess("deleter", "openpilot.system.loggerd.deleter", always_run),
-  PythonProcess("dmonitoringd", "openpilot.selfdrive.monitoring.dmonitoringd", driverview, enabled=(WEBCAM or not PC)),
+  PythonProcess("dmonitoringd", "openpilot.selfdrive.monitoring.dmonitoringd", and_(driverview, not_home), enabled=(WEBCAM or not PC)),
   PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", qcomgps, enabled=COMMA_HARDWARE),
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
-  PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
-  PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
+  PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", and_(only_onroad, not_home)),
+  PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", and_(only_onroad, not_home)),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
-  PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
+  PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", and_(not_long_maneuver, not_home)),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
-  PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
-  PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", honda_objects),
+  PythonProcess("radard", "openpilot.selfdrive.controls.radard", and_(only_onroad, not_home)),
+  PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", and_(honda_objects, not_home)),
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
   PythonProcess("blindspot_smalld", "openpilot.selfdrive.dashcam.smalld", blindspot_small),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
@@ -202,7 +211,7 @@ procs = [
 procs += [
   # Models
   PythonProcess("models_manager", "openpilot.sunnypilot.models.manager", only_offroad),
-  NativeProcess("modeld_tinygrad", "openpilot/sunnypilot/modeld_v2", ["./modeld"], and_(only_onroad, is_tinygrad_model)),
+  NativeProcess("modeld_tinygrad", "openpilot/sunnypilot/modeld_v2", ["./modeld"], and_(and_(only_onroad, is_tinygrad_model), not_home)),
   PythonProcess("modeld_warmup", "openpilot.sunnypilot.modeld_v2.warmup", only_offroad),
 
   # Backup
