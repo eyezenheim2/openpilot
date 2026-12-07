@@ -138,6 +138,8 @@ LINES = [
   "Memo saved.", "Nothing to save.", "No memos yet.", "Memo deleted.", "Already recording a memo.", "Memo cancelled.",
   "Reset calibration? Say yes or no.", "Calibration reset. It relearns as you drive.",
   "Disengage to reset calibration.", "Stop first to reset calibration.",
+  "Restore the last calibration? Say yes or no.", "Restoring calibration.", "Calibration restored.",
+  "No calibration to restore.", "Disengage to restore calibration.", "Stop first to restore calibration.",
   "Sending your memo to Google Drive.", "Sending your memos to Google Drive.", "Memo sent to Google Drive.",
   "Memos sent to Google Drive.", "Couldn't send it. Check the internet.", "Google Drive isn't set up.",
   "Already sending.", "All your memos are already sent.",
@@ -252,6 +254,7 @@ class Voice:
     self.wake_ok = True  # False: the ones typed in Settings aren't in the model's dictionary, so "hey comma" is used
     self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0, "engaged": True}
     self.calib_reset_at: float | None = None  # the reset, a moment after she says so
+    self.calib_restore: dict | None = None  # the restore looking through the drive logs, in the background
     self.weather = weather or WeatherFetcher(load=lambda: params.get(CACHE_PARAM), save=lambda c: params.put(CACHE_PARAM, c))
     self.weather_wait: float | None = None  # a fresh forecast on its way: she answers when it's here
     self.storage = storage
@@ -626,21 +629,31 @@ class Voice:
     self.speed_wait = (n * unit, n, t + SPEED_WAIT_S)
 
   # ---------------------------------------------------------------- reset calibration (as Settings -> Device)
-  def _calib_refusal(self) -> str | None:
-    """Why the calibration can't be reset now, or None: disengaged (as the Settings button) and stopped (it restarts
-    openpilot's driving processes)."""
+  def _calib_refusal(self, what: str = "reset") -> str | None:
+    """Why the calibration can't be reset (or restored) now, or None: disengaged (as the Settings button) and stopped
+    (it restarts openpilot's driving processes)."""
     if self.car.get("engaged", True):
-      return "Disengage to reset calibration"
+      return f"Disengage to {what} calibration"
     if abs(float(self.car.get("v_ego", 0.0))) > STANDSTILL_V:
-      return "Stop first to reset calibration"
+      return f"Stop first to {what} calibration"
     return None
 
   def _calibration(self, cmd: Command, t: float) -> None:
-    why = self._calib_refusal()
+    restoring = cmd.name.startswith("calib_restore")
+    why = self._calib_refusal("restore" if restoring else "reset")
     if why is not None:
       self.confirm = None
       self._reply(why, None, t)
       self._show(why, False, t)
+      return
+    if cmd.name == "calib_restore":  # asked first too
+      self.confirm = (Command("calib_restore_yes"), t + CONFIRM_S)
+      self._reply("Restore the last calibration? Say yes or no", None, t)
+      return
+    if cmd.name == "calib_restore_yes":
+      if self.calib_restore is None:
+        self._start_calib_restore()
+      self._reply("Restoring calibration", None, t)
       return
     if cmd.name == "calib_reset":  # asked first, always: "yes" resets, "no" or silence doesn't
       self.confirm = (Command("calib_reset_yes"), t + CONFIRM_S)
@@ -649,6 +662,38 @@ class Voice:
     self._reply("Calibration reset. It relearns as you drive", None, t)
     self._show("Calibration reset", True, t)
     self.calib_reset_at = t + CALIB_DELAY_S
+
+  def _start_calib_restore(self) -> None:
+    """Looks through the drive logs in the background (seconds); tick() saves it when found."""
+    job: dict = {"done": False, "found": None}
+
+    def run():
+      try:
+        from openpilot.selfdrive.locationd.restore_calibration import find_last_calibration
+        job["found"] = find_last_calibration()
+      except Exception:
+        job["found"] = None
+      job["done"] = True
+    self.calib_restore = job
+    threading.Thread(target=run, name="calib_restore", daemon=True).start()
+
+  def _finish_calib_restore(self, t: float) -> None:
+    job = self.calib_restore
+    if job is None or not job["done"]:
+      return
+    self.calib_restore = None
+    found = job["found"]
+    if found is None:
+      self._reply("No calibration to restore", None, t)
+      self._show("No calibration in the drive logs", False, t)
+      return
+    if (why := self._calib_refusal("restore")) is not None:  # started driving meanwhile
+      self._reply(why, None, t)
+      return
+    self.params.put("CalibrationParams", found.event_bytes)
+    self.params.put_bool("OnroadCycleRequested", True)
+    self._reply("Calibration restored", None, t)
+    self._show(f"Calibration restored ({found.summary()})", True, t)
 
   def _do_calib_reset(self) -> None:
     for k in CALIB_PARAMS:
@@ -863,6 +908,7 @@ class Voice:
         self._reply("Memos sent to Google Drive" if tried > 1 else "Memo sent to Google Drive", None, t)
       else:
         self._reply("Couldn't send it. Check the internet", None, t)
+    self._finish_calib_restore(t)
     if self.calib_reset_at is not None and t >= self.calib_reset_at:
       self.calib_reset_at = None
       if self._calib_refusal() is None:  # still disengaged and stopped

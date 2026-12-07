@@ -1,4 +1,5 @@
 import os
+import threading
 import raylib_nb as rl
 from collections.abc import Callable
 from typing import Union
@@ -175,6 +176,27 @@ class DeviceLayoutMici(NavScroller):
                                                       description="Mount the device within 4° left or right and 5° up or 9° down. openpilot calibrates " +
                                                                   "continuously; resetting is rarely needed. Resetting clears learned calibration.")
 
+    def restore_calibration_callback():
+      # the newest finished calibration from the drive logs (restore_calibration.py), in the background: it reads logs
+      def run():
+        try:
+          from openpilot.selfdrive.locationd.restore_calibration import restore
+          found = restore(ui_state.params)
+          restore_calibration_btn.set_value(found.summary() if found else "none in the drive logs")
+        except Exception:
+          restore_calibration_btn.set_value("couldn't read the drive logs")
+      restore_calibration_btn.set_value("looking...")
+      threading.Thread(target=run, name="restore_calibration", daemon=True).start()
+
+    restore_calibration_btn = EngagedConfirmationButton("restore calibration", "restore",
+                                                        gui_app.texture("icons_mici/settings/device/lkas.png", 122, 64),
+                                                        restore_calibration_callback,
+                                                        description="After a reset: puts back the most recent finished " +
+                                                                    "calibration from your drive logs, so you don't have " +
+                                                                    "to drive to relearn it. Only if the comma hasn't been " +
+                                                                    "moved since that drive. Or say \"hey comma, restore " +
+                                                                    "calibration\".")
+
     reboot_btn = EngagedConfirmationCircleButton("reboot", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70),
                                                  reboot_callback, exit_on_confirm=False)
 
@@ -301,6 +323,7 @@ class DeviceLayoutMici(NavScroller):
       terms_btn,
       regulatory_btn,
       reset_calibration_btn,
+      restore_calibration_btn,
       reboot_btn,
       self._power_off_btn,
     ])

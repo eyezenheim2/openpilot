@@ -362,3 +362,33 @@ def test_go_live(tmp_path):
   d.hear("hey comma go live".split(), 1.0)
   assert not d.params.get_bool("GoLive") and said2[-1] == ["Not while driving."]
   assert {"Going live on YouTube.", "Stream ended.", "Not while driving.", "Grid view."} <= set(LINES)
+
+
+@pytest.mark.parametrize("text", ["restore calibration", "restore the calibration", "restore my calibration"])
+def test_restore_calibration_words(text):
+  assert p(text) == Command("calib_restore")
+  assert p("reset calibration") == Command("calib_reset")  # unchanged
+
+
+def test_restore_calibration(tmp_path, monkeypatch):
+  from types import SimpleNamespace
+  from openpilot.selfdrive.locationd import restore_calibration as rc
+  found = SimpleNamespace(event_bytes=b"cal", summary=lambda: "Dec 7: pitch 4.3°")
+  monkeypatch.setattr(rc, "find_last_calibration", lambda *a, **k: found)
+  s, said = _voice(tmp_path)
+  stopped = {"v_ego": 0.0, "steering_pressed": False, "engaged": False}
+  s.tick(0.5, stopped)
+  s.hear("hey comma restore calibration".split(), 1.0)
+  assert said[-1] == ["Restore the last calibration? Say yes or no."]
+  s.hear(["yes"], 2.0)
+  assert said[-1] == ["Restoring calibration."]
+  for k in range(40):  # the background search
+    s.tick(2.1 + k * 0.05, stopped)
+    if said[-1] != ["Restoring calibration."]:
+      break
+  assert said[-1] == ["Calibration restored."]
+  assert s.params.get("CalibrationParams") in (b"cal", "cal") and s.params.get_bool("OnroadCycleRequested")
+  d, said2 = _voice(tmp_path / "drive")
+  d.tick(0.5, {"v_ego": 20.0, "steering_pressed": False, "engaged": True})
+  d.hear("hey comma restore calibration".split(), 1.0)
+  assert said2[-1] == ["Disengage to restore calibration."]
