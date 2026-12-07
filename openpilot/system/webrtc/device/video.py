@@ -40,6 +40,8 @@ class LiveStreamVideoStreamTrack(TiciVideoStreamTrack):
   def __init__(self, camera_type: str, video_enabled: bool = True):
     super().__init__(camera_type, DT_MDL)
 
+    self._grid = None  # at home, "road" is every camera in one picture (selfdrive/dashcam/live_grid.py)
+    self._grid_q: list[bytes] = []
     self._sock = self._make_sock(camera_type)
     self._pts = 0
     self._t0_ns = time.monotonic_ns()
@@ -51,8 +53,23 @@ class LiveStreamVideoStreamTrack(TiciVideoStreamTrack):
   def stop(self) -> None:
     super().stop()
     self._sock = None
+    self._stop_grid()
+
+  def _stop_grid(self) -> None:
+    if self._grid is not None:
+      self._grid.stop()
+    self._grid, self._grid_q = None, []
 
   def _make_sock(self, camera_type: str) -> messaging.SubSocket:
+    self._stop_grid()
+    if camera_type in ("road", "wideRoad"):  # connect's ROAD button asks for wideRoad
+      try:
+        from openpilot.selfdrive.dashcam import live_grid
+        if live_grid.home(Params()):
+          self._grid = live_grid.LiveGrid()
+          self._grid.start()
+      except Exception:
+        self._grid = None
     return messaging.sub_sock(self.camera_to_sock_mapping[camera_type], conflate=True)
 
   def switch_camera(self, camera_type: str) -> None:
@@ -80,7 +97,32 @@ class LiveStreamVideoStreamTrack(TiciVideoStreamTrack):
     ) + b'\x80'
     return encode_data.header + sei_nal + encode_data.data
 
+  async def _recv_grid(self):
+    """The next H.264 access unit of the home grid (live_grid.py); None if it stopped (then: the road camera)."""
+    while True:
+      if not self.video_enabled:
+        await asyncio.sleep(0.005)
+        continue
+      grid = self._grid
+      if grid is None or (not grid.running and not self._grid_q):
+        if grid is not None:
+          self._grid = None  # no PyAV etc.: comma's road camera from here on
+        return None
+      if not self._grid_q:
+        self._grid_q = grid.frames()
+      if self._grid_q:
+        data = self._grid_q.pop(0)
+        self._pts = ((time.monotonic_ns() - self._t0_ns) * self._clock_rate) // 1_000_000_000
+        return EncodedVideoFrame(data, self._pts)
+      await asyncio.sleep(0.005)
+
   async def recv(self):
+    if self._grid is not None:
+      frame = await self._recv_grid()
+      if frame is not None:
+        return frame
+      self._seen_keyframe = False
+
     while True:
       # while video is disabled, pause here without returning
       if not self.video_enabled:
