@@ -383,10 +383,8 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
   set_ok = 0 < s.v_cruise < 250
   set_v = (s.v_cruise if metric else s.v_cruise / 1.609344) if set_ok else None
   _text_c(d, (m0 + bw / 2, m0 + 4 + bh * 0.3), f"{set_v:.0f}" if set_v is not None else '–', font(int(bh * 0.45)), WHITE)
-  # the narrator's caption on top, then the speed
+  # the speed on top (the narrator's caption is at the bottom, with the alert)
   top = border(w) + int(h * 0.02)
-  if s.caption:
-    top = draw_caption(d, w, top, *s.caption) + 2
   _text_c(d, (w / 2, top), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
   _text_c(d, (w / 2, top + h * 0.27), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (220, 220, 220))
   # the driving mode at the top right, as on the driving screen: openpilot's atom in Experimental mode, the steering
@@ -408,31 +406,40 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Ima
     yb = h - border(w) - int(h * 0.03)
     d.rounded_rectangle((x0, yb - ah, x1, yb), radius=10, fill=(24, 24, 26, 225))
     _text_c(d, (w / 2, yb - ah + (ah - f.size) / 2 - 2), s.alert, f, WHITE)
+  # the narrator's caption at the bottom, just above the alert when there is one; kept clear of the driver icon
+  if s.caption:
+    yb = h - border(w) - int(h * 0.03) - (int(h * 0.17) + int(h * 0.02) if s.alert else 0)
+    draw_caption(d, w, h, yb, *s.caption, max_w=w - 2 * (m0 + int(h * 0.2) + int(h * 0.03)))
   return o
 
 
-def draw_caption(d: ImageDraw.ImageDraw, w: int, y: int, title: str, sub: str, accent) -> int:
+def draw_caption(d: ImageDraw.ImageDraw, w: int, h: int, yb: int, title: str, sub: str, accent, max_w: float = 0) -> int:
   """The narrator's caption, like the driving screen's: a dark rounded box with an accent outline, the title in
-  white, a dot, the rest in the accent colour. Shrinks to fit. Returns the box's bottom."""
+  white, a dot, the rest in the accent colour. Big (scaled to the picture's height), shrinking only to fit max_w;
+  its bottom at yb. Returns the box's top."""
   sep = '  ·  '
   accent = tuple(int(c) for c in accent)[:3] or WHITE
-  size = 15
+  max_w = max_w or w * 0.8
+  size, smallest = max(9, int(h * 0.075)), max(9, int(h * 0.04))
   while True:
+    pad = max(12, int(size * 0.8))
     ft, fs = font(size), font(size, 'SemiBold')
     tw, sw, ew = d.textlength(title, font=ft), d.textlength(sep, font=fs), d.textlength(sub, font=fs) if sub else 0
     total = tw + (sw + ew if sub else 0)
-    if total + 24 <= w * 0.62 or size <= 9:
+    if total + 2 * pad <= max_w or size <= smallest:
       break
     size -= 1
-  bh = size + 10
-  x0 = w / 2 - total / 2 - 12
-  d.rounded_rectangle((x0, y, x0 + total + 24, y + bh), radius=bh // 2, fill=(0, 0, 0, 205), outline=(*accent, 230), width=2)
-  x, ty = x0 + 12, y + 4
+  bh = int(size * 1.6)
+  y = yb - bh
+  x0 = w / 2 - total / 2 - pad
+  d.rounded_rectangle((x0, y, x0 + total + 2 * pad, yb), radius=bh // 2, fill=(0, 0, 0, 205), outline=(*accent, 230),
+                      width=max(2, size // 10))
+  x, ty = x0 + pad, y + (bh - size) / 2 - size * 0.1
   d.text((x, ty), title, font=ft, fill=(*WHITE, 255))
   if sub:
     d.text((x + tw, ty), sep, font=fs, fill=(160, 165, 170, 255))
     d.text((x + tw + sw, ty), sub, font=fs, fill=(*accent, 255))
-  return y + bh
+  return y
 
 
 def draw_stop_sign(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int) -> None:
