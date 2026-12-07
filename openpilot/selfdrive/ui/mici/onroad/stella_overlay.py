@@ -1,4 +1,4 @@
-"""Stella on the driving screen (selfdrive/stella/STELLA.md), from the state stellad writes to /dev/shm/stella.json:
+"""Stella on the driving screen (selfdrive/stella/STELLA_DESIGN.md), from the state stellad writes to /dev/shm/stella.json:
 
   REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
   chip      "Stella USB" at the bottom left, just over the analog clock (clear of the speed), while she's on; it glows while she listens after her name, reads

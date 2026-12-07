@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stella: voice commands for the comma (STELLA.md). "Stella, …", and she does it and answers.
+"""Stella: voice commands for the comma (STELLA_DESIGN.md). "Stella, …", and she does it and answers.
 
 Stella is the external mic: she listens to micd's audio only while it comes from the USB-C mic (micd uses it while the
 Stella toggle is on and it's plugged in), never the built-in one.
@@ -9,7 +9,7 @@ cabin recording the driver asks for ("Stella, record") is kept, for the qcamera 
 The UI reads Stella's state from /dev/shm/stella.json (the chip, her captions, REC, the hold-the-wheel prompt).
 
 Setup once on the comma (online): pip install vosk, and the small English model in /data/stella/
-(see STELLA.md, "Setup").
+(see STELLA_DESIGN.md, "Setup").
 """
 import json
 import time
