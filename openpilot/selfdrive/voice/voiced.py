@@ -73,10 +73,8 @@ def ratio_parts(r: float) -> list[str]:
 
 
 def offset_text(v: float) -> str:
-  cm = int(round(abs(v) * 100))
-  if cm == 0:
-    return "Zero"
-  return f"{cm} centimeter{'s' if cm != 1 else ''} {'left' if v > 0 else 'right'}"
+  """The offset as the screen shows it: "+0.03", "-0.12"."""
+  return f"{v:+.2f}"
 
 
 def _range_parts(values: list[float]) -> list[str]:
@@ -84,11 +82,10 @@ def _range_parts(values: list[float]) -> list[str]:
 
 
 def offset_parts(v: float) -> list[str]:
-  """The narrator's clips for an offset: "3", "centimeters left." (or "Zero.")."""
-  cm = int(round(abs(v) * 100))
-  if cm == 0:
-    return ["Zero."]
-  return [str(cm), f"centimeter{'s' if cm != 1 else ''} {'left' if v > 0 else 'right'}."]
+  """The narrator's clips for an offset, read as the screen shows it: "-0.03" -> "minus", "zero", "point", "zero", "3"."""
+  sign, whole, dec = offset_text(v)[0], *offset_text(v)[1:].split(".")
+  digit = lambda d: "zero" if d == "0" else d
+  return ["plus" if sign == "+" else "minus", digit(whole), "point"] + [digit(d) for d in dec]
 
 
 def spoken(text: str) -> str:
@@ -107,8 +104,7 @@ LINES = [
   "Green light alerts on.", "Green light alerts off.", "Lead car alerts on.", "Lead car alerts off.",
   "Battery shown.", "Battery hidden.", "Matching Fairy Tale.", "Own stops.",
   "Sorry, say that again?", "Okay, no change.", "One at a time.", "Hands on the wheel.",
-  "No change. Hands on the wheel first.", "Camera offset,", "centimeter left.", "centimeters left.",
-  "centimeter right.", "centimeters right.", "Zero.",
+  "No change. Hands on the wheel first.", "Camera offset,", "plus", "minus", "zero",
   "Steer ratio", "fixed.", "learned.", "Learned steer ratio.", "The steer ratio isn't learned yet.",
   "Can't change the steer ratio while driving. Stop first.", "Did you say", "Say yes or no.",
   "From", "to", "isn't in range.",
@@ -409,8 +405,7 @@ class Voice:
     if abs(v + direction * OFFSET_STEP) > OFFSET_MAX + 1e-9:
       self._reply("That's as far as it goes", None, t)
       return
-    side = "left" if direction > 0 else "right"
-    self.prompt = {"text": f"Hold the wheel to move {side} 1 cm", "deadline": t + HOLD_S, "state": "wait",
+    self.prompt = {"text": f"Hold the wheel for {'+' if direction > 0 else '-'}0.01", "deadline": t + HOLD_S, "state": "wait",
                    "until": t + HOLD_S, "step": direction}
     self._reply("Hands on the wheel", None, t)
 
@@ -501,7 +496,7 @@ class Voice:
         self.params.put("CameraOffset", v)
         self.last_offset_t = t
         pr.update(state="done", text=f"Moved: {offset_text(v)}", until=t + CAPTION_S)
-        self._reply(offset_text(v), offset_parts(v), t)
+        self._reply(offset_text(v), ["Camera offset,"] + offset_parts(v), t)
       elif t > pr["deadline"]:
         pr.update(state="none", text="No change", until=t + CAPTION_S)
         self._reply("No change. Hands on the wheel first", None, t)

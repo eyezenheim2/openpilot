@@ -164,7 +164,7 @@ def parse(tokens: list[str]) -> Command | None:
       return Command("ratio_up")
     return Command("ratio_status")  # "show steer ratio", "what's the steer ratio", "steer ratio"
 
-  # camera offset: one cm a command (no "center"); the offset said without left / right ("show camera offset",
+  # camera offset: one 0.01 step a command (no "center"); the offset said without left / right ("show camera offset",
   # "what's the offset", "camera offset") is its status
   if "offset" in w and not (w & {"left", "right"}):
     return Command("offset_status")
