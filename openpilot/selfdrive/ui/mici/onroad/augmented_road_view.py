@@ -230,7 +230,7 @@ class AugmentedRoadView(CameraView):
     self._temp_badge = TempBadge()  # the comma's temperature, top right
     self._battery_badge = BatteryBadge()  # the car's 12 V battery, left of the temperature
     self._net_badge = NetBadge()  # Wi-Fi and the dashcam uploading, left of the battery
-    self._stella = StellaOverlay()  # "Stella, …": REC, her chip, captions and the hold-the-wheel prompt (STELLA.md)
+    self._stella = StellaOverlay()  # "Stella, …": REC, her chip, captions and the hold-the-wheel prompt (STELLA_DESIGN.md)
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()

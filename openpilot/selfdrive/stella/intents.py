@@ -1,4 +1,4 @@
-"""What Stella was asked: words heard -> one command, by keywords (STELLA.md, "How talking to Stella works").
+"""What Stella was asked: words heard -> one command, by keywords (STELLA_DESIGN.md, "How talking to Stella works").
 
 Filler words don't matter, word order doesn't matter much, synonyms count. When the words don't add up to exactly one
 command (nothing matches, or "on" and "off" both said) there's no command: Stella asks again.
