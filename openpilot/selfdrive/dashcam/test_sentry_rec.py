@@ -126,3 +126,78 @@ def test_deleter_frees_oldest_minute_across_folders(tmp_path):
   assert not (tmp_path / "narrow" / "sentry_1.x").exists() and not (tmp_path / "audio" / "sentry_1.x").exists()
   assert delete_oldest_if_older(now, tmp_path) == "sentry_2"
   assert delete_oldest_if_older(None, tmp_path) is None
+
+
+def test_connect_video_becomes_the_minutes_qcamera(tmp_path):
+  log_root, root = tmp_path / "realdata", tmp_path / "sentry"
+  d = segment(log_root, "0000001a--abcd--7", files=("qlog", "rlog"), lock=True)
+  store = SentryStore(root, log_root)
+  store.track(d.name, "sentry_e")
+  assert (d / sentry_rec.HOLD).exists()  # the uploader leaves it alone until it's done
+  assert sentry_rec.is_sentry_folder(d)
+  ts = store.connect_ts(d.name)
+  ts.parent.mkdir(parents=True)
+  ts.write_bytes(b"three cameras")
+  assert store.move_finished() == []  # loggerd still writing
+  (d / "rlog.lock").unlink()
+  assert store.move_finished(busy={d.name}) == []  # this still writing the video
+  assert store.move_finished() == ["sentry_e"]
+  assert sorted(f.name for f in d.iterdir()) == ["qcamera.ts", "qlog"]  # no rlog, no hold
+  assert (d / "qcamera.ts").read_bytes() == b"three cameras"
+  assert os.getxattr(d / "qcamera.ts", "user.overlay") == b"1"  # connect_overlay doesn't redraw it
+  assert not ts.exists()
+
+
+def test_hold_lock_is_not_loggerd_writing(tmp_path):
+  d = segment(tmp_path, "0000001a--abcd--8", files=("qlog",))
+  (d / sentry_rec.HOLD).touch()
+  assert not sentry_rec.is_open(d)
+  (d / "qlog.lock").touch()
+  assert sentry_rec.is_open(d)
+
+
+def test_video_minute_avi_and_ts(tmp_path):
+  import av
+  import numpy as np
+  from openpilot.selfdrive.dashcam import sentry_grid
+  from openpilot.selfdrive.dashcam.avi import read_avi
+
+  class Buf:
+    def __init__(self, w, h, stride, val):
+      self.width, self.height, self.stride, self.uv_offset = w, h, stride, stride * h
+      self.data = np.full(stride * h * 3 // 2, val, np.uint8)
+
+  grid = sentry_grid.Grid()
+  ts = tmp_path / "seg.ts"
+  v = sentry_rec.VideoMinute(tmp_path, "sentry_f", ts, av)
+  for n in range(12):
+    grid.put(sentry_grid.ROAD, Buf(1928, 1208, 2048, 200))
+    grid.put(sentry_grid.WIDE, Buf(1344, 760, 1408, 120))
+    grid.put(sentry_grid.DRIVER, Buf(1344, 760, 1408, 60))
+    grid.clock(1765100000 + n / 10)
+    v.add(grid, n / sentry_grid.FPS)
+  v.close()
+  (w, h, _), frames = read_avi(tmp_path / "video" / "sentry_f.avi")
+  assert (w, h) == (sentry_grid.W, sentry_grid.H) and len(list(frames)) == 12
+  with av.open(str(ts)) as c:
+    s = c.streams.video[0]
+    assert (s.codec_context.width, s.codec_context.height) == (526, 330)
+    assert sum(1 for _ in c.decode(s)) == 12
+
+
+def test_grid_keeps_each_camera_in_its_square():
+  import numpy as np
+  from openpilot.selfdrive.dashcam import sentry_grid as g
+  assert g.fit(1928, 1208) == (522, 328, 0, 0)
+  fw, fh, x, y = g.fit(1344, 760)
+  assert (fw, fh) == (524, 296) and (x, y) == (0, 16)  # wider: bars above and below
+  grid = g.Grid()
+
+  class Buf:
+    width, height, stride, uv_offset = 1928, 1208, 2048, 2048 * 1208
+    data = np.full(2048 * 1208 * 3 // 2, 180, np.uint8)
+  grid.put(g.WIDE, Buf())
+  x0, y0 = g.SPOTS[g.WIDE]
+  assert grid.y[y0 + 200, x0 + 300] == 180
+  assert grid.y[200, 300] == g.BLACK_Y  # the road square is still empty
+  assert grid.yuv420p().shape == (g.H * 3 // 2, g.W)

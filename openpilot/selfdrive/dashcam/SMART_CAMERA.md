@@ -47,26 +47,26 @@ The view you're on is remembered for next time. **Swipe** to get back to the hom
 
 | View | Records | When |
 |---|---|---|
-| road | the road camera (plus its small qcamera copy) | automatically, with sentry on |
-| wide | the wide camera | automatically, with sentry on |
-| all | all three cameras | automatically, with sentry on |
+| road, wide, all | **all three cameras** in one low-res video (no HEVC) | automatically, with sentry on |
 | selfie | the driver camera, **with sound**, as one MP4 | only while its **record button** is on |
 
-- Only the camera(s) **on the screen** are recorded. Changing camera starts a new recording (a ~2 s gap).
+- With sentry on, the view on the screen doesn't change what's recorded: it's always the road, wide and driver cameras
+  side by side in one picture, 1052 × 660 at 10 fps, with the date and time in the fourth corner. The comma records
+  **no HEVC** at home with sentry on (much less storage and heat than three full-size cameras).
 - A red **REC 1:23** in the top left shows while it records. No REC means nothing is being recorded.
-- The road, wide and all recordings (sentry) are saved **one file a minute**, in their own folders, kept apart from
-  your drives. The **SD card comes first**: with a card in they go to its `sentry` folder, else to the comma:
+- The sentry recordings are saved **one file a minute**, kept apart from your drives. The **SD card comes first**:
+  with a card in they go to its `sentry` folder, else to the comma:
 
   | Folder (SD card: `/mnt/external_realdata/sentry/...`, comma: `/data/media/0/sentry/...`) | What |
   |---|---|
-  | `narrow/sentry_2026-12-07_05-30-12.hevc` | road camera |
-  | `wide/sentry_2026-12-07_05-30-12.hevc` | wide camera |
-  | `dm/sentry_2026-12-07_05-30-12.hevc` | driver camera |
+  | `video/sentry_2026-12-07_05-30-12.avi` | the three cameras (MJPEG AVI: plays in VLC) |
   | `audio/sentry_2026-12-07_05-30-12.wav` | the mic, for that minute |
 
-  The same name is the same minute. Each minute is moved there when it's finished, so it shows up about a minute late.
-  When space runs low, the oldest sentry minutes are deleted first (unless a drive is older). They don't upload.
-  The `.hevc` files play in VLC.
+  The same name is the same minute. When space runs low, the oldest sentry minutes are deleted first (unless a drive is
+  older). Older `narrow` / `wide` / `dm` `.hevc` minutes are deleted the same way.
+- **comma connect:** the same three-camera picture (526 × 330, H.264) becomes each minute's `qcamera.ts`, so connect
+  plays it like a drive's video. That needs PyAV with libx264 (the dashcam's). These minutes keep only their qlog and
+  that video (no rlog), and they're left out of the dashcam's Google Drive videos.
 - Selfie recordings are **one continuous MP4** each, in `/data/media/0/selfie`.
 
 ### The selfie record button

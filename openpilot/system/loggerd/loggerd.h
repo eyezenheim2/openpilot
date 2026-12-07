@@ -115,6 +115,9 @@ inline bool camera_recorded(int cam) {
   }
   const std::string v = params.get("SmartCameraView");
   const int view = v.empty() ? 0 : std::atoi(v.c_str());
+  if (view != 2 && params.getBool("BlindspotCamSentry")) {
+    return false;  // home sentry: no HEVC (nor qcamera); sentry_rec.py records all three cameras low-res as AVI
+  }
   return view == 3 || view == cam;
 }
 
@@ -178,7 +181,7 @@ const EncoderInfo qcam_encoder_info = {
   .publish_name = "qNarrowRoadEncodeData",
   .filename = "qcamera.ts",
   .record = camera_recorded(0),
-  .include_audio = audio_recorded(),
+  .include_audio = audio_recorded() && camera_recorded(0),  // no qcamera written: don't wait on its sound
   .frame_width = 526,
   .frame_height = 330,
   .get_settings = [](int){return EncoderSettings::QcamEncoderSettings();},
