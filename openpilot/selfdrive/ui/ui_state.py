@@ -118,6 +118,7 @@ class UIState(UIStateSP):
     self.ignition: bool = False
     self.in_car: bool = False  # a car harness connected (pandaStates)
     self.home_onroad_param: bool = False  # HomeOnroad: onroad with no car harness, at home (hardwared does the same)
+    self.smart_camera_view: int = 0  # SmartCameraView: 0 road, 1 wide, 2 driver, 3 all
     self.smart_camera_param: bool = False  # SmartCameraMode: that, with just the road camera and REC on screen
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -291,6 +292,10 @@ class UIState(UIStateSP):
     # For slower operations
     self.home_onroad_param = self.params.get_bool("HomeOnroad")
     self.smart_camera_param = self.params.get_bool("SmartCameraMode")
+    try:
+      self.smart_camera_view = int(self.params.get("SmartCameraView", return_default=True) or 0)
+    except (TypeError, ValueError):
+      self.smart_camera_view = 0
     # Update longitudinal control state
     CP_bytes = self.params.get("CarParamsPersistent")
     if CP_bytes is not None:
