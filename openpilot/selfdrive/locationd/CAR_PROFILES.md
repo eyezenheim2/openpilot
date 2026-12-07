@@ -33,11 +33,11 @@ A reset erases `/data`, so the cars are also kept **off it**, updated every time
 
 | Copy | Survives a reset | You do |
 |---|---|---|
-| **SD card**: `car_profiles.bin` on the card | Yes: a reset doesn't touch the card | Nothing: it's automatic while the card is in |
+| **SD card**: `car_profiles.bin` on the card | Yes: a reset doesn't touch the card | Nothing: copied **as soon as the card is in** (checked every 10 s, parked or driving) and after every save |
 | **sunnylink backup**: the `CarProfiles` setting | Yes: it's in your sunnylink backup | Make a backup in sunnylink now and then; after a reset, **restore** it |
 
-After the reset, the **first drive** finds `/data/car_profiles` empty and puts every car back, from the SD card or
-else from the sunnylink-restored setting. Then the car you're in gets its own calibration (a few-second restart, stopped
+After the reset, with the card in, the cars come back from it **within about 10 seconds**, parked; otherwise the
+**first drive** puts them back from the sunnylink-restored setting. Then the car you're in gets its own calibration (a few-second restart, stopped
 and disengaged) and you're calibrated right away.
 
 Check the copies:
