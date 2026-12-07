@@ -54,8 +54,20 @@ The view you're on is remembered for next time. **Swipe** to get back to the hom
 
 - Only the camera(s) **on the screen** are recorded. Changing camera starts a new recording (a ~2 s gap).
 - A red **REC 1:23** in the top left shows while it records. No REC means nothing is being recorded.
-- The road, wide and all recordings are saved like a drive (one-minute segments in `/data/media/0/realdata`) and
-  upload with your usual settings (comma connect, Google Drive).
+- The road, wide and all recordings (sentry) are saved **one file a minute**, in their own folders, kept apart from
+  your drives. The **SD card comes first**: with a card in they go to its `sentry` folder, else to the comma:
+
+  | Folder (SD card: `/mnt/external_realdata/sentry/...`, comma: `/data/media/0/sentry/...`) | What |
+  |---|---|
+  | `narrow/sentry_2026-12-07_05-30-12.hevc` | road camera |
+  | `wide/sentry_2026-12-07_05-30-12.hevc` | wide camera |
+  | `dm/sentry_2026-12-07_05-30-12.hevc` | driver camera |
+  | `audio/sentry_2026-12-07_05-30-12.wav` | the mic, for that minute |
+
+  The same name is the same minute. Each minute is moved there when it's finished, so it shows up about a minute late.
+  When space runs low, the oldest sentry minutes are deleted first (unless a drive is older). They don't upload.
+  The `.hevc` files play in VLC.
+- Selfie recordings are **one continuous MP4** each, in `/data/media/0/selfie`.
 
 ### The selfie record button
 
@@ -169,7 +181,7 @@ Check it without OBS: open `http://<the comma's address>:8090/` in a browser (a 
 **Which mic:** the **external USB-C mic** if one is plugged in, else the comma's **built-in mic**.
 
 - **Selfie recordings** always have sound.
-- **Smart camera mode with sentry on:** the road camera's qcamera gets the sound too.
+- **Smart camera mode with sentry on:** the sound is saved next to each minute, in the sentry `audio` folder.
 - **In the car:** with sentry on, the dashcam records the cabin's sound from the USB-C mic onto its videos **all the time** (driving
   and parked), even with *Dashcam Mic* off.
 
