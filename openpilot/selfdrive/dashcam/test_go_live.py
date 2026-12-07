@@ -33,10 +33,14 @@ def test_layouts():
   assert y.shape == (G.H, G.W)
 
 
-def test_audio_keeps_up_with_silence():
-  assert G.audio_behind(None, 0, 5.0) == 0  # nothing sent yet
-  assert G.audio_behind(0.0, 0, 0.1) == 0  # within MIC_PAD_S
-  assert G.audio_behind(0.0, 0, 1.0) == G.MIC_RATE
+def test_sound_runs_on_the_video_clock():
+  assert G.audio_target(G.FPS) == G.MIC_RATE  # a second of frames, a second of sound
+  assert G.audio_behind(0, 0) == 0  # no video yet
+  assert G.audio_behind(3, 0) == 0  # 0.1 s: within MIC_PAD_S
+  assert G.audio_behind(G.FPS, 0) == G.MIC_RATE  # no mic for a second: a second of silence
+  assert G.audio_behind(G.FPS, G.MIC_RATE) == 0
+  assert not G.audio_ahead(G.FPS, G.MIC_RATE + 100)
+  assert G.audio_ahead(G.FPS, 2 * G.MIC_RATE)  # the video fell a second behind: drop sound until it catches up
 
 
 def test_sender_runs_with_signals_blocked_and_reports_errors():
@@ -81,6 +85,8 @@ def test_streams_to_an_rtmp_server():
           if isinstance(f, av.VideoFrame):
             got["v"] += 1
             got["size"] = (f.width, f.height)
+            got.setdefault("first", f.time)
+            got["last"] = f.time
           else:
             got["a"] += f.samples
     except av.error.OSError:
@@ -89,10 +95,11 @@ def test_streams_to_an_rtmp_server():
   th.start()
   time.sleep(0.5)
   st, comp = G.Streamer(url, av), G.Composer()
-  for k in range(30):
-    t = k / G.FPS
-    st.add_video(comp.compose(G.FORWARD, BUFS, [], 1765100000.0 + t), t)
+  for k in range(45):
+    st.add_video(comp.compose(G.FORWARD, BUFS, [], 1765100000.0 + k / G.FPS), k)
     st.add_audio(np.zeros(G.MIC_RATE // G.FPS, np.int16))
   st.close()
   th.join(10)
-  assert got["v"] >= 25 and got["size"] == (G.W, G.H) and got["a"] > G.AUDIO_RATE  # pictures and sound arrive
+  assert got["v"] >= 40 and got["size"] == (G.W, G.H) and got["a"] > G.AUDIO_RATE  # pictures and sound arrive
+  rate = (got["v"] - 1) / (got["last"] - got["first"])
+  assert abs(rate - G.FPS) < 0.5  # an exact frame rate, as YouTube wants (FLV keeps whole ms: 33 or 34 ms apart)

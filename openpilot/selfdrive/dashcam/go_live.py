@@ -11,7 +11,8 @@ What viewers see (GoLiveLayout, "Hey comma, forward view / grid view / selfie vi
   0 forward: the road camera full frame, you (the driver camera) in the bottom right corner (the IRL look)
   1 grid:    every camera side by side, the USB ones too (sentry_grid.ConnectGrid), like comma connect
   2 selfie:  just the driver camera
-1280 x 720, 20 fps, H.264 about 2.5 Mbps (keyframe every 2 s) + the mic as AAC 48 kHz (the USB-C mic, else the comma's),
+1280 x 720, an exact 30 fps (a new picture 15 times a second, each sent twice),
+H.264 about 2.5 Mbps (keyframe every 2 s) + the mic as AAC 48 kHz (the USB-C mic, else the comma's),
 silence when there's none. ~1.1 GB an hour of the phone's data. If the connection drops it tries again (2 s, 4 s, ...
 up to 30 s). The screen's red light shows LIVE (selfdrive/ui/rec_light.py). /dev/shm/golive_status.json: its state.
 """
@@ -28,10 +29,12 @@ import numpy as np
 
 PARAM, KEY_PARAM, LAYOUT_PARAM = "GoLive", "YouTubeStreamKey", "GoLiveLayout"
 INGEST = "rtmp://a.rtmp.youtube.com/live2/"
-W, H, FPS = 1280, 720, 20
+W, H, FPS = 1280, 720, 30  # sent at an exact 30 fps (what YouTube expects, like OBS)
+SOURCE_EVERY = 2  # a new picture every 2nd frame (15 a second), each sent twice: repeats cost the encoder little
 VIDEO_BITRATE, AUDIO_BITRATE, AUDIO_RATE, MIC_RATE = 2_500_000, 128_000, 48_000, 16_000
 CODEC = {'preset': 'ultrafast', 'tune': 'zerolatency', 'maxrate': '2500k', 'bufsize': '5000k', 'g': str(FPS * 2),
          'keyint_min': str(FPS * 2)}
+MIC_AHEAD_S = 0.5  # the mic more than this ahead of the video's clock: its sound is dropped (the video fell behind)
 FORWARD, GRID, SELFIE = 0, 1, 2
 LAYOUTS = {FORWARD: "forward", GRID: "grid", SELFIE: "selfie"}
 INSET_W, INSET_H, INSET_PAD = 352, 220, 16  # you, in the forward view's corner
@@ -115,7 +118,7 @@ class Composer:
 
 
 class Streamer:
-  """H.264 + AAC to an RTMP url (FLV). add_video(planes, t) and add_audio(int16 samples at 16 kHz); close()."""
+  """H.264 + AAC to an RTMP url (FLV). add_video(planes, n): frame n of an exact FPS; add_audio(int16 at 16 kHz)."""
   def __init__(self, url: str, av, w: int = W, h: int = H):
     self.av = av
     self.c = av.open(url, 'w', format='flv', timeout=10)
@@ -123,25 +126,22 @@ class Streamer:
     self.vs.width, self.vs.height, self.vs.pix_fmt = w, h, 'yuv420p'
     self.vs.bit_rate = VIDEO_BITRATE
     self.vs.codec_context.thread_count = 2
-    self.vs.codec_context.time_base = Fraction(1, 1000)
+    self.vs.codec_context.time_base = Fraction(1, FPS)
     self.as_ = self.c.add_stream('aac', rate=AUDIO_RATE, layout='mono')
     self.as_.bit_rate = AUDIO_BITRATE
     self.resampler = av.AudioResampler(format='fltp', layout='mono', rate=AUDIO_RATE)
-    self.t0: float | None = None
-    self.last_ms = -1
+    self.last_n = -1
     self.samples = 0  # mic samples sent (16 kHz)
     self.frames = 0
 
-  def add_video(self, planes, t: float) -> None:
+  def add_video(self, planes, n: int) -> None:
     from openpilot.selfdrive.dashcam.sentry_grid import video_frame
-    self.t0 = t if self.t0 is None else self.t0
-    ms = int((t - self.t0) * 1000)
-    if ms <= self.last_ms:
+    if n <= self.last_n:
       return
     f = video_frame(self.av, planes)
-    f.pts, f.time_base = ms, Fraction(1, 1000)
+    f.pts, f.time_base = n, Fraction(1, FPS)
     self.c.mux(self.vs.encode(f))
-    self.last_ms = ms
+    self.last_n = n
     self.frames += 1
 
   def add_audio(self, pcm: np.ndarray) -> None:
@@ -166,12 +166,20 @@ class Streamer:
       self.c.close()
 
 
-def audio_behind(t0: float | None, samples: int, t: float) -> int:
-  """Mic samples missing to keep up with the video's clock (silence to send), 0 if none."""
-  if t0 is None:
-    return 0
-  want = int((t - t0) * MIC_RATE)
-  return want - samples if want - samples > MIC_PAD_S * MIC_RATE else 0
+def audio_target(frames: int) -> int:
+  """Mic samples that go with this many video frames (the sound runs on the video's clock)."""
+  return frames * MIC_RATE // FPS
+
+
+def audio_behind(frames: int, samples: int) -> int:
+  """Mic samples missing to keep up with the video (silence to send), 0 if none."""
+  missing = audio_target(frames) - samples
+  return missing if frames > 0 and missing > MIC_PAD_S * MIC_RATE else 0
+
+
+def audio_ahead(frames: int, samples: int) -> bool:
+  """The mic is so far ahead of the video (it fell behind) that new sound is dropped until it catches up."""
+  return samples - audio_target(frames) > MIC_AHEAD_S * MIC_RATE
 
 
 class Sender(threading.Thread):
@@ -281,8 +289,9 @@ def main() -> None:
     messaging.drain_sock_raw(audio_sock)
     bufs: dict = {}
     next_frame, next_want, next_status, started = time.monotonic(), 0.0, 0.0, time.monotonic()
-    t0: float | None = None
+    n = 0  # video frames sent: the stream's clock
     samples = 0
+    planes = None
     layout = FORWARD
     try:
       while not stop:
@@ -303,25 +312,29 @@ def main() -> None:
           usb_share.want()
           next_want = t + 1.0
         for m in messaging.drain_sock(audio_sock):
+          if n == 0 or audio_ahead(n, samples):
+            continue  # before the first frame, or the video fell behind: this sound would be out of sync
           pcm = np.frombuffer(bytes(m.rawAudioData.data), dtype=np.int16).copy()
           st.put(("a", pcm))
           samples += len(pcm)
-        if (pad := audio_behind(t0, samples, t)) > 0:
+        if (pad := audio_behind(n, samples)) > 0:
           st.put(("a", np.zeros(pad, np.int16)))
           samples += pad
         if t < next_frame:
           time.sleep(min(next_frame - t, 0.01))
           continue
-        next_frame = max(next_frame + 1 / FPS, t)
-        for i, c in cams.items():
-          if not c.is_connected() and not c.connect(False):
-            continue
-          b = c.recv(timeout_ms=0)
-          if b is not None:
-            bufs[i] = b
-        planes = composer.compose(layout, bufs, usb_share.fresh() if layout == GRID else [], time.time())  # noqa: TID251
-        st.put(("v", tuple(p.copy() for p in planes), t))  # copied: the composer draws the next one in the same arrays
-        t0 = t if t0 is None else t0
+        next_frame = next_frame + 1 / FPS if t - next_frame < 0.5 else t  # behind by over 0.5 s: don't race to catch up
+        if planes is None or n % SOURCE_EVERY == 0:
+          for i, c in cams.items():
+            if not c.is_connected() and not c.connect(False):
+              continue
+            b = c.recv(timeout_ms=0)
+            if b is not None:
+              bufs[i] = b
+          fresh = composer.compose(layout, bufs, usb_share.fresh() if layout == GRID else [], time.time())  # noqa: TID251
+          planes = tuple(p.copy() for p in fresh)  # copied: the composer draws the next one in the same arrays
+        st.put(("v", planes, n))  # every frame, at an exact FPS; between new pictures, the last one again
+        n += 1
         if st.frames > 0:
           tries = 0  # it's sending: a later drop starts the waits over
     except Exception as e:
