@@ -382,7 +382,9 @@ def test_restore_calibration(tmp_path, monkeypatch):
   assert said[-1] == ["Restore the last calibration? Say yes or no."]
   s.hear(["yes"], 2.0)
   assert said[-1] == ["Restoring calibration."]
-  for k in range(40):  # the background search
+  import time
+  for k in range(100):  # the background search (a thread: give it real time)
+    time.sleep(0.02)
     s.tick(2.1 + k * 0.05, stopped)
     if said[-1] != ["Restoring calibration."]:
       break

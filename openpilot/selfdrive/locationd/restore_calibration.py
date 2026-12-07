@@ -44,8 +44,10 @@ def _qlog(d: str) -> str | None:
   return None
 
 
-def find_last_calibration(root: str = REALDATA, reader=None, max_segments: int = MAX_SEGMENTS) -> Found | None:
-  """The newest drive segment's last finished calibration, or None."""
+def find_last_calibration(root: str = REALDATA, reader=None, max_segments: int = MAX_SEGMENTS,
+                          car: str | None = None) -> Found | None:
+  """The newest drive segment's last finished calibration, or None. car: only drives in that car (car_profiles.car_key);
+  a segment whose log doesn't say which car counts."""
   from openpilot.cereal import log
   if reader is None:
     from openpilot.tools.lib.logreader import LogReader as reader
@@ -54,14 +56,18 @@ def find_last_calibration(root: str = REALDATA, reader=None, max_segments: int =
     q = _qlog(d)
     if q is None:
       continue
-    last = None
+    last, seg_car = None, None
     try:
       for m in reader(q):
-        if m.which() == 'extrinsicsCalibration':
+        w = m.which()
+        if w == 'extrinsicsCalibration':
           last = m
+        elif car is not None and w == 'carParams' and seg_car is None:
+          from openpilot.selfdrive.locationd.car_profiles import car_key
+          seg_car = car_key(m.carParams.carVin, m.carParams.carFingerprint)
     except Exception:
       pass  # a cut-off log: use what was read
-    if last is None:
+    if last is None or (car is not None and seg_car is not None and seg_car != car):
       continue
     c = last.extrinsicsCalibration
     if c.calStatus != log.ExtrinsicsCalibration.Status.calibrated or c.validBlocks < MIN_BLOCKS:
@@ -76,7 +82,13 @@ def restore(params=None, root: str = REALDATA, cycle: bool = True, reader=None) 
   if params is None:
     from openpilot.common.params import Params
     params = Params()
-  found = find_last_calibration(root, reader=reader)
+  car = None
+  try:
+    from openpilot.selfdrive.locationd.car_profiles import Profiles
+    car = Profiles(params).active()  # the car the comma's in (car profiles): only its drives
+  except Exception:
+    pass
+  found = find_last_calibration(root, reader=reader, car=car)
   if found is not None:
     params.put("CalibrationParams", found.event_bytes)
     if cycle:

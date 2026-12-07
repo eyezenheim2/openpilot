@@ -297,6 +297,7 @@ values relearn by themselves.
   *"Stop first to restore calibration."*
 - It looks through the drives still on the comma, newest first, and takes the last calibration of the newest one that
   had finished (calibrated, 10+ blocks). The screen shows which (date, pitch, yaw).
+  Only drives in the **car you're in now** ([car profiles](../locationd/CAR_PROFILES.md)), never another car's.
 - Only right if the comma **hasn't been moved** since that drive. Moved or re-mounted: reset and let it relearn.
 - Over SSH: `cd /data/openpilot && python3 -m openpilot.selfdrive.locationd.restore_calibration`
 

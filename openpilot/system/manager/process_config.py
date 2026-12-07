@@ -192,6 +192,7 @@ procs = [
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", and_(only_onroad, not_home)),
   NativeProcess("_pandad", "openpilot/selfdrive/pandad", ["./pandad"], always_run, enabled=False),
   PythonProcess("calibrationd", "openpilot.selfdrive.locationd.calibrationd", and_(only_onroad, not_home)),
+  PythonProcess("car_profilesd", "openpilot.selfdrive.locationd.car_profiles", and_(only_onroad, not_home), enabled=not PC),  # per-car calibration
   PythonProcess("torqued", "openpilot.selfdrive.locationd.torqued", and_(only_onroad, not_home)),
   PythonProcess("controlsd", "openpilot.selfdrive.controls.controlsd", and_(and_(not_joystick, iscar), not_home)),
   PythonProcess("joystickd", "openpilot.tools.joystick.joystickd", or_(joystick, notcar)),
