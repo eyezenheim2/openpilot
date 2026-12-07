@@ -21,6 +21,7 @@ from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL
 from openpilot.selfdrive.ui.mici.onroad.stock.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.stock.cameraview import CameraView
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView as PlainCameraView
+from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraView
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -416,11 +417,15 @@ class AugmentedRoadView(CameraView):
         choice, VisionStreamType.VISION_STREAM_NARROW_ROAD)
       panes = ((stream, r, ""),)
     for stream, pane, label in panes:
-      view = self._smart_camera_views.get(stream)
+      key = "selfie" if selfie else stream  # selfie: the cabin preview's own view, so the face box lines up
+      view = self._smart_camera_views.get(key)
       if view is None:
-        view = self._smart_camera_views[stream] = PlainCameraView("camerad", stream)
+        view = PlainCameraView("camerad", stream) if key != "selfie" else CabinCameraView("camerad", stream)
         view._set_placeholder_color(rl.BLACK)
+        self._smart_camera_views[key] = view
       view.render(pane)
+      if selfie:
+        self._draw_face_box(pane)
       if label:
         lf = gui_app.font(FontWeight.BOLD)
         rl.draw_text_ex(lf, label, rl.Vector2(pane.x + 8, pane.y + pane.height - 24), 16, 0, rl.Color(255, 255, 255, 200))
@@ -441,6 +446,32 @@ class AugmentedRoadView(CameraView):
     rl.draw_circle(int(cx), int(cy), 10 + 4 * pulse, rl.Color(255, 40, 40, int(60 * pulse)))
     rl.draw_circle(int(cx), int(cy), 9, rl.Color(255, 40, 40, 255))
     rl.draw_text_ex(font, "REC " + elapsed, rl.Vector2(cx + 18, cy - size / 2), size, 0, rl.WHITE)
+
+  @staticmethod
+  def _draw_face_box(rect: rl.Rectangle) -> None:
+    """Selfie view: a green box on your face while the driver monitoring model sees it (you're in the shot), "no face"
+    when it doesn't. Placed as in the cabin camera preview (cabin_camera_dialog._draw_face_detection)."""
+    sm = ui_state.sm
+    if not sm.alive['driverStateV2']:
+      return  # the model is still starting
+    ds = sm['driverStateV2']
+    data = ds.rightDriverData if ds.wheelOnRightProb > 0.5 else ds.leftDriverData
+    font = gui_app.font(FontWeight.BOLD)
+    if data.faceProb < 0.5:
+      text = "no face"
+      w = measure_text_cached(font, text, 24, 0).x
+      rl.draw_text_ex(font, text, rl.Vector2(rect.x + (rect.width - w) / 2, rect.y + 14), 24, 0, rl.Color(200, 200, 200, 220))
+      return
+    face_x, face_y = data.facePosition
+    face_std = max(data.faceOrientationStd[0], data.faceOrientationStd[1])
+    alpha = 1.0 if face_std <= 0.15 else max(1.0 - (face_std - 0.15) * 3.5, 0.3)
+    tici_x = 1080.0 - 1714.0 * face_x
+    tici_y = -135.0 + (504.0 + abs(face_x) * 112.0) + (1205.0 - abs(face_x) * 724.0) * face_y
+    cx = rect.x + rect.width / 2 + (tici_x - 1080.0) * 1.25 * rect.width / 2160.0
+    cy = rect.y + rect.height / 2 + (tici_y - 540.0) * 1.25 * rect.height / 1080.0
+    size = 95
+    green = rl.Color(40, 230, 90, int(255 * alpha))
+    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(cx - size / 2, cy - size / 2, size, size), 0.2, 8, 4, green)
 
   def _draw_record_button(self, recording: bool, now: float) -> None:
     """A camera app's record button: a white ring with a red dot, a red square while recording."""

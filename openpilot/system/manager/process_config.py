@@ -64,6 +64,11 @@ def not_home(started: bool, params: Params, CP: car.CarParams) -> bool:
   # Only the cameras, the screen, the car interface and the voice assistant (and, in smart camera mode, recording) run
   return not params.get_bool("HomeOnroadActive")
 
+def home_selfie(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # at home on the selfie view: the driver monitoring model runs, for the face box (the "in shot" green box)
+  return params.get_bool("HomeOnroadActive") and (params.get_bool("SelfieCam") or
+                                                  params.get("SmartCameraView", return_default=True) == 2)
+
 def home(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HomeOnroadActive")
 
@@ -168,7 +173,7 @@ procs = [
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(and_(only_onroad, is_stock_model), not_home)),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
-  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", and_(driverview, not_home), enabled=(WEBCAM or not PC)),
+  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", and_(driverview, or_(not_home, home_selfie)), enabled=(WEBCAM or not PC)),
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
   PythonProcess("connect_overlayd", "openpilot.selfdrive.dashcam.connect_overlay", always_run, enabled=not PC),  # the overlay on connect's video

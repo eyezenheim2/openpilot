@@ -63,6 +63,10 @@ In the selfie view, a camera-app record button sits in the bottom right:
 - **Tap it again** to stop.
 - **Tap anywhere else** to change camera. That also stops the recording, so it never keeps recording a view you've left.
 
+**Green box = you're in the shot.** In the selfie view, a green box sits on your face whenever the comma sees it (the
+driver monitoring model, the same one that watches you while driving, runs in the selfie view only). No face in view:
+*"no face"* at the top. It takes a few seconds to start after switching to selfie.
+
 When it stops, the video and the sound are put together into **one MP4** in:
 
 ```
@@ -101,7 +105,8 @@ openpilot's alerts ("sunnypilot Unavailable") are hidden, since that's on purpos
 It works on a power bank, not just a wall charger. At home only what's needed runs:
 
 - **On:** the cameras, the screen, the car interface, the voice assistant, and the recorder only when recording.
-- **Off:** the driving model, driver monitoring, controls, planning, localization, radar.
+- **Off:** the driving model, controls, planning, localization, radar, and driver monitoring (except in the selfie
+  view, for the face box).
 - The fan runs only as the temperature needs, and the screen is never brighter than the home screen.
 
 Use a **USB-C PD power bank of 18 W or more**. A small 5 V / 2 A one may not keep up and the comma can reboot.
