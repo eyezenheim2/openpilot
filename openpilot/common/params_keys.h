@@ -352,6 +352,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotCamPorts", {PERSISTENT | BACKUP, STRING}},  // {"left": "3-1.2", ...}: which USB port is which camera (blindspot/cameras.py)
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
     {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},
+    {"GoLive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // go_live.py: streaming to YouTube (not on a drive); off after a reboot
+    {"GoLiveLayout", {PERSISTENT | BACKUP, INT, "0"}},  // go_live.py: 0 forward (road + you), 1 grid, 2 selfie
+    {"YouTubeStreamKey", {PERSISTENT | DONT_LOG, STRING}},  // go_live.py: YouTube Studio's stream key
     {"BlindspotCamSentry", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // sentry mode: keep recording in park and after the car turns off; off again after a reboot
     {"BlindspotSmall", {PERSISTENT | BACKUP, BOOL, "1"}},  // small 480p copies every 5 min, uploaded whenever online (blindspot/small.py)
     {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "1"}},

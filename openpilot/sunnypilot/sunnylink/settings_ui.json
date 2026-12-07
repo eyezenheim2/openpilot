@@ -2223,6 +2223,32 @@
               ]
             },
             {
+              "key": "GoLive",
+              "widget": "toggle",
+              "title": "Go Live on YouTube",
+              "description": "Streams the comma's cameras and mic straight to your YouTube channel, for walking around or parked, with the comma unplugged from the car (on a power bank, on your phone's hotspot). Never on a drive. Needs your stream key (YouTube Studio > Go live > Stream), set once over SSH. About 2.5 Mbps (around 1.1 GB an hour of data). The screen's red light shows LIVE. Turns itself off when the comma reboots. Or say \"Hey comma, go live\" / \"stop live\"."
+            },
+            {
+              "key": "GoLiveLayout",
+              "widget": "multiple_button",
+              "title": "Live Picture",
+              "description": "Forward: the road camera, you in the corner. Grid: every camera side by side, the USB ones too. Selfie: just you. Or say \"Hey comma, forward view / grid view / selfie view\".",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "Forward"
+                },
+                {
+                  "value": 1,
+                  "label": "Grid"
+                },
+                {
+                  "value": 2,
+                  "label": "Selfie"
+                }
+              ]
+            },
+            {
               "key": "BlindspotCamFollow",
               "widget": "multiple_button",
               "title": "Camera Follows",

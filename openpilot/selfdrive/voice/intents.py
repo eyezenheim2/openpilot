@@ -43,6 +43,7 @@ VOCABULARY = sorted({
   "reset", "calibration", "calibrate", "recalibrate", "send", "upload", "google", "drive", "all",
   "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
   "straight", "ahead", "speaker", "doing", "how's", "hows", "sentry",
+  "live", "stream", "streaming", "youtube", "grid", "selfie", "forward", "view",
 } | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | MIC_LEVEL | MORE | LESS | set(NUMBER_WORDS)
   | set(TIMER_UNITS))
 
@@ -183,6 +184,18 @@ def parse(tokens: list[str]) -> Command | None:
       return Command("timer_status")
     d = parse_duration(t)
     return Command("timer_set", d) if d else None
+
+  # going live on YouTube (GoLive, go_live.py): "go live", "stop live", "end the stream"; its picture: "grid view",
+  # "selfie view", "forward view"
+  if w & {"live", "stream", "streaming", "youtube"}:
+    return Command("golive_off") if (w & OFF or "end" in w) else Command("golive_on")
+  if "view" in w or "grid" in w:
+    if "grid" in w:
+      return Command("golive_layout", 1)
+    if "selfie" in w:
+      return Command("golive_layout", 2)
+    if "forward" in w:
+      return Command("golive_layout", 0)
 
   # sentry mode (BlindspotCamSentry): "sentry mode", "sentry mode off", "is sentry on" (before "record")
   if "sentry" in w:
