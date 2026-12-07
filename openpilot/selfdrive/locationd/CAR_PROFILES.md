@@ -20,11 +20,31 @@ learned steering values (steer ratio, torque, steering delay) are thrown away wh
 5. **While you drive:** the car's values are saved every minute, and at the end of the drive.
 6. **Up to 3 cars.** A 4th replaces the one you drove least recently.
 
-What's kept per car: the camera calibration, the learned steer ratio / stiffness / angle offset, the learned torque
+What's kept per car (on the comma in `/data/car_profiles/`, plus copies that survive a reset, below): the camera
+calibration, the learned steer ratio / stiffness / angle offset, the learned torque
 values and the steering delay.
 
 The switch only happens while **stopped and disengaged**. If the comma starts while you're already moving (say it
 rebooted mid-drive), it waits for the next drive.
+
+## After a reset (reflash, reinstall)
+
+A reset erases `/data`, so the cars are also kept **off it**, updated every time a car's values are saved:
+
+| Copy | Survives a reset | You do |
+|---|---|---|
+| **SD card**: `car_profiles.bin` on the card | Yes: a reset doesn't touch the card | Nothing: it's automatic while the card is in |
+| **sunnylink backup**: the `CarProfiles` setting | Yes: it's in your sunnylink backup | Make a backup in sunnylink now and then; after a reset, **restore** it |
+
+After the reset, the **first drive** finds `/data/car_profiles` empty and puts every car back, from the SD card or
+else from the sunnylink-restored setting. Then the car you're in gets its own calibration (a few-second restart, stopped
+and disengaged) and you're calibrated right away.
+
+Check the copies:
+
+```
+ls -l /mnt/external_realdata/car_profiles.bin; wc -c /data/params/d/CarProfiles
+```
 
 ## See your cars
 

@@ -16,10 +16,18 @@ This saves them per car and switches them when the car changes:
   - up to MAX_CARS cars, the one driven least recently dropped for a new one
 
 /data/car_profiles/<car>/<param>.bin + info.json (name, VIN, when). Off at home (HomeOnroadActive): no car there.
+
+A reset (reflash, reinstall) erases /data, so after each save every car is also packed (pack(), zlib JSON) into:
+  - the CarProfiles setting, marked BACKUP: sunnylink's backup keeps it, and restoring that backup brings it back
+  - /mnt/external_realdata/car_profiles.bin when the SD card is in (a reset doesn't touch the card)
+With /data/car_profiles empty, the drive's start puts them back (recover(): the SD card first, else the setting) and
+then this car's values go in as on any car change.
   python3 -m openpilot.selfdrive.locationd.car_profiles list
 """
+import base64
 import json
 import shutil
+import zlib
 import signal
 import time
 from pathlib import Path
@@ -28,6 +36,9 @@ PROFILE_DIR = Path('/data/car_profiles')
 ACTIVE = 'active'  # the car whose values are in params now
 CAR_KEYS = ("CalibrationParams", "LiveParametersV2", "LiveTorqueParameters", "LiveDelay", "CarParamsPrevRoute")
 MAX_CARS = 3
+BUNDLE_PARAM = "CarProfiles"  # every car, packed: sunnylink backs it up
+SD_BUNDLE = Path('/mnt/external_realdata/car_profiles.bin')  # every car, packed, on the SD card
+RESTORED = "_restored"  # active after recover(): the values in params aren't any car's (the reset cleared them)
 SAVE_S = 60.0
 SETTLE_S = 5.0  # wait at most this long for "stopped and disengaged" before switching
 STANDSTILL_V = 0.5  # m/s
@@ -68,7 +79,7 @@ class Profiles:
     """Saved cars, most recently driven first."""
     out = []
     try:
-      dirs = [d for d in self.root.iterdir() if d.is_dir()]
+      dirs = [d for d in self.root.iterdir() if d.is_dir() and not d.name.endswith(('.new', '.old'))]
     except OSError:
       return out
     for d in dirs:
@@ -81,6 +92,58 @@ class Profiles:
       info['has'] = sorted(p.stem for p in d.glob('*.bin'))
       out.append(info)
     return sorted(out, key=lambda i: i.get('driven', 0), reverse=True)
+
+  def pack(self) -> bytes:
+    """Every car (and which is active), as one small blob."""
+    cars = {}
+    for info in self.cars():
+      d = self.root / info['key']
+      cars[info['key']] = {'info': {k: info[k] for k in ('label', 'vin', 'driven') if k in info},
+                           'files': {f.stem: base64.b64encode(f.read_bytes()).decode() for f in d.glob('*.bin')}}
+    return zlib.compress(json.dumps({'v': 1, 'active': self.active(), 'cars': cars}).encode(), 9)
+
+  def unpack(self, blob: bytes) -> int:
+    """Puts back the cars from pack(). Returns how many."""
+    data = json.loads(zlib.decompress(blob))
+    n = 0
+    for key, car in data.get('cars', {}).items():
+      if not key or '/' in key or key.startswith('.'):
+        continue
+      d = self.root / key
+      d.mkdir(parents=True, exist_ok=True)
+      for name, b64 in car.get('files', {}).items():
+        if name in CAR_KEYS:
+          (d / f"{name}.bin").write_bytes(base64.b64decode(b64))
+      (d / 'info.json').write_text(json.dumps(car.get('info', {})))
+      n += 1
+    return n
+
+  def export(self, sd_path: Path = SD_BUNDLE) -> None:
+    """The packed cars into the backed-up setting, and onto the SD card when it's in."""
+    blob = self.pack()
+    self.params.put(BUNDLE_PARAM, blob)
+    try:
+      if sd_path.parent.is_mount():
+        tmp = sd_path.with_suffix('.tmp')
+        tmp.write_bytes(blob)
+        tmp.replace(sd_path)
+    except OSError:
+      pass
+
+  def recover(self, sd_path: Path = SD_BUNDLE) -> str | None:
+    """After a reset (no cars in /data/car_profiles): the cars back from the SD card, else from the setting (sunnylink's
+    restore). Returns where from, or None (nothing to recover, or not needed)."""
+    if self.cars():
+      return None
+    for where, read in (("sd card", lambda: sd_path.read_bytes()), ("sunnylink backup", lambda: self.params.get(BUNDLE_PARAM))):
+      try:
+        blob = read()
+        if blob and self.unpack(blob if isinstance(blob, bytes) else str(blob).encode('latin1')):
+          self._set_active(RESTORED)  # the values in params now are nobody's: the next switch puts this car's in
+          return where
+      except (OSError, ValueError, zlib.error):
+        continue
+    return None
 
   def save(self, key: str, label: str, vin: str = "") -> int:
     """The current values in params into this car's profile (written beside, then swapped in). Returns how many."""
@@ -102,6 +165,10 @@ class Profiles:
     tmp.rename(d)
     shutil.rmtree(old, ignore_errors=True)
     self._prune(keep=key)
+    try:
+      self.export()
+    except Exception:
+      pass  # the backup copies are extras: the save itself is done
     return n
 
   def load(self, key: str) -> int:
@@ -161,6 +228,8 @@ def main() -> None:
     return
   key, label, vin = car_key(CP.carVin, CP.carFingerprint), car_label(CP.carVin, CP.carFingerprint), CP.carVin
   profiles = Profiles(params)
+  if (src := profiles.recover()) is not None:
+    cloudlog.event("car_profiles: recovered after a reset", source=src, cars=len(profiles.cars()))
 
   if profiles.active() != key:
     sm = messaging.SubMaster(['carState', 'selfdriveState'])
