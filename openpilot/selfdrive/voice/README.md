@@ -101,6 +101,34 @@ All start with **"Hey comma, …"** (or your own trigger words).
 | match Fairy Tale on / off | Stop reference matching | "Matching Fairy Tale." / "Own stops." |
 | green light alert on / off | Green light alert | "Green light alerts on." / "…off." |
 | lead car alert on / off | Lead car departure alert | "Lead car alerts on." / "…off." |
+| set speed to forty five · set speed 45 · cruise sixty | Sets openpilot's set speed (see [Set speed](#-set-speed-engaged-only)) | "Set speed 45." |
+| set speed · what's my set speed | Tells you | "Set speed 45." |
+
+### 👋 Good morning, weather and status
+
+| Say | Does | It says |
+|---|---|---|
+| good morning · good afternoon · good evening · hello | Greets you by name (the narrator's *Your Name* setting), with a greeting for the time of day, one of its own lines and the weather | "Eyezenheim, good morning. Ready when you are. Great day for a drive. Currently 58 degrees and sunny." |
+| weather today · what's the weather · forecast | The weather now, then today's high and low (fetched if there's none saved for this hour) | "Currently 58 degrees and sunny. Today, a high of 64 and a low of 49." |
+| car status · how's the car doing | Engaged or not, the set speed, the 12 V battery, doors and seatbelt, the comma's temperature | "openpilot is engaged. Set speed 45. Battery 12 point 4 volts. Doors closed. The comma is 54 degrees Celsius." |
+| comma four temperature | The comma's temperature (its hottest sensor) | "The comma is 54 degrees Celsius." |
+| chestnut temperature | The chestnut's GPU temperature (power, GPU load and fan on screen) | "The chestnut is 61 degrees Celsius." / "The chestnut isn't connected." |
+| temperature | Both | |
+| sd card storage · storage · how much space | The dashcam's SD card: how full, and how much is free (no card: the comma's own free space) | "SD card 25 percent full. 96 gigabytes free." |
+
+Device temperatures are always in Celsius. The weather follows your unit setting (°F, or °C with metric on). A number
+over 160 (like a 192 GB free card) is shown on screen but not said.
+
+### 📷 The OBSBOT camera
+
+| Say | Does | It says |
+|---|---|---|
+| pan to the left · pan left | Turns the gimbal camera 15° left | "Panning left." |
+| pan to the right · pan right | Turns it 15° right | "Panning right." |
+| pan center · pan straight ahead · pan back | Points it straight ahead | "Camera centered." |
+
+It moves the camera the dashcam is recording with (the same as `python -m openpilot.selfdrive.dashcam.ptz left`).
+No camera that can pan, or the dashcam not recording: *"The camera can't pan right now."*
 
 ### ⏱️ Timer
 
@@ -160,6 +188,11 @@ While recording, a big pulsing red **REC 2:15** shows at the top of the driving 
 | show the battery · hide the battery | Battery icon on screen | "Battery shown." / "Battery hidden." |
 | quiet · be quiet | Turns the narrator off | "Going quiet." |
 | talk to me · I'm back | Turns the narrator back on | "I'm back." |
+| speaker volume up · louder · volume up | Its voice 10% louder (up to 100%) | "Volume 90 percent." |
+| speaker volume down · softer · volume down | 10% softer (down to 10%) | "Volume 70 percent." |
+| volume | Tells you | "Volume 80 percent." |
+
+Volume is the narrator's own level (the narrator volume setting). openpilot's alerts aren't changed by it.
 
 ---
 
@@ -176,6 +209,8 @@ mount is different; you find your own spot.
 |---|---|
 | move left · a bit left · scoot left | **+0.01** (left) |
 | move right · a bit right · scoot right | **−0.01** (right) |
+| camera offset up | **+0.01** (left) |
+| camera offset down | **−0.01** (right) |
 | what's the offset? · where am I | Tells you the current value, no change |
 
 **Every change needs your hands on the wheel:**
@@ -210,6 +245,21 @@ Only one step at a time: asking again while one is pending or settling gets *"On
 The final value shows on the driving screen for a few seconds after every change (for example **CAMERA OFFSET +0.03**
 or **FIXED STEER RATIO ON 16.1**).
 
+### 🚦 Set speed (engaged only)
+
+| Say | Does |
+|---|---|
+| set speed to forty five · set speed 45 | Sets openpilot's set speed to 45 (mph, or km/h with metric on) |
+
+- **openpilot's own cruise only**, with openpilot engaged. It's set exactly as if you'd pressed the cruise buttons up or
+  down to it, so openpilot speeds up or slows down to it the same smooth way. Disengaged: *"Engage openpilot first."*
+  With the car's stock cruise: *"Set speed works with openpilot's own cruise only."*
+- **20 to 90 mph** (30 to 145 km/h). Anything else: *"95 isn't in range. From 20 to 90."*
+- **A big jump up is asked first:** more than 15 over the current set speed and it says *"Did you say 70? Say yes or
+  no."* Only "yes" sets it.
+- It only says *"Set speed 45."* once the car shows it. If it didn't take: *"Couldn't change the set speed."*
+- The cruise buttons work as always and win over it.
+
 ### 🎯 Reset calibration (stopped and disengaged only)
 
 The same reset as **Settings → Device → Reset Calibration**: it clears the learned camera calibration (and the learned
@@ -241,7 +291,7 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 - Narrator voice by voice ("Hey comma, voice B")
 - "Hey comma, how's the drive?" (speed limit, model, temperature)
 - Debug info and camera view commands
-- Volume ("louder / softer"), planted steering on/off, and "save that" to bookmark a dashcam clip
+- Planted steering on/off, and "save that" to bookmark a dashcam clip
 
 ## Troubleshooting
 
@@ -250,7 +300,7 @@ torque, vehicle and steering-delay values) and restarts openpilot's driving proc
 | Chip says **comma: setup** | Run the setup steps, then `voiced check`, then reboot. |
 | Chip says **plug in the mic** | Check the USB-C mic; with a hub, use a powered one. |
 | It hears the trigger words but not the command | Speak a little slower, keep it short, and say the keywords from the tables. |
-| It answers with only a chime | Run `make_clips` once while online. |
+| It answers with only a chime | Run `make_clips` once while online (again after an update that adds commands). |
 | The chip shows *Hey Comma*, not your trigger words | A word isn't in the speech model's dictionary, or it's too short: pick other words. |
 | Camera offset always "No change" | Give the wheel a light turning push during the 5-second countdown, not just a resting grip. |
 

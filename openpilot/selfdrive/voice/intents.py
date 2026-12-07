@@ -16,9 +16,14 @@ NUMBER_WORDS = {
   "zero": 0, "oh": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
   "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
   "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
-  "ninety": 90, "hundred": 100,
+  "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
 }
-TENS = {20, 30, 40, 50, 60, 90}
+TENS = {20, 30, 40, 50, 60, 70, 80, 90}
+GREET = {"morning", "afternoon", "evening", "hello"}
+TEMPERATURE = {"temperature", "temperatures", "temp", "hot", "heat"}
+STORAGE = {"storage", "card", "space"}
+VOLUME = {"volume", "louder", "softer", "quieter"}
+SPEED = {"speed", "cruise"}
 TIMER_UNITS = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "hour": 3600, "hours": 3600}
 
 # every word the assistant listens for (the recognizer's grammar); anything else is heard as unknown
@@ -33,7 +38,9 @@ VOCABULARY = sorted({
   "timer", "for", "an", "half", "cancel", "how", "much", "time", "remaining", "and",
   "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
   "reset", "calibration", "calibrate", "recalibrate", "send", "upload", "google", "drive", "all",
-} | ON | OFF | MIC | set(NUMBER_WORDS) | set(TIMER_UNITS))
+  "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
+  "straight", "ahead", "speaker", "doing", "how's", "hows",
+} | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | set(NUMBER_WORDS) | set(TIMER_UNITS))
 
 
 @dataclass(frozen=True)
@@ -103,6 +110,44 @@ def parse(tokens: list[str]) -> Command | None:
   w = set(t)
   sw = _switch(w)
 
+  # greetings: "good morning", "good evening", "hello"
+  if w & GREET or ("good" in w and "night" in w):
+    return Command("greet")
+
+  # the weather: "weather today", "what's the weather", "forecast"
+  if w & {"weather", "forecast"}:
+    return Command("weather")
+
+  # temperatures: "chestnut temperature", "comma four temperature" ("temperature" alone: both)
+  if w & TEMPERATURE:
+    if "chestnut" in w and not w & {"comma", "four", "device"}:
+      return Command("temp_chestnut")
+    if w & {"comma", "four", "device"} and "chestnut" not in w:
+      return Command("temp_comma")
+    return Command("temp_all")
+
+  # the dashcam's storage: "sd card storage", "how much space is left"
+  if w & STORAGE and "timer" not in w:
+    return Command("storage")
+
+  # the gimbal camera (OBSBOT): "pan to the left", "pan right", "pan center"
+  if "pan" in w:
+    if w & {"center", "straight", "ahead", "back"} or ("left" in w and "right" in w):
+      return Command("pan_center")
+    if "left" in w:
+      return Command("pan_left")
+    if "right" in w:
+      return Command("pan_right")
+    return None
+
+  # the speaker: "speaker volume up", "louder", "volume down"
+  if w & VOLUME:
+    if w & {"louder", "up"} and not w & {"softer", "quieter", "down"}:
+      return Command("volume_up")
+    if w & {"softer", "quieter", "down"} and not w & {"louder", "up"}:
+      return Command("volume_down")
+    return Command("volume_status")
+
   # calibration: "reset calibration", "recalibrate" (the assistant asks yes or no first)
   if "recalibrate" in w or (w & {"calibration", "calibrate"} and w & {"reset", "redo"}):
     return Command("calib_reset")
@@ -167,6 +212,10 @@ def parse(tokens: list[str]) -> Command | None:
   # camera offset: one 0.01 step a command (no "center"); the offset said without left / right ("show camera offset",
   # "what's the offset", "camera offset") is its status
   if "offset" in w and not (w & {"left", "right"}):
+    if "up" in w and "down" not in w:  # "camera offset up": +0.01, as "move left"
+      return Command("offset_left")
+    if "down" in w and "up" not in w:  # "camera offset down": -0.01, as "move right"
+      return Command("offset_right")
     return Command("offset_status")
   if "where" in w and "am" in w:
     return Command("offset_status")
@@ -174,6 +223,17 @@ def parse(tokens: list[str]) -> Command | None:
     if "left" in w and "right" in w:
       return None
     return Command("offset_left") if "left" in w else Command("offset_right")
+
+  # the car: "car status", "how's the car doing"
+  if "car" in w and (w & {"status", "doing", "how's", "hows"} or w == {"car"}):
+    return Command("car_status")
+
+  # the set speed: "set speed to forty five", "cruise sixty", "what's my set speed" (openpilot's own cruise only)
+  if w & SPEED:
+    n = parse_number(t)
+    if n is not None:
+      return Command("speed_set", float(round(n)))
+    return Command("speed_status")
 
   # driving
   if "experimental" in w:

@@ -50,7 +50,7 @@ def test_steer_ratio_numbers(text, value):
 
 
 def test_nonsense_or_conflicts_give_nothing():
-  assert p("the weather is nice") is None
+  assert p("the banana is nice") is None
   assert p("mic on off") is None  # both: ask again
   assert p("move left right") is None
   assert p("") is None

@@ -12,12 +12,21 @@ Setup once on the comma (online): pip install vosk, and the small English model 
 (see VOICE_DESIGN.md, "Setup").
 """
 import json
+import random
+import shutil
+import threading
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from openpilot.selfdrive.voice.cabin import CabinRecorder, clean_old
 from openpilot.selfdrive.voice.memo import MemoRecorder
 from openpilot.selfdrive.voice.memo_upload import MemoUploader
+from openpilot.selfdrive.voice import set_speed
+from openpilot.selfdrive.ui.narration_text import (GREETINGS, NUMBERS, greeting_caption, greeting_choices, name_clip, resolve_name,
+                                                   weather_condition, weather_parts)
+from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
 from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, VOCABULARY, WAKE_PARAM, Command, after_wake, parse, wake_words, yes_no
 
 STATE_FILE = Path('/dev/shm/voice.json')
@@ -44,6 +53,18 @@ CALIB_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2",
 CHIME = "[chime]"
 WARNING = "California and some other states require everyone in the car to agree to be recorded. Tell your passengers."
 REFERENCE_CFG = Path('/data/stop_ref/reference.json')
+LOCAL_TZ = ZoneInfo("America/Los_Angeles")  # as the narrator's greeting and the HUD clock
+WEATHER_WAIT_S = 8.0  # s she waits for a fresh forecast before giving up
+VOLUME_PARAM, VOLUME_STEP, VOLUME_MIN, VOLUME_MAX = "DriveNarrationVolume", 10, 10, 100  # her voice, %
+SPEED_RANGE = {False: (20, 90), True: (30, 145)}  # mph / km/h she can set (openpilot's own cruise)
+SPEED_CONFIRM_JUMP = 15  # a set speed this much over the current one is asked back first
+SPEED_WAIT_S = 2.0  # s to see the new set speed on the car before saying it didn't take
+MPH = 1.609344  # km/h
+PAN = {"pan_left": ("left", "Panning left."), "pan_right": ("right", "Panning right."),
+       "pan_center": ("center", "Camera centered.")}
+# said after "good morning" etc., one at random, after the narrator's own greeting
+GREET_EXTRAS = ["Hope you slept well.", "What can I do for you?", "Great day for a drive.", "I'm all ears.",
+                "Let's make it a smooth one.", "Coffee first, then the road.", "Good to see you.", "At your service."]
 
 TOGGLES = {  # command -> (param, value, caption)
   "stop_line_on": ("StopLineAssist", True, "Stop line assist on"), "stop_line_off": ("StopLineAssist", False, "Stop line assist off"),
@@ -116,8 +137,67 @@ LINES = [
   "Sending your memo to Google Drive.", "Sending your memos to Google Drive.", "Memo sent to Google Drive.",
   "Memos sent to Google Drive.", "Couldn't send it. Check the internet.", "Google Drive isn't set up.",
   "Already sending.", "All your memos are already sent.",
-]
+  # weather, temperatures, storage, the camera, the speaker, the car, the set speed
+  "Today, a high of", "and a low of", "Checking the weather.", "No weather yet. It needs the internet.",
+  "Couldn't get the weather.", "The comma is", "The chestnut is", "degrees Celsius.", "The chestnut isn't connected.",
+  "No temperature yet.", "SD card", "percent full.", "gigabytes free.", "No SD card.", "The comma has",
+  "The SD card isn't ready yet.", "Panning left.", "Panning right.", "Camera centered.",
+  "The camera can't pan right now.", "Volume", "percent.", "That's as loud as it goes.", "That's as quiet as it goes.",
+  "openpilot is engaged.", "openpilot is off.", "Set speed", "Battery", "volts.", "A door is open.",
+  "Seatbelt unbuckled.", "Doors closed.", "Engage openpilot first.", "Set speed works with openpilot's own cruise only.",
+  "Couldn't change the set speed.", "No set speed yet.",
+] + GREET_EXTRAS
 MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/voice/memos (soundd, audio_routing)
+
+
+def num_parts(n: int) -> list[str] | None:
+  """A whole number as the narrator's clips: 0 -> "zero", 1-160 -> its own clip; None past those."""
+  n = int(round(n))
+  return ["zero"] if n == 0 else [str(n)] if n in NUMBERS else None
+
+
+def decimal_parts(v: float) -> list[str] | None:
+  """12.4 -> "12", "point", "4" (one decimal); None when the whole part has no clip."""
+  whole, dec = f"{v:.1f}".split(".")
+  head = num_parts(int(whole))
+  return None if head is None else head + ["point", "zero" if dec == "0" else dec]
+
+
+def today_range(cache, now: float, metric: bool, tz=LOCAL_TZ) -> tuple[int, int] | None:
+  """Today's high and low (local day) from the saved forecast, in the unit asked for; None without one."""
+  try:
+    day = datetime.fromtimestamp(now, tz).date()
+    temps = [c for ts, c in zip(cache["time"], cache["temp"], strict=False)
+             if c is not None and datetime.fromtimestamp(ts, tz).date() == day]
+  except (KeyError, TypeError, ValueError, OSError):
+    return None
+  if not temps:
+    return None
+  conv = (lambda c: c) if metric else (lambda c: c * 9 / 5 + 32)
+  return round(conv(max(temps))), round(conv(min(temps)))
+
+
+def local_now(tz=LOCAL_TZ) -> datetime | None:
+  """The time of day here, or None while the comma's clock isn't set yet (before GPS or internet time)."""
+  t = datetime.now(tz)
+  return t if t.year >= 2025 else None
+
+
+def storage_info() -> dict:
+  """The dashcam's card (a USB SD card reader on the hub) and the comma's own space, in bytes."""
+  from openpilot.selfdrive.dashcam import storage
+  info = {"card": bool(storage.usb_disks()), "mounted": storage.is_mounted(storage.MOUNT_POINT)}
+  for key, path in (("card_du", storage.MOUNT_POINT if info["mounted"] else None), ("data_du", Path('/data'))):
+    try:
+      info[key] = shutil.disk_usage(path) if path is not None else None
+    except OSError:
+      info[key] = None
+  return info
+
+
+def _ptz(action: str) -> dict:
+  from openpilot.selfdrive.dashcam import ptz
+  return ptz.send(action)
 
 
 def duration_parts(sec: float, suffix: str = ".") -> list[str]:
@@ -146,7 +226,8 @@ class Voice:
   """What the assistant does with what she hears; no audio or messaging here (testable)."""
   def __init__(self, params, say=lambda parts: None, cabin: CabinRecorder | None = None, warned_file: Path = WARNED_FILE,
                reference_cfg: Path = REFERENCE_CFG, memo: MemoRecorder | None = None,
-               uploader: MemoUploader | None = None):
+               uploader: MemoUploader | None = None, weather=None, storage=storage_info, ptz_send=_ptz,
+               speed_request=set_speed.request, now=local_now, rng: random.Random | None = None):
     self.params = params
     self.say = say  # narrator line: a list of clip texts ([CHIME] first); unavailable clips fall back to the chime
     self.cabin = cabin or CabinRecorder()
@@ -166,6 +247,16 @@ class Voice:
     self.wake_ok = True  # False: the ones typed in Settings aren't in the model's dictionary, so "hey comma" is used
     self.car = {"v_ego": 0.0, "steering_pressed": False, "learned_ratio": 0.0, "engaged": True}
     self.calib_reset_at: float | None = None  # the reset, a moment after she says so
+    self.weather = weather or WeatherFetcher(load=lambda: params.get(CACHE_PARAM), save=lambda c: params.put(CACHE_PARAM, c))
+    self.weather_wait: float | None = None  # a fresh forecast on its way: she answers when it's here
+    self.storage = storage
+    self.ptz_send = ptz_send
+    self.pan_thread: threading.Thread | None = None
+    self.pan_result: tuple[str, dict] | None = None
+    self.speed_request = speed_request
+    self.speed_wait: tuple[float, int, float] | None = None  # (km/h asked, as said, give up at)
+    self.now = now
+    self.rng = rng or random.Random()
 
   # ---------------------------------------------------------------- hearing
   def hear(self, words: list[str], t: float, min_conf: float = 1.0) -> Command | None:
@@ -174,8 +265,8 @@ class Voice:
       ans = yes_no(words)
       if ans is not None:
         cmd, self.confirm = self.confirm[0], None
-        if ans:
-          return self.do(Command(cmd.name, cmd.value), t)
+        if ans:  # a set speed said yes to isn't asked about again
+          return self.do(Command("speed_set_ok" if cmd.name == "speed_set" else cmd.name, cmd.value), t)
         self._reply("Okay, no change", None, t)
         return None
     rest = after_wake(words, self.wake)
@@ -194,7 +285,8 @@ class Voice:
       return None
     if cmd.value is not None and min_conf < UNSURE_CONF:
       self.confirm = (cmd, t + CONFIRM_S)
-      self._reply(f"Did you say {cmd.value:.1f}? Say yes or no", ["Did you say"] + ratio_parts(cmd.value) + ["Say yes or no."], t)
+      shown = f"{cmd.value:.0f}" if cmd.name == "speed_set" else f"{cmd.value:.1f}"
+      self._reply(f"Did you say {shown}? Say yes or no", ["Did you say"] + ratio_parts(cmd.value) + ["Say yes or no."], t)
       return cmd
     return self.do(cmd, t)
 
@@ -252,7 +344,230 @@ class Voice:
       self._memo(cmd, t)
     elif n.startswith("calib_"):
       self._calibration(cmd, t)
+    elif n == "greet":
+      self._greet(t)
+    elif n == "weather":
+      self._weather(t)
+    elif n.startswith("temp_"):
+      self._temps(n, t)
+    elif n == "storage":
+      self._storage(t)
+    elif n in PAN:
+      self._pan(n, t)
+    elif n.startswith("volume_"):
+      self._volume(n, t)
+    elif n == "car_status":
+      self._car_status(t)
+    elif n.startswith("speed_"):
+      self._speed(cmd, t)
     return cmd
+
+  # ---------------------------------------------------------------- good morning
+  def _greet(self, t: float) -> None:
+    """The narrator's greeting for the time of day, with the name she knows, a line of her own, and the weather."""
+    p = self.params
+    name = resolve_name(int(p.get("DriveNarrationNameId", return_default=True) or 0), p.get("DriveNarrationName") or "")
+    now = self.now()
+    greeting = self.rng.choice(greeting_choices(now.hour) if now is not None else GREETINGS["any"])
+    extra = self.rng.choice(GREET_EXTRAS)
+    spoken_name = name_clip(name) if name else None
+    parts = ([spoken_name] if spoken_name else []) + [greeting, extra]
+    w = self.weather.result(p.get_bool("IsMetric"))
+    if w is not None:
+      parts += weather_parts(w.temp, w.code, w.is_day, w.rain_chance)
+    first, who = greeting_caption(greeting, name)
+    self._reply(f"{first}, {who}" if who else first, parts, t)
+
+  # ---------------------------------------------------------------- the weather
+  def _weather(self, t: float) -> None:
+    metric = self.params.get_bool("IsMetric")
+    if self._say_weather(metric, t):
+      return
+    self.weather.start(position_from_param(self.params.get("LastGPSPositionFused")))  # none saved for now: fetch one
+    if self.weather.busy:
+      self.weather_wait = t + WEATHER_WAIT_S
+      self._reply("Checking the weather", None, t)
+    else:
+      self._reply("No weather yet. It needs the internet", None, t)
+
+  def _say_weather(self, metric: bool, t: float) -> bool:
+    w = self.weather.result(metric)
+    if w is None:
+      return False
+    unit = "C" if metric else "F"
+    parts = weather_parts(w.temp, w.code, w.is_day, w.rain_chance)
+    cond = (weather_condition(w.code, w.is_day) or "").replace("degrees and ", "").replace("degrees with ", "").rstrip(".")
+    text = f"{round(w.temp)}°{unit}" + (f" and {cond}" if cond else "")
+    cache = getattr(self.weather, "_cache", None)
+    hl = today_range(cache, time.time(), metric) if cache else None  # noqa: TID251  forecast hours are wall clock
+    if hl is not None:
+      text += f" · High {hl[0]}° · Low {hl[1]}°"
+      hi, lo = num_parts(hl[0]), num_parts(hl[1])
+      if hi and lo:
+        parts += ["Today, a high of"] + hi + ["and a low of"] + lo
+    self._reply(text, parts or [CHIME], t)
+    self._show(text, True, t)
+    return True
+
+  # ---------------------------------------------------------------- temperatures (comma four, chestnut)
+  def _temps(self, n: str, t: float) -> None:
+    comma, chestnut = self.car.get("comma_temp"), self.car.get("chestnut_temp")
+    parts, text = [], []
+    if n in ("temp_comma", "temp_all"):
+      if comma is None:
+        parts += ["No temperature yet."]
+      else:
+        parts += ["The comma is"] + (num_parts(comma) or []) + ["degrees Celsius."]
+        text.append(f"comma four {round(comma)}°C")
+    if n in ("temp_chestnut", "temp_all"):
+      if chestnut is None:
+        parts += ["The chestnut isn't connected."]
+        text.append("Chestnut not connected")
+      else:
+        parts += ["The chestnut is"] + (num_parts(chestnut) or []) + ["degrees Celsius."]
+        extra = self.car.get("chestnut_info") or ""
+        text.append(f"Chestnut {round(chestnut)}°C" + (f" · {extra}" if extra else ""))
+    caption = " · ".join(text) or "No temperature yet"
+    self._reply(caption, parts, t)
+    self._show(caption, bool(text), t)
+
+  # ---------------------------------------------------------------- the dashcam's SD card
+  def _storage(self, t: float) -> None:
+    try:
+      info = self.storage()
+    except Exception:
+      info = {"card": False, "mounted": False, "card_du": None, "data_du": None}
+    def gb(b: int) -> int:
+      return int(b // 1024 ** 3)
+    du = info.get("card_du")
+    if info.get("mounted") and du is not None:
+      pct = int(round(100 * du.used / du.total)) if du.total else 0
+      parts = ["SD card"] + (num_parts(pct) or []) + ["percent full."]
+      if (free := num_parts(gb(du.free))) is not None:
+        parts += free + ["gigabytes free."]
+      text = f"SD card: {pct}% full · {gb(du.free)} GB free of {gb(du.total)} GB"
+    elif info.get("card"):
+      parts, text = ["The SD card isn't ready yet."], "SD card: not mounted yet"
+    else:
+      parts, text = ["No SD card."], "No SD card"
+      data = info.get("data_du")
+      if data is not None:
+        text += f" · comma: {gb(data.free)} GB free"
+        if (free := num_parts(gb(data.free))) is not None:
+          parts += ["The comma has"] + free + ["gigabytes free."]
+    self._reply(text, parts, t)
+    self._show(text, bool(info.get("mounted")), t)
+
+  # ---------------------------------------------------------------- the gimbal camera (OBSBOT)
+  def _pan(self, n: str, t: float) -> None:
+    if self.pan_thread is not None and self.pan_thread.is_alive():
+      self._reply("One at a time", None, t)
+      return
+    action = PAN[n][0]
+    def run():
+      try:
+        res = self.ptz_send(action)
+      except Exception as e:
+        res = {"ok": False, "msg": str(e)}
+      self.pan_result = (n, res)
+    self.pan_thread = threading.Thread(target=run, daemon=True, name="voice_pan")
+    self.pan_thread.start()
+
+  def _pan_done(self, t: float) -> None:
+    if self.pan_result is None:
+      return
+    (n, res), self.pan_result = self.pan_result, None
+    if res.get("ok"):
+      self._reply(PAN[n][1].rstrip("."), None, t)
+    else:
+      self._reply("The camera can't pan right now", None, t)
+      self._show("Camera: " + str(res.get("msg", "no camera"))[:60], False, t)
+
+  # ---------------------------------------------------------------- her volume
+  def _volume(self, n: str, t: float) -> None:
+    p = self.params
+    cur = int(p.get(VOLUME_PARAM, return_default=True) or 80)
+    if n == "volume_status":
+      new = cur
+    else:
+      step = VOLUME_STEP if n == "volume_up" else -VOLUME_STEP
+      new = max(VOLUME_MIN, min(VOLUME_MAX, int(round(cur / VOLUME_STEP)) * VOLUME_STEP + step))
+      if new == cur:
+        self._reply("That's as loud as it goes" if n == "volume_up" else "That's as quiet as it goes", None, t)
+        self._show(f"Volume {cur}%", False, t)
+        return
+      p.put(VOLUME_PARAM, new)  # before she answers: the answer is at the new level
+    self._reply(f"Volume {new}%", ["Volume"] + (num_parts(new) or []) + ["percent."], t)
+    self._show(f"Volume {new}%", True, t)
+
+  # ---------------------------------------------------------------- car status
+  def _car_status(self, t: float) -> None:
+    c, metric = self.car, self.params.get_bool("IsMetric")
+    engaged = bool(c.get("engaged"))
+    parts = ["openpilot is engaged." if engaged else "openpilot is off."]
+    text = ["Engaged" if engaged else "openpilot off"]
+    kph = float(c.get("v_cruise") or 0)
+    if c.get("long_engaged") and 0 < kph < 250:
+      n = int(round(kph if metric else kph / MPH))
+      parts += ["Set speed"] + (num_parts(n) or [])
+      text.append(f"Set {n}")
+    volts = float(c.get("voltage") or 0)
+    if volts > 1:
+      parts += ["Battery"] + (decimal_parts(volts) or []) + ["volts."]
+      text.append(f"{volts:.1f} V")
+    if c.get("door_open"):
+      parts.append("A door is open.")
+      text.append("Door open")
+    else:
+      parts.append("Doors closed.")
+      text.append("Doors closed")
+    if c.get("seatbelt_unlatched"):
+      parts.append("Seatbelt unbuckled.")
+      text.append("Seatbelt off")
+    if c.get("comma_temp") is not None:
+      parts += ["The comma is"] + (num_parts(c["comma_temp"]) or []) + ["degrees Celsius."]
+      text.append(f"comma {round(c['comma_temp'])}°C")
+    caption = " · ".join(text)
+    self._reply(caption, parts, t)
+    self._show(caption, True, t)
+
+  # ---------------------------------------------------------------- the set speed (openpilot's own cruise, engaged)
+  def _speed(self, cmd: Command, t: float) -> None:
+    c, metric = self.car, self.params.get_bool("IsMetric")
+    unit = 1.0 if metric else MPH
+    kph = float(c.get("v_cruise") or 0)
+    cur = int(round(kph / unit)) if 0 < kph < 250 else None
+    if cmd.name == "speed_status":
+      if cur is None:
+        self._reply("No set speed yet", None, t)
+      else:
+        self._reply(f"Set speed {cur}", ["Set speed"] + (num_parts(cur) or []), t)
+        self._show(f"Set speed {cur}", True, t)
+      return
+    if c.get("own_cruise") is False:
+      self._reply("Set speed works with openpilot's own cruise only", None, t)
+      return
+    if not c.get("long_engaged"):
+      self._reply("Engage openpilot first", None, t)
+      self._show("Set speed: engage first", False, t)
+      return
+    n = int(round(float(cmd.value or 0)))
+    lo, hi = SPEED_RANGE[metric]
+    if not lo <= n <= hi:
+      self._reply(f"{n} isn't in range. From {lo} to {hi}",
+                  (num_parts(n) or []) + ["isn't in range.", "From", str(lo), "to", str(hi)], t)
+      self._show(f"{n} out of range ({lo} to {hi})", False, t)
+      return
+    if cmd.name == "speed_set" and cur is not None and n - cur > SPEED_CONFIRM_JUMP:  # a big jump up: asked first
+      self.confirm = (Command("speed_set_ok", float(n)), t + CONFIRM_S)
+      self._reply(f"Did you say {n}? Say yes or no", ["Did you say", str(n), "Say yes or no."], t)
+      return
+    try:
+      self.speed_request(n * unit)
+    except OSError:
+      self._reply("Couldn't change the set speed", None, t)
+      return
+    self.speed_wait = (n * unit, n, t + SPEED_WAIT_S)
 
   # ---------------------------------------------------------------- reset calibration (as Settings -> Device)
   def _calib_refusal(self) -> str | None:
@@ -470,6 +785,21 @@ class Voice:
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
     self.car = car
+    self._pan_done(t)
+    if self.weather_wait is not None and (not self.weather.busy or t > self.weather_wait):
+      self.weather_wait = None
+      if not self._say_weather(self.params.get_bool("IsMetric"), t):
+        self._reply("Couldn't get the weather", None, t)
+    if self.speed_wait is not None:
+      kph, n, until = self.speed_wait
+      if abs(float(car.get("v_cruise") or 0) - kph) < 1.0:  # the car shows it: done
+        self.speed_wait = None
+        self._reply(f"Set speed {n}", ["Set speed"] + (num_parts(n) or []), t)
+        self._show(f"Set speed {n}", True, t)
+      elif t > until:
+        self.speed_wait = None
+        self._reply("Couldn't change the set speed", None, t)
+        self._show("Set speed: no change", False, t)
     done = self.uploader.poll()
     if done is not None:
       ok, tried = done
@@ -555,6 +885,17 @@ def pick_wake(typed: str | None, known: set[str] | None) -> tuple[tuple[str, ...
   return wanted, True
 
 
+def _own_cruise(params) -> bool | None:
+  """openpilot's own cruise (pcmCruise off), from the car's params; None until they're there."""
+  try:
+    from opendbc.car.structs import car
+    import openpilot.cereal.messaging as messaging
+    raw = params.get("CarParamsPersistent")
+    return None if raw is None else not messaging.log_from_bytes(raw, car.CarParams).pcmCruise
+  except Exception:
+    return None
+
+
 def _write_state(s: dict) -> None:
   try:
     tmp = STATE_FILE.with_suffix('.tmp')
@@ -611,8 +952,9 @@ def main() -> None:
       pass
 
   pm = messaging.PubMaster(['customReservedRawData0'])
-  sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters', 'selfdriveState', 'selfdriveStateSP'],
-                           poll='rawAudioData')
+  sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters', 'selfdriveState', 'selfdriveStateSP',
+                            'deviceState', 'chestnutState', 'peripheralState'], poll='rawAudioData')
+  own_cruise = None  # openpilot's own cruise (not the car's stock one): the set speed works only with it
   assistant = Voice(params, say=say)
   clean_old()
   rec, model, model_dir, enabled, checked, written, mic = None, None, None, False, -1e9, -1e9, ""
@@ -647,11 +989,24 @@ def main() -> None:
       if not enabled or mic != 'usb':  # off, or the USB-C mic pulled out: no recording either
         assistant.cabin.stop()
         assistant.rec_since = None
+    if own_cruise is None and t - checked < 0.2:  # once, when the car's known
+      own_cruise = _own_cruise(params)
     cs = sm['carState']
     engaged = (not sm.valid['selfdriveState'] or sm['selfdriveState'].enabled or  # unknown counts as engaged
                (sm.valid['selfdriveStateSP'] and sm['selfdriveStateSP'].mads.enabled))
+    chestnut = sm['chestnutState'] if sm.alive['chestnutState'] and sm.valid['chestnutState'] else None
+    ds = sm['deviceState'] if sm.alive['deviceState'] else None
     assistant.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed), "engaged": bool(engaged),
-                    "learned_ratio": float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0})
+                    "learned_ratio": float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0,
+                    "long_engaged": bool(sm.valid['selfdriveState'] and sm['selfdriveState'].enabled),
+                    "own_cruise": own_cruise, "v_cruise": float(getattr(cs, 'vCruiseCluster', 0.0) or 0.0),
+                    "door_open": bool(getattr(cs, 'doorOpen', False)),
+                    "seatbelt_unlatched": bool(getattr(cs, 'seatbeltUnlatched', False)),
+                    "voltage": sm['peripheralState'].voltage / 1000.0 if sm.alive['peripheralState'] else 0.0,
+                    "comma_temp": float(ds.maxTempC) if ds is not None and ds.maxTempC > 0 else None,
+                    "chestnut_temp": float(chestnut.tempC) if chestnut is not None and chestnut.tempC > 0 else None,
+                    "chestnut_info": (f"{chestnut.powerDrawW:.0f} W · GPU {chestnut.gpuUsagePercent}% · fan {chestnut.fanSpeedRpm} rpm"
+                                      if chestnut is not None else "")})
     try:
       mic = Path('/dev/shm/micd_source').read_text().strip() if t - written > 0.2 else mic
     except OSError:

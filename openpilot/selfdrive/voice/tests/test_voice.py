@@ -49,7 +49,7 @@ def test_name_then_command_and_name_alone_then_command(tmp_path):
 
 def test_not_understood_asks_again(tmp_path):
   s, said = _voice(tmp_path)
-  assert s.hear("hey comma the weather".split(), 0.0) is None and s.state(0.1)["caption"] == "Sorry, say that again?"
+  assert s.hear("hey comma the banana".split(), 0.0) is None and s.state(0.1)["caption"] == "Sorry, say that again?"
 
 
 def test_recording_starts_only_by_voice_with_the_one_time_warning(tmp_path):
