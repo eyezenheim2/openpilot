@@ -44,6 +44,7 @@ UNCOLORED_ALERTS = ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverU
 DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 
 
+RECORD_BUTTON_R = 34  # px: the selfie view's record button
 SWITCH_S = 2.0  # s the recorder is off while it restarts for a new camera (the manager looks twice a second)
 SMART_CAMERA_ORDER = (3, 0, 1, 2)  # a tap in smart camera mode: all, road, wide, selfie (SmartCameraView)
 
@@ -244,9 +245,32 @@ class AugmentedRoadView(CameraView):
     if self._bookmark_icon.interacting():
       return
     if ui_state.smart_camera_mode:  # smart camera mode: a tap goes to the next camera (swipe for the home screen)
-      self._next_smart_camera()
+      c, r = self._record_button()
+      if self._selfie_view() and (mouse_pos.x - c.x) ** 2 + (mouse_pos.y - c.y) ** 2 <= (r + 12) ** 2:
+        self._toggle_selfie_recording()  # the selfie view's record button
+      else:
+        self._next_smart_camera()
       return
     super()._handle_mouse_release(mouse_pos)
+
+  @staticmethod
+  def _selfie_view() -> bool:
+    return ui_state.selfie_cam_param or ui_state.smart_camera_view == 2
+
+  def _record_button(self) -> tuple[rl.Vector2, float]:
+    """The selfie view's record button: bottom right."""
+    r = RECORD_BUTTON_R
+    return rl.Vector2(self.rect.x + self.rect.width - r - 18, self.rect.y + self.rect.height - r - 18), r
+
+  @staticmethod
+  def _set_selfie_recording(on: bool) -> None:
+    if ui_state.selfie_recording != on:
+      ui_state.params.put_bool("SelfieRecording", on)
+      ui_state.selfie_recording = on
+
+  def _toggle_selfie_recording(self) -> None:
+    self._set_selfie_recording(not ui_state.selfie_recording)
+    self._smart_camera_since = None  # REC from 0:00 when it starts
 
   def _next_smart_camera(self) -> None:
     """all -> road -> wide -> selfie (the driver camera) -> all. Selfie cam on: the tap leaves it, to all."""
@@ -260,6 +284,7 @@ class AugmentedRoadView(CameraView):
         else SMART_CAMERA_ORDER[0]
     ui_state.params.put("SmartCameraView", new)
     ui_state.smart_camera_view = new
+    self._set_selfie_recording(False)  # selfie records only when its button is pressed again
     if ui_state.sentry_param:  # the recorder restarts with the new camera: a new recording, REC from 0:00
       ui_state.params.put_bool("SmartCameraSwitching", True)
       self._switch_until = time.monotonic() + SWITCH_S
@@ -368,7 +393,9 @@ class AugmentedRoadView(CameraView):
     if self._switch_until is not None and now >= self._switch_until:
       self._switch_until = None
       ui_state.params.put_bool("SmartCameraSwitching", False)
-    recording = ui_state.sentry_param and self._switch_until is None  # at home it records only with sentry on
+    # at home: the selfie view records while its button is on, the other cameras with sentry on
+    selfie = self._selfie_view()
+    recording = (ui_state.selfie_recording if selfie else ui_state.sentry_param) and self._switch_until is None
     if not recording:
       self._smart_camera_since = None
     elif self._smart_camera_since is None:
@@ -398,6 +425,8 @@ class AugmentedRoadView(CameraView):
         lf = gui_app.font(FontWeight.BOLD)
         rl.draw_text_ex(lf, label, rl.Vector2(pane.x + 8, pane.y + pane.height - 24), 16, 0, rl.Color(255, 255, 255, 200))
     rl.end_scissor_mode()
+    if selfie:
+      self._draw_record_button(recording, now)
     if self._smart_camera_since is None:  # not recording (sentry off, or switching cameras): no REC
       return
     s = int(now - self._smart_camera_since)
@@ -412,6 +441,18 @@ class AugmentedRoadView(CameraView):
     rl.draw_circle(int(cx), int(cy), 10 + 4 * pulse, rl.Color(255, 40, 40, int(60 * pulse)))
     rl.draw_circle(int(cx), int(cy), 9, rl.Color(255, 40, 40, 255))
     rl.draw_text_ex(font, "REC " + elapsed, rl.Vector2(cx + 18, cy - size / 2), size, 0, rl.WHITE)
+
+  def _draw_record_button(self, recording: bool, now: float) -> None:
+    """A camera app's record button: a white ring with a red dot, a red square while recording."""
+    c, r = self._record_button()
+    rl.draw_circle_v(c, r, rl.Color(0, 0, 0, 110))
+    rl.draw_ring(c, r - 5, r, 0, 360, 48, rl.WHITE)
+    red = rl.Color(255, 40, 40, 255)
+    if recording:
+      s = r * 0.8
+      rl.draw_rectangle_rounded(rl.Rectangle(c.x - s / 2, c.y - s / 2, s, s), 0.25, 8, red)
+    else:
+      rl.draw_circle_v(c, r - 10, red)
 
   def _render_offroad_text(self, rect: rl.Rectangle):
     rect = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16)

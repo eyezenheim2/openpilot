@@ -69,8 +69,11 @@ def records(started: bool, params: Params, CP: car.CarParams) -> bool:
   # of the camera(s) on the screen (loggerd.h camera_recorded); restarted for a moment when the camera changes
   if not_home(started, params, CP):
     return True
-  return ((params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")) and params.get_bool("BlindspotCamSentry")
-          and not params.get_bool("SmartCameraSwitching"))
+  if params.get_bool("SmartCameraSwitching") or not (params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")):
+    return False
+  selfie = params.get_bool("SelfieCam") or params.get("SmartCameraView", return_default=True) == 2
+  # selfie: only while its on-screen record button is on; the other cameras: with sentry on
+  return params.get_bool("SelfieRecording") if selfie else params.get_bool("BlindspotCamSentry")
 
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
