@@ -230,8 +230,9 @@ class DeviceLayoutMici(NavScroller):
                                                               "road camera), wide, driver, or all three at once.")
     selfie_cam = BigParamControl("selfie cam", "SelfieCam",
                                  description="At home (no car harness): the driver camera full screen, mirrored like a " +
-                                             "selfie, and recorded (even with driver camera recording off). Never " +
-                                             "applies in the car.")
+                                             "selfie. Its record button saves the video with sound (the USB-C mic, else " +
+                                             "the built-in one) as an MP4 in /data/media/0/selfie. Recording people " +
+                                             "needs their consent in California. Never applies in the car.")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
                            ("SelfieCam", selfie_cam))

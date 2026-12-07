@@ -22,6 +22,12 @@ from fractions import Fraction
 from pathlib import Path
 
 PARAM = "BlindspotMic"
+SENTRY_PARAM = "BlindspotCamSentry"  # sentry mode: the external mic records too, always (whatever BlindspotMic says)
+
+
+def wanted(params) -> bool:
+  """The cabin's sound on the videos: with the dashcam mic toggle, or always with sentry mode on."""
+  return params.get_bool(PARAM) or params.get_bool(SENTRY_PARAM)
 RATE = 16000  # Hz, mono, 16-bit: speech and road noise
 SAMPLE_BYTES = 2
 BIT_RATE = 32000  # AAC: ~0.25 MB a minute

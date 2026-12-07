@@ -216,7 +216,9 @@ sections:
     description: Keep recording while parked and after you turn the car off. Stops when the car battery stays below
       12.2 V for a minute (about half charged, to protect the car's 12 V battery) or after 12 hours. Needs the comma and the camera's hub to stay powered with the
       car off (many cars cut power to the comma and the 12 V sockets). The home screen shows a blinking red Sentry
-      camera while it records. With the car off, it saves an hour per file.
+      camera while it records. With the car off, it saves an hour per file. Sentry also records the cabin's sound from the
+      external USB-C mic, always (even with Dashcam Mic off). WARNING for California and some other states, recording a
+      conversation needs everyone's consent. Tell passengers, or turn sentry off. (Not legal advice.)
     enablement:
     - type: param
       key: BlindspotCamRecord

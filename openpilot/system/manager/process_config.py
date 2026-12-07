@@ -64,6 +64,9 @@ def not_home(started: bool, params: Params, CP: car.CarParams) -> bool:
   # Only the cameras, the screen, the car interface and the voice assistant (and, in smart camera mode, recording) run
   return not params.get_bool("HomeOnroadActive")
 
+def home(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_bool("HomeOnroadActive")
+
 def records(started: bool, params: Params, CP: car.CarParams) -> bool:
   # recording: always on a drive. At home only in smart camera mode or selfie cam, with sentry on (BlindspotCamSentry),
   # of the camera(s) on the screen (loggerd.h camera_recorded); restarted for a moment when the camera changes
@@ -195,6 +198,7 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", and_(only_onroad, not_home)),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", and_(honda_objects, not_home)),
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
+  PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
   PythonProcess("blindspot_smalld", "openpilot.selfdrive.dashcam.smalld", blindspot_small),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),

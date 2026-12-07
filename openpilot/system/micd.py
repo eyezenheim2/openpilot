@@ -114,12 +114,14 @@ def pick_input(devices) -> tuple[int | None, float]:
   return None, float(SAMPLE_RATE)
 
 
-def wanted_source(assistant_on: bool, builtin_on: bool, usb_present: bool) -> str | None:
+def wanted_source(assistant_on: bool, builtin_on: bool, usb_present: bool, home_recording: bool = False) -> str | None:
   """Which mic micd uses: the assistant is the external (USB-C) mic, so with her on and it plugged in, that one; else the
   built-in one only if its setting is on (off by default); else none (nothing listens, no sound level for soundd:
   alerts stay at their volume floor)."""
   if assistant_on and usb_present:
     return 'usb'
+  if home_recording:  # recording at home (selfie, or smart camera with sentry): the external mic first, else the built-in one
+    return 'usb' if usb_present else 'int'
   if builtin_on:
     return 'int'
   return None
@@ -260,7 +262,7 @@ class Mic:
     params = Params()
 
     while True:
-      want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
+      want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present(), _home_recording(params))
       if want is None:  # neither mic is on: nothing listens
         _write_source('off')
         time.sleep(CHECK_S)
@@ -281,10 +283,15 @@ class Mic:
           self.update()
           if time.monotonic() - checked > CHECK_S:
             checked = time.monotonic()
-            now_want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present())
+            now_want = wanted_source(params.get_bool(VOICE_PARAM), params.get_bool(BUILTIN_PARAM), _usb_present(), _home_recording(params))
             if now_want != want:  # a toggle flipped, or the USB mic plugged in / pulled out: switch over
               cloudlog.event("micd: switching mic", to=now_want)
               break
+
+
+def _home_recording(params) -> bool:
+  """Recording with sound at home: selfie's record button, or smart camera mode with sentry on."""
+  return params.get_bool("HomeOnroadActive") and (params.get_bool("SelfieRecording") or params.get_bool("BlindspotCamSentry"))
 
 
 def _usb_present() -> bool:

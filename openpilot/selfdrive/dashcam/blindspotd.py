@@ -419,7 +419,7 @@ def main():
   flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
-  mic_on = params.get_bool(audio.PARAM)
+  mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
   mic = audio.Mic()
   next_mic = 0.0
   next_ptz = 0.0
@@ -478,7 +478,7 @@ def main():
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
-        mic_on = params.get_bool(audio.PARAM)
+        mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
