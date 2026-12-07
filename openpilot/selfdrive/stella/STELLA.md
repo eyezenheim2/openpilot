@@ -26,7 +26,7 @@ Until the setup is done her chip reads **"Stella: setup"** and nothing listens.
   Device, and sunnylink), the cabin's sound in the overlay videos, and micd on Stella's USB-C mic (the built-in mic off by default).
 - **Her voice:** every reply is a narrator line (stellad.LINES, plus the narrator's number clips); `make_clips.py`
   makes the missing ones on the comma (section 7). A line still without its clip is a chime, the numbers, and her caption.
-- **Where she shows:** her chip centered just above the PRNDL, her captions just above it.
+- **Where she shows:** her chip at the bottom left, just over the analog clock (clear of the speed), her captions at the bottom.
 - **The big box:** steer ratio results (status, range, a new value, refusals) and the camera offset's status show in
   the same big box as the camera offset's result: green for a value or a change, grey when refused.
 - **Not yet:** voice A–D, "how's the drive?", debug and camera-view commands, the small REC dot on the home screen.
