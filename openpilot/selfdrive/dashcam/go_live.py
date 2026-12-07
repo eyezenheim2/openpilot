@@ -17,7 +17,9 @@ up to 30 s). The screen's red light shows LIVE (selfdrive/ui/rec_light.py). /dev
 """
 import json
 import os
+import queue
 import signal
+import threading
 import time
 from fractions import Fraction
 from pathlib import Path
@@ -152,13 +154,6 @@ class Streamer:
     for rf in self.resampler.resample(af):
       self.c.mux(self.as_.encode(rf))
 
-  def audio_behind(self, t: float) -> int:
-    """Mic samples missing to keep up with the video's clock (silence to send), 0 if none."""
-    if self.t0 is None:
-      return 0
-    want = int((t - self.t0) * MIC_RATE)
-    return want - self.samples if want - self.samples > MIC_PAD_S * MIC_RATE else 0
-
   def close(self) -> None:
     try:
       self.c.mux(self.vs.encode(None))
@@ -169,6 +164,70 @@ class Streamer:
       pass
     finally:
       self.c.close()
+
+
+def audio_behind(t0: float | None, samples: int, t: float) -> int:
+  """Mic samples missing to keep up with the video's clock (silence to send), 0 if none."""
+  if t0 is None:
+    return 0
+  want = int((t - t0) * MIC_RATE)
+  return want - samples if want - samples > MIC_PAD_S * MIC_RATE else 0
+
+
+class Sender(threading.Thread):
+  """The Streamer (all the network: DNS, the RTMP handshake, sending) on its own thread, with every signal blocked.
+  openpilot's messaging wakes this process with signals for each new message (the mic's many), and a signal landing
+  in the middle of FFmpeg's DNS lookup or connect fails it with "Interrupted system call". The main thread keeps the
+  signals (and reads the cameras and mic); this one only sends. put(("v", planes, t)) / put(("a", pcm)); stop()."""
+  def __init__(self, url: str, av, streamer=Streamer):
+    super().__init__(name="golive_send", daemon=True)
+    self.url, self.av, self.streamer = url, av, streamer
+    self.q: queue.Queue = queue.Queue(maxsize=FPS * 3)
+    self.error: Exception | None = None
+    self.frames = 0
+
+  def run(self) -> None:
+    try:
+      signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())
+    except (OSError, ValueError, AttributeError):
+      pass
+    st = None
+    try:
+      st = self.streamer(self.url, self.av)
+      while True:
+        item = self.q.get()
+        if item is None:
+          break
+        if item[0] == "v":
+          st.add_video(item[1], item[2])
+          self.frames = st.frames
+        else:
+          st.add_audio(item[1])
+    except Exception as e:
+      self.error = e
+    finally:
+      if st is not None:
+        try:
+          st.close()
+        except Exception:
+          pass
+
+  def put(self, item) -> None:
+    """Video waits for nothing (a slow network drops frames); sound waits a moment, then drops too."""
+    try:
+      if item[0] == "v":
+        self.q.put_nowait(item)
+      else:
+        self.q.put(item, timeout=0.05)
+    except queue.Full:
+      pass
+
+  def stop(self) -> None:
+    try:
+      self.q.put(None, timeout=1.0)
+    except queue.Full:
+      pass
+    self.join(5.0)
 
 
 def write_status(state: str, **extra) -> None:
@@ -216,38 +275,40 @@ def main() -> None:
   tries = 0
   while not stop:
     write_status("connecting", layout=LAYOUTS.get(composer.layout or 0))
-    try:
-      st = Streamer(url, av)
-    except Exception as e:
-      wait = RETRY_S[min(tries, len(RETRY_S) - 1)]
-      tries += 1
-      write_status("retrying", error=str(e)[:200], wait=wait)
-      cloudlog.warning(f"golive: can't connect ({e}), again in {wait} s")
-      time.sleep(wait)
-      continue
-    cloudlog.info("golive: live")
+    st = Sender(url, av)
+    st.start()
+    cloudlog.info("golive: connecting")
     messaging.drain_sock_raw(audio_sock)
     bufs: dict = {}
     next_frame, next_want, next_status, started = time.monotonic(), 0.0, 0.0, time.monotonic()
+    t0: float | None = None
+    samples = 0
     layout = FORWARD
     try:
       while not stop:
         t = time.monotonic()
+        if st.error is not None:
+          raise st.error
+        if not st.is_alive():
+          raise ConnectionError("the sender stopped")
         if t >= next_status:
           try:
             layout = int(params.get(LAYOUT_PARAM, return_default=True) or 0)
           except (TypeError, ValueError):
             layout = FORWARD
-          write_status("live", layout=LAYOUTS.get(layout, "forward"), since=time.time() - (t - started),  # noqa: TID251
-                       frames=st.frames)
+          write_status("live" if st.frames > 0 else "connecting", layout=LAYOUTS.get(layout, "forward"),
+                       since=time.time() - (t - started), frames=st.frames)  # noqa: TID251
           next_status = t + 1.0
         if layout == GRID and t >= next_want:
           usb_share.want()
           next_want = t + 1.0
         for m in messaging.drain_sock(audio_sock):
-          st.add_audio(np.frombuffer(bytes(m.rawAudioData.data), dtype=np.int16))
-        if (pad := st.audio_behind(t)) > 0:
-          st.add_audio(np.zeros(pad, np.int16))
+          pcm = np.frombuffer(bytes(m.rawAudioData.data), dtype=np.int16).copy()
+          st.put(("a", pcm))
+          samples += len(pcm)
+        if (pad := audio_behind(t0, samples, t)) > 0:
+          st.put(("a", np.zeros(pad, np.int16)))
+          samples += pad
         if t < next_frame:
           time.sleep(min(next_frame - t, 0.01))
           continue
@@ -258,20 +319,20 @@ def main() -> None:
           b = c.recv(timeout_ms=0)
           if b is not None:
             bufs[i] = b
-        st.add_video(composer.compose(layout, bufs, usb_share.fresh() if layout == GRID else [], time.time()), t)  # noqa: TID251
-        tries = 0
+        planes = composer.compose(layout, bufs, usb_share.fresh() if layout == GRID else [], time.time())  # noqa: TID251
+        st.put(("v", tuple(p.copy() for p in planes), t))  # copied: the composer draws the next one in the same arrays
+        t0 = t if t0 is None else t0
+        if st.frames > 0:
+          tries = 0  # it's sending: a later drop starts the waits over
     except Exception as e:
       wait = RETRY_S[min(tries, len(RETRY_S) - 1)]
       tries += 1
       write_status("retrying", error=str(e)[:200], wait=wait)
       cloudlog.warning(f"golive: stream dropped ({e}), again in {wait} s")
-      try:
-        st.close()
-      except Exception:
-        pass
+      st.stop()
       time.sleep(wait)
       continue
-    st.close()
+    st.stop()
   write_status("off")
 
 
