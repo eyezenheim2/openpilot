@@ -61,6 +61,11 @@ GREETING_CAPTION_S = 4.0  # s the "Good morning · Eyezenheim" caption stays up
 TIME_CAPTION_S = 3.0  # s the "It's · 3:15" caption stays up (a driving caption takes its place right away)
 CHESTNUT_CAPTION_S = 3.0  # s the "Chestnut · Connected" caption stays up
 LANE_CAPTION_S = 4.0  # s the "Lane change · Nudge when safe" caption stays up
+MS_TO_MPH = 2.23694
+LANE_NUDGE_MIN_MPH = 45.0  # without the map (no GPS fix): the nudge line only at freeway speed. openpilot offers a lane
+                           # change from 20 mph, so a blinker for a turn on city streets set it off
+FREEWAY_LIMIT_MPH = 50.0  # with the map: a road with a speed limit this high or more counts as a freeway
+FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)  # or by its name
 POTHOLE_CAPTION_S = 4.0  # s the "Pothole · Ahead" caption stays up
 POTHOLE_MAX_WAIT_S = 1.0  # s a pothole warning waits for the line playing to finish, then cuts in (it's 5-7 s away)
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
@@ -701,12 +706,31 @@ class DriveNarrator(Widget):
   def _update_lane_nudge(self, now: float) -> None:
     """Blinker on and openpilot waiting for a nudge: "Ready when you are. Nudge the wheel when it's safe." once per blinker.
     Only with sunnypilot's lane change on Nudge (nudgeless changes lanes by itself). The caption shows under the same
-    rules as the time caption, so it hides under openpilot's own "Steer Left to Start Lane Change" alert."""
+    rules as the time caption, so it hides under openpilot's own "Steer Left to Start Lane Change" alert. Only on a
+    freeway (on_freeway): elsewhere the blinker is taken as a turn and nothing is said."""
     state = int(ui_state.sm['modelV2'].meta.laneChangeState.raw)
+    if not self.on_freeway():
+      state = LaneNudgePrompt.OFF  # a turn, not a lane change; re-armed, so getting onto the freeway with it on says it
     busy = now < self._speaking_until + TIME_AFTER_LINE_S
     if self._lane_nudge.update(state, now, busy) and self._voice and self._lane_nudge_mode:
       self._say([LANE_READY, LANE_NUDGE])
       self._time_caption, self._time_caption_until = LANE_CAPTION, now + LANE_CAPTION_S
+
+  @staticmethod
+  def on_freeway() -> bool:
+    """On a freeway? By the map where it knows the road (GPS fix): a speed limit of FREEWAY_LIMIT_MPH or more, or a
+    freeway's name (I-80, US-101, ... Fwy, ... Expy). Without the map (no GPS fix, or no map data for the road):
+    by speed, LANE_NUDGE_MIN_MPH or more."""
+    sm = ui_state.sm
+    try:
+      if sm.alive['liveMapDataSP'] and sm.valid['liveMapDataSP']:
+        lmd = sm['liveMapDataSP']
+        name = str(lmd.roadName)
+        if lmd.speedLimitValid or name:
+          return bool((lmd.speedLimitValid and lmd.speedLimit * MS_TO_MPH >= FREEWAY_LIMIT_MPH) or FREEWAY_NAME.search(name))
+    except (KeyError, AttributeError):
+      pass
+    return sm['carState'].vEgo * MS_TO_MPH >= LANE_NUDGE_MIN_MPH
 
   def _update_pothole(self, now: float) -> None:
     """A known rough spot 5-7 s ahead (potholed's note): "Pothole ahead." once, with a caption; a rough stretch (several
