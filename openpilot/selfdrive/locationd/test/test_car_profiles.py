@@ -162,3 +162,57 @@ def test_auto_restore(tmp_path):
 def test_calibrated():
   assert cp.calibrated(cal_bytes()) and not cp.calibrated(cal_bytes(False))
   assert not cp.calibrated(None) and not cp.calibrated(b"junk")
+
+
+def test_no_vin_this_start_is_still_the_same_car(tmp_path):
+  """A start where the VIN read fails (all zeros) must not look like a new car: that cleared the calibration."""
+  params = P(CalibrationParams=b"accord-cal")
+  pr = cp.Profiles(params, tmp_path)
+  key = pr.resolve(ACCORD, "HONDA_ACCORD_11G", "honda")
+  pr.switch(key)
+  pr.save(key, "Accord", ACCORD, "HONDA_ACCORD_11G")
+  for vin in ("0" * 17, ""):
+    again = pr.resolve(vin, "HONDA_ACCORD_11G", "honda")
+    assert again == key
+    assert pr.switch(again) is False and params.d["CalibrationParams"] == b"accord-cal"
+
+
+def test_no_vin_matches_cars_saved_before_the_model_was_kept(tmp_path):
+  params = P(CalibrationParams=b"accord-cal")
+  pr = cp.Profiles(params, tmp_path)
+  key = cp.car_key(ACCORD, "HONDA_ACCORD_11G")
+  pr.switch(key)
+  pr.save(key, cp.car_label(ACCORD, "HONDA_ACCORD_11G"), ACCORD)  # an older save: no model in info.json
+  assert pr.resolve("0" * 17, "HONDA_ACCORD_11G", "honda") == key
+
+
+def test_no_vin_picks_the_active_car_of_that_model(tmp_path):
+  params = P(CalibrationParams=b"a")
+  pr = cp.Profiles(params, tmp_path)
+  other = "1HGCY1F30RA000009"
+  for vin in (ACCORD, other):
+    k = pr.resolve(vin, "HONDA_ACCORD_11G", "honda")
+    pr.switch(k)
+    pr.save(k, "Accord", vin, "HONDA_ACCORD_11G")
+  assert pr.active() == "vin_" + other
+  assert pr.resolve("", "HONDA_ACCORD_11G", "honda") == "vin_" + other
+
+
+def test_dashcam_mode_leaves_calibration_alone(tmp_path):
+  params = P(CalibrationParams=b"accord-cal")
+  pr = cp.Profiles(params, tmp_path)
+  key = pr.resolve(ACCORD, "HONDA_ACCORD_11G", "honda")
+  pr.switch(key)
+  pr.save(key, "Accord", ACCORD, "HONDA_ACCORD_11G")
+  assert pr.resolve(ACCORD, "MOCK", "mock") is None
+  assert pr.resolve("", "MOCK", "mock") is None
+  assert params.d["CalibrationParams"] == b"accord-cal" and pr.active() == key
+
+
+def test_a_model_never_seen_without_a_vin_is_a_new_car(tmp_path):
+  params = P(CalibrationParams=b"accord-cal")
+  pr = cp.Profiles(params, tmp_path)
+  key = pr.resolve(ACCORD, "HONDA_ACCORD_11G", "honda")
+  pr.switch(key)
+  pr.save(key, "Accord", ACCORD, "HONDA_ACCORD_11G")
+  assert pr.resolve("", "HONDA_CIVIC_2022", "honda") == "model_HONDA_CIVIC_2022"
