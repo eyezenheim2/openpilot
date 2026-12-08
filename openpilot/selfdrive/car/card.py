@@ -21,6 +21,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.helpers import convert_carControlSP, convert_to_capnp
+from openpilot.selfdrive.car import fingerprint_update
 
 from openpilot.sunnypilot.mads.helpers import set_alternative_experience, set_car_specific_params
 from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
@@ -109,8 +110,28 @@ class Car:
       fixed_fingerprint = (self.params.get("CarPlatformBundle") or {}).get("platform", None)
       init_params_list_sp = sunnypilot_interfaces.initialize_params(self.params)
 
+      try:
+        fingerprint_update.load_learned(self.params)  # firmware learned on earlier drives (a dealer update, a new part)
+      except Exception:
+        cloudlog.exception("fingerprint update: learned firmware not loaded")
+
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
                         fixed_fingerprint, init_params_list_sp, is_release_sp)
+
+      # unrecognized, but a car the comma knows (its VIN): learn its new firmware instead of dashcam mode
+      if self.CI.CP.brand == "mock" and not fixed_fingerprint:
+        try:
+          new_CI = fingerprint_update.try_update(self.params, self.CI, lambda cached: get_car(
+            *self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached,
+            None, init_params_list_sp, is_release_sp))
+          if new_CI is not None:
+            self.CI = new_CI
+        except Exception:
+          cloudlog.exception("fingerprint update failed")
+      try:
+        fingerprint_update.remember(self.params, self.CI.CP)
+      except Exception:
+        cloudlog.exception("fingerprint update: car not remembered")
       sunnypilot_interfaces.setup_interfaces(self.CI, self.params)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP, self.CI.CP_SP)
       self.CP = self.CI.CP
