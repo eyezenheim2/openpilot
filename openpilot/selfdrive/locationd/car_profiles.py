@@ -70,6 +70,11 @@ def car_key(vin: str, fingerprint: str) -> str:
   return "model_" + "".join(ch if ch.isalnum() else "_" for ch in (fingerprint or "unknown"))
 
 
+def has_vin(vin: str) -> bool:
+  vin = (vin or "").strip().upper()
+  return len(vin) == 17 and vin.isalnum() and set(vin) != {"0"}
+
+
 def car_label(vin: str, fingerprint: str) -> str:
   vin = (vin or "").strip().upper()
   tail = f" …{vin[-6:]}" if len(vin) == 17 and set(vin) != {"0"} else ""
@@ -115,7 +120,7 @@ class Profiles:
     cars = {}
     for info in self.cars():
       d = self.root / info['key']
-      cars[info['key']] = {'info': {k: info[k] for k in ('label', 'vin', 'driven') if k in info},
+      cars[info['key']] = {'info': {k: info[k] for k in ('label', 'vin', 'model', 'driven') if k in info},
                            'files': {f.stem: base64.b64encode(f.read_bytes()).decode() for f in d.glob('*.bin')}}
     return zlib.compress(json.dumps({'v': 1, 'active': self.active(), 'cars': cars}).encode(), 9)
 
@@ -191,7 +196,28 @@ class Profiles:
     except OSError:
       return None
 
-  def save(self, key: str, label: str, vin: str = "") -> int:
+  def resolve(self, vin: str, fingerprint: str, brand: str = "") -> str | None:
+    """Which saved car this is, careful not to mistake the same car for a new one (that would clear its calibration):
+      - unrecognized (dashcam mode, brand "mock"): None, it can't tell: leave the values alone and save nothing
+      - a real VIN: that car
+      - no VIN this start (the VIN read failed, all zeros): the saved car of the same model, the active one first;
+        only a model the comma has never saved counts as a new car"""
+    if brand == "mock" or not fingerprint or str(fingerprint).upper() == "MOCK":
+      return None
+    if has_vin(vin):
+      return car_key(vin, fingerprint)
+    fp = str(fingerprint)
+    same = [c['key'] for c in self.cars() if c.get('model') == fp or (not c.get('model') and
+            (c['key'] == car_key("", fp) or str(c.get('label', '')).startswith(car_label("", fp))))]
+    active = self.active()
+    if active in same:
+      return active
+    return same[0] if same else car_key("", fp)
+
+  def info(self, key: str) -> dict:
+    return next((c for c in self.cars() if c['key'] == key), {})
+
+  def save(self, key: str, label: str, vin: str = "", model: str = "") -> int:
     """The current values in params into this car's profile (written beside, then swapped in). Returns how many."""
     d = self.root / key
     tmp = self.root / (key + '.new')
@@ -200,10 +226,19 @@ class Profiles:
     n = 0
     for k in CAR_KEYS:
       v = self.params.get(k)
+      if k == "CalibrationParams" and not calibrated(v):
+        # never trade this car's finished calibration for a cleared or unfinished one (a reset, a wipe): keep the
+        # saved one until a new one has finished; auto restore and "restore calibration" can still put it back
+        saved = d / f"{k}.bin"
+        if saved.is_file() and calibrated(saved.read_bytes()):
+          v = saved.read_bytes()
       if v:
         (tmp / f"{k}.bin").write_bytes(v if isinstance(v, bytes) else str(v).encode())
         n += 1
-    (tmp / 'info.json').write_text(json.dumps({'label': label, 'vin': vin, 'driven': time.time()}))  # noqa: TID251
+    info = {'label': label, 'vin': vin, 'driven': time.time()}  # noqa: TID251
+    if model:
+      info['model'] = model
+    (tmp / 'info.json').write_text(json.dumps(info))
     old = self.root / (key + '.old')
     shutil.rmtree(old, ignore_errors=True)
     if d.exists():
@@ -310,10 +345,21 @@ def main() -> None:
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   if CP.notCar:
     return
-  key, label, vin = car_key(CP.carVin, CP.carFingerprint), car_label(CP.carVin, CP.carFingerprint), CP.carVin
   profiles = Profiles(params)
   if (src := profiles.recover()) is not None:
     cloudlog.event("car_profiles: recovered after a reset", source=src, cars=len(profiles.cars()))
+  model = str(CP.carFingerprint)
+  key = profiles.resolve(CP.carVin, model, str(CP.brand))
+  if key is None:  # dashcam mode: not sure which car, so don't switch, don't save (it'd clear or mislabel calibration)
+    cloudlog.warning(f"car_profiles: car not recognized ({model}): calibration left as is this drive")
+    while not stop:
+      time.sleep(1)
+    return
+  saved = profiles.info(key)
+  if has_vin(CP.carVin):
+    label, vin = car_label(CP.carVin, model), CP.carVin
+  else:  # no VIN this start: keep the saved car's name and VIN
+    label, vin = saved.get('label') or car_label("", model), saved.get('vin', "")
 
   def ready() -> bool:
     """Stopped and disengaged (a restart is fine), within SETTLE_S."""
@@ -355,12 +401,12 @@ def main() -> None:
       if params.get_bool("CalibrationRelearn") and calibrated(params.get("CalibrationParams")):
         params.put_bool("CalibrationRelearn", False)  # relearned after a reset: auto restore may act again
       try:
-        profiles.save(key, label, vin)
+        profiles.save(key, label, vin, model)
       except OSError:
         cloudlog.exception("car_profiles: save failed")
   try:
     if profiles.active() == key:
-      profiles.save(key, label, vin)  # the drive's end
+      profiles.save(key, label, vin, model)  # the drive's end
   except OSError:
     pass
 

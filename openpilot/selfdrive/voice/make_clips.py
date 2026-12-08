@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The assistant's narrator clips: every line she says (voiced.LINES), in all four narrator voices, so she answers out loud
+"""The assistant's narrator clips: every line she says (voiced.LINES), plus the narrator's lines made on the comma
+(narration_text.ON_DEVICE_CLIPS: "Updating fingerprint.", "Car recognized."), in all four narrator voices, so she answers out loud
 instead of with a chime. Run once on the comma while it's online (it fetches Piper and its LibriTTS voice, ~80 MB,
 into /data/voice/piper); clips already there are kept (--force remakes them):
 
@@ -19,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.selfdrive.voice.voiced import LINES
-from openpilot.selfdrive.ui.narration_text import VOICES, clip_name
+from openpilot.selfdrive.ui.narration_text import ON_DEVICE_CLIPS, VOICES, clip_name
 
 NARRATION = Path(__file__).resolve().parents[1] / 'assets' / 'sounds' / 'narration'
 PIPER_DIR = Path('/data/voice/piper')
@@ -111,7 +112,7 @@ def main() -> None:
   ap.add_argument('--force', action='store_true', help="remake clips that are already there")
   args = ap.parse_args()
 
-  jobs = todo(LINES, VOICES, NARRATION, args.force)
+  jobs = todo(LINES + ON_DEVICE_CLIPS, VOICES, NARRATION, args.force)
   if not jobs:
     print("all of the assistant's clips are there")
     return

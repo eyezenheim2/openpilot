@@ -215,6 +215,49 @@ EXPERIMENTAL_OFF = "Experimental mode off."
 # the dashcam's cameras being reset by the recorder (selfdrive/dashcam/resets.py), then all back
 CAMERAS_RESETTING = "Cameras resetting."
 CAMERAS_BACK = "Cameras back."
+# fingerprint update (selfdrive/car/fingerprint_update.py): a car the comma knows came up unrecognized after a firmware
+# change; its new firmware is learned instead of dashcam mode. Made on the comma by voice/make_clips.py (ON_DEVICE_CLIPS)
+FINGERPRINT_UPDATING = "Updating fingerprint."
+CAR_RECOGNIZED = "Car recognized."
+ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED]
+FINGERPRINT_CAPTION_S = 8.0  # s the "Car recognized · Honda Accord" caption stays up (the popup covers the first ~4 s)
+
+
+def chime_for_missing(parts: list[str], have) -> list[str]:
+  """A clip that isn't on the comma yet (make_clips.py not run) plays the chime in its place: the line is never silent.
+  Once the clips are made, the words play instead, no change needed."""
+  return [p if p == CHIME or have(p) else CHIME for p in parts]
+
+
+class FingerprintSpeech:
+  """What to say for FingerprintUpdate: "Updating fingerprint." when it starts, "Car recognized." when it worked (both
+  together if the update finished before the first was said). Once per update id; nothing for a failed one."""
+
+  def __init__(self):
+    self.id: str | None = None
+    self.said_updating = False
+    self.done = False
+
+  def update(self, info) -> list[str]:
+    if not isinstance(info, dict) or not info.get("id"):
+      return []
+    if info["id"] != self.id:
+      self.id, self.said_updating, self.done = info["id"], False, False
+    if self.done:
+      return []
+    state = info.get("state")
+    if state == "recognized":
+      self.done = True
+      return ([] if self.said_updating else [FINGERPRINT_UPDATING]) + [CAR_RECOGNIZED]
+    if state == "failed":
+      self.done = True
+      return []
+    if not self.said_updating:
+      self.said_updating = True
+      return [FINGERPRINT_UPDATING]
+    return []
+
+
 # the chestnut drops out mid-drive and modeld falls back to the small model: say which one it's driving on now
 CHESTNUT_DISCONNECTED = "Chestnut disconnected."
 SWITCHING_TO = "Switching to"

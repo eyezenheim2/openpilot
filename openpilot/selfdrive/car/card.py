@@ -2,6 +2,7 @@
 import os
 import time
 import threading
+from types import SimpleNamespace
 
 import openpilot.cereal.messaging as messaging
 
@@ -21,6 +22,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.helpers import convert_carControlSP, convert_to_capnp
+from openpilot.selfdrive.car import fingerprint_update
 
 from openpilot.sunnypilot.mads.helpers import set_alternative_experience, set_car_specific_params
 from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
@@ -109,8 +111,28 @@ class Car:
       fixed_fingerprint = (self.params.get("CarPlatformBundle") or {}).get("platform", None)
       init_params_list_sp = sunnypilot_interfaces.initialize_params(self.params)
 
+      try:
+        fingerprint_update.load_learned(self.params)  # firmware learned on earlier drives (a dealer update, a new part)
+      except Exception:
+        cloudlog.exception("fingerprint update: learned firmware not loaded")
+
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
                         fixed_fingerprint, init_params_list_sp, is_release_sp)
+
+      # unrecognized, but a car the comma knows (its VIN): learn its new firmware instead of dashcam mode
+      if self.CI.CP.brand == "mock" and not fixed_fingerprint:
+        try:
+          new_CI = fingerprint_update.try_update(self.params, self.CI, lambda cached: get_car(
+            *self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached,
+            None, init_params_list_sp, is_release_sp), ask=self._ask_car())
+          if new_CI is not None:
+            self.CI = new_CI
+        except Exception:
+          cloudlog.exception("fingerprint update failed")
+      try:
+        fingerprint_update.remember(self.params, self.CI.CP)
+      except Exception:
+        cloudlog.exception("fingerprint update: car not remembered")
       sunnypilot_interfaces.setup_interfaces(self.CI, self.params)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP, self.CI.CP_SP)
       self.CP = self.CI.CP
@@ -183,6 +205,27 @@ class Car:
 
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
+
+  def _ask_car(self):
+    """Asks the car again for its VIN or one brand's firmware, with a longer wait (fingerprint_update gives it time)."""
+    from opendbc.car.fw_versions import get_fw_versions
+    from opendbc.car.vin import get_vin
+    obd = obd_callback(self.params)
+
+    def vin(timeout: float) -> str:
+      obd(True)
+      try:
+        return get_vin(*self.can_callbacks, (0, 1), timeout=timeout)[2]
+      finally:
+        obd(False)
+
+    def fw(brand: str, timeout: float) -> list:
+      try:
+        return get_fw_versions(*self.can_callbacks, obd, query_brand=brand, timeout=timeout)
+      finally:
+        obd(False)
+
+    return SimpleNamespace(vin=vin, fw=fw)
 
   def state_update(self) -> tuple[car.CarState, custom.CarStateSP, structs.RadarDataT | None]:
     """carState update loop, driven by can"""

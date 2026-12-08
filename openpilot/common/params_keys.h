@@ -26,6 +26,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CarProfiles", {PERSISTENT | BACKUP | DONT_LOG, BYTES}},
     {"AutoRestoreCalibration", {PERSISTENT | BACKUP, BOOL, "0"}},  // car_profiles.py: no finished calibration at a drive's start -> the car's own back
     {"CalibrationRelearn", {PERSISTENT, BOOL, "0"}},
+    {"KnownCarPlatforms", {PERSISTENT | BACKUP, JSON}},  // fingerprint_update.py: VIN -> model of each car recognized
+    {"LearnedFingerprints", {PERSISTENT | BACKUP, JSON}},  // fingerprint_update.py: firmware learned after a dealer update
+    {"FingerprintUpdate", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},  // fingerprint_update.py -> popup + narrator
     {"CarProfileNotice", {CLEAR_ON_MANAGER_START, STRING}},  // car_profiles.py: a car it hasn't seen -> the screen's "new car" popup  // reset calibration pressed: auto restore waits until it has relearned  // car_profiles.py: every car's calibration, packed (sunnylink backs it up)
     {"CarParamsPrevRoute", {PERSISTENT, BYTES}},
     {"CompletedTrainingVersion", {PERSISTENT, STRING, "0"}},

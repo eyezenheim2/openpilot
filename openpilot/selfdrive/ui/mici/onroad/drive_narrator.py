@@ -37,7 +37,8 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
-                                                               SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD,
+                                                               SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S,
+                                                               FingerprintSpeech, chime_for_missing,
                                                                GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -46,7 +47,7 @@ from openpilot.sunnypilot.models.helpers import get_active_model_runner, get_sel
 from openpilot.sunnypilot.models.local_bundles import local_bundle_dicts
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
-from openpilot.selfdrive.ui.audio_routing import line_seconds
+from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, part_path
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
 
@@ -475,6 +476,8 @@ class DriveNarrator(Widget):
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
     self._was_experimental: bool | None = None  # Experimental mode last seen on the road (None: not yet)
     self._cam_resets = ResetWatch()  # the dashcam's camera resets, said aloud
+    self._fingerprint = FingerprintSpeech()  # fingerprint update at the drive's start (selfdrive/car/fingerprint_update.py)
+    self._fp_checked = 0.0
     self._cams_checked = 0.0
     self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
     self._lane_nudge = LaneNudgePrompt()
@@ -766,6 +769,24 @@ class DriveNarrator(Widget):
     if event and ui_state.started and self._voice and (self._greeted or not self._greeting):
       self._say([CAMERAS_RESETTING if event == 'resetting' else CAMERAS_BACK])
 
+  def _update_fingerprint(self, now: float) -> None:
+    """An unrecognized car the comma knows (new firmware after a dealer update): "Updating fingerprint.", then "Car
+    recognized." with a caption of the car's name. Said with narration off too (it's status, like the chestnut lines);
+    the greeting waits for it to finish."""
+    if now - self._fp_checked < 0.5 or not ui_state.started:
+      return
+    self._fp_checked = now
+    if now < self._speaking_until:  # let the line playing finish; the state is kept, nothing is lost
+      return
+    info = ui_state.params.get("FingerprintUpdate")
+    parts = self._fingerprint.update(info)
+    if not parts:
+      return
+    if self._voice:  # a chime until make_clips.py has made the two clips on the comma
+      self._say(chime_for_missing(parts, lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()))
+    if parts[-1] == CAR_RECOGNIZED:
+      self._time_caption, self._time_caption_until = ("Car recognized", info.get("label", "")), now + FINGERPRINT_CAPTION_S
+
   @staticmethod
   def _cam_status() -> dict | None:
     from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import STATUS_PATH
@@ -930,6 +951,7 @@ class DriveNarrator(Widget):
     self._update_chestnut(now)
     self._update_mode(now)
     self._update_cameras(now)
+    self._update_fingerprint(now)
     self._update_park(now)
     self._update_pothole(now)
 

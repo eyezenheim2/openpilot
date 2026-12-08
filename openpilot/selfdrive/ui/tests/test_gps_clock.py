@@ -42,11 +42,12 @@ def test_before_a_fix_the_internet_time_then_gps_wins():
     if url.startswith('http://'):
       raise OSError("plain http blocked")
     return REAL
-  c = GpsClock(wall=lambda: wall[0], fetch=fetch)
+  c = GpsClock(wall=lambda: wall[0], fetch=fetch, mono=lambda: 0.0)
   assert c.now(UTC) is None
   assert c.net_once() and tried[-1].startswith('https://')  # plain http failed, the https spare answered
   assert abs(c.now(UTC).timestamp() - REAL) < 1e-3
-  c.update(_SM('gpsLocation', ms=int((REAL + 2) * 1000)))  # GPS (a little different) takes over
+  c.update(_SM('gpsLocation', ms=int((REAL + 2) * 1000)))  # a fix sets the system clock (timed.py)
+  wall[0] = REAL + 2
   assert abs(c.now(UTC).timestamp() - (REAL + 2)) < 1e-3
 
 
@@ -60,8 +61,39 @@ def test_http_date_reads_the_date_header(monkeypatch):
 
 def test_the_time_of_day_is_told_only_once_gps_has_it():
   wall = [STALE]
-  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL)
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL, mono=lambda: 0.0)
   assert c.net_once()
   assert c.now(UTC) is not None and c.gps_now(UTC) is None  # the internet's time names files; it isn't told
   c.update(_SM('gpsLocation', ms=int(REAL * 1000)))
   assert abs(c.gps_now(UTC).timestamp() - REAL) < 1e-3
+
+
+def test_a_wrong_gps_or_system_clock_loses_to_the_internet():
+  """Seen: "Dec 3, 7:41" on screen on Dec 8 at 3:41, online. The internet time wins when they disagree."""
+  days_behind = REAL - (4 * 86400 + 20 * 3600)
+  wall = [days_behind]
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL, mono=lambda: wall[0] - days_behind)  # time passing
+  c.update(_SM('gpsLocation', ms=int(days_behind * 1000)))  # a "fix" with the wrong time; the system clock as wrong
+  assert c.net_once()
+  assert abs(c.now(UTC).timestamp() - REAL) < 1  # the screen clock
+  assert abs(c.gps_now(UTC).timestamp() - REAL) < 1  # what the narrator says
+  wall[0] += FRESH_S + 5  # the fix gone stale: the (wrong) system clock, still checked
+  assert abs(c.now(UTC).timestamp() - (REAL + FRESH_S + 5)) < 1
+
+
+def test_online_the_system_clock_as_the_park_screen():
+  wall = [REAL + 30]  # the system clock, right (NTP), as on the park screen
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL + 30, mono=lambda: 0.0)
+  assert c.net_once()
+  c.update(_SM('gpsLocation', ms=int((REAL - 4 * 86400) * 1000)))  # a GPS "fix" days off
+  assert abs(c.now(UTC).timestamp() - wall[0]) < 1e-3 and abs(c.gps_now(UTC).timestamp() - wall[0]) < 1e-3
+
+
+def test_the_system_clock_corrected_after_the_internet_time_was_read():
+  """The internet time is kept against the monotonic clock: a jump of the system clock (NTP, a fix) doesn't shift it."""
+  wall, mono = [REAL - 5 * 86400], [100.0]  # the system clock days behind at boot
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL, mono=lambda: mono[0])
+  assert c.net_once()
+  assert abs(c.now(UTC).timestamp() - REAL) < 1e-3  # wrong system clock: the internet time
+  wall[0], mono[0] = REAL + 60, 160.0  # a minute later NTP fixes the system clock
+  assert abs(c.now(UTC).timestamp() - (REAL + 60)) < 1e-3  # now the right system clock, not shifted by the jump

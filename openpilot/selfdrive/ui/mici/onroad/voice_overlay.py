@@ -8,6 +8,8 @@
   memo      a big pulsing "MEMO 0:12" at the top while she records a voice memo
   timer     a big countdown at the top while its timer runs ("Hey comma, set a timer for ten minutes")
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
+  panel     a camera offset / steer ratio change or readout: not drawn here; the driving screen opens the same control
+            bar a tap (offset) or a hold (steer ratio) opens, with the new value
   train     "Say "hey comma"  take 3 of 8": recording your own trigger words (Settings -> Device), in the middle
             (draw_train_box, also the popup in Settings)
   mic meter what the USB-C mic hears while she waits for "Hey comma" (after its boost), a row of dashes just under the
@@ -66,6 +68,14 @@ class VoiceOverlay(Widget):
       self._state = s if now - float(s.get("t", 0)) < STALE_S else {}
     except (OSError, ValueError, TypeError):
       self._state = {}
+
+  @property
+  def panel(self) -> dict | None:
+    """{"kind": "offset" | "ratio", "id"}: she changed or read out the camera offset / steer ratio; the driving screen
+    opens its own control bar for it (augmented_road_view) instead of a caption."""
+    self._read()
+    p = self._state.get("panel") if self._state.get("on") else None
+    return p if isinstance(p, dict) and p.get("kind") in ("offset", "ratio") else None
 
   def _render(self, rect: rl.Rectangle) -> None:
     self._read()
