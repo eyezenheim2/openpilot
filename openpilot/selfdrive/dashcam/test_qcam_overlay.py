@@ -245,16 +245,16 @@ def test_the_border_is_green_engaged_white_grey_on_override_and_dark_blue_off():
   assert any(tuple(c) == q.BORDER_COLORS['override'] for c in colours['override'])
 
 
-def test_the_driver_icon_is_at_the_top_right_with_the_experimental_atom_under_it():
+def test_the_driver_icon_is_at_the_top_right_and_no_experimental_mark():
   w, h = 1052, 660
   m0 = q.border(w) + int(h * 0.03)
   r_dm = int(h * 0.11)
   cx = w - m0 - r_dm
   dm = q.Sample(dm_seen=True)
   assert q.video_overlay((w, h), dm).getpixel((cx, m0 + r_dm))[3] > 0  # the driver icon in the corner
-  atom_c = (cx, m0 + 2 * r_dm + int(h * 0.025) + int(h * 0.07))
-  chill, exp = q.video_overlay((w, h), dm), q.video_overlay((w, h), q.Sample(dm_seen=True, experimental=True))
-  assert chill.getpixel(atom_c)[3] == 0 and exp.getpixel(atom_c)[3] > 200  # the atom only in Experimental mode
+  below = (cx, m0 + 2 * r_dm + int(h * 0.025) + int(h * 0.07))  # where the Experimental atom used to be
+  assert q.video_overlay((w, h), q.Sample(dm_seen=True, experimental=True)).getpixel(below)[3] == 0
+  assert list(q.video_overlay((w, h), dm).getdata()) == list(q.video_overlay((w, h), q.Sample(dm_seen=True, experimental=True)).getdata())
 
 
 def test_the_frame_is_as_thick_for_its_size_as_op_replay_clipper_s():
