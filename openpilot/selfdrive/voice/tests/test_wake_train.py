@@ -159,3 +159,15 @@ def test_the_chimes_echo_right_after_the_trigger_words_is_ignored(tmp_path):
   s.wake_heard(10.0)
   assert s.hear(["hey", "comma", "the"], 10.6) is None
   assert said == [[CHIME]] and s.caption[0] == "" and s.listen_until > 13.0
+
+
+def test_experimental_mode_on_the_cars_own_cruise_says_so(tmp_path):
+  said = []
+  s = Voice(FakeParams(ExperimentalMode=False), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'),
+            warned_file=tmp_path / 'w', reference_cfg=tmp_path / 'r.json')
+  s.car = dict(s.car, own_cruise=False)
+  s.hear("hey comma experimental mode on".split(), 1.0)
+  assert not s.params.get_bool("ExperimentalMode") and "gas and brakes" in s.caption[0]
+  s.car = dict(s.car, own_cruise=True)
+  s.hear("hey comma experimental mode on".split(), 5.0)
+  assert s.params.get_bool("ExperimentalMode") and s.caption[0] == "Experimental mode on"

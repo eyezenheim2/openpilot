@@ -357,6 +357,9 @@ class Voice:
       self.cabin.stop()
       self.rec_since = None
       self._reply("Recording stopped", None, t)
+    elif n in ("experimental_on", "experimental_off") and self.car.get("own_cruise") is False:
+      # the car's own cruise (openpilot not on the gas and brakes): openpilot ignores the mode and the screen clears it
+      self._reply("Experimental mode needs openpilot on the gas and brakes", None, t)
     elif n == "experimental_on":
       p.put_bool("ExperimentalMode", True)
       self._reply("Experimental mode on", ["Experimental mode on."], t)

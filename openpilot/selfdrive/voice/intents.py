@@ -227,7 +227,8 @@ def parse(tokens: list[str]) -> Command | None:
     return Command("mic_on") if sw is True else Command("mic_off") if sw is False else None
 
   # steer ratio
-  if _has(w, {"steer", "steering"}) and ("ratio" in w or w & {"tighter", "looser", "up", "down"}):
+  if (_has(w, {"steer", "steering"}) and ("ratio" in w or w & {"tighter", "looser", "up", "down"})) or \
+     ("ratio" in w and w & {"up", "down"}):  # "ratio up" / "ratio down" on their own, as the README lists them
     if "range" in w:
       return Command("ratio_range")
     if "fixed" in w:
