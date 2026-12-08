@@ -64,7 +64,8 @@ WEATHER_WAIT_S = 8.0  # s she waits for a fresh forecast before giving up
 VOLUME_PARAM, VOLUME_STEP, VOLUME_MIN, VOLUME_MAX = "DriveNarrationVolume", 10, 10, 100  # her voice, %
 SPEED_RANGE = {False: (20, 90), True: (30, 145)}  # mph / km/h she can set (openpilot's own cruise)
 SPEED_CONFIRM_JUMP = 15  # a set speed this much over the current one is asked back first
-SPEED_WAIT_S = 2.0  # s to see the new set speed on the car before saying it didn't take
+SPEED_WAIT_S = 2.0
+EXP_WAIT_S = 2.5  # s for openpilot to show the new mode before she says it didn't switch  # s to see the new set speed on the car before saying it didn't take
 MPH = 1.609344  # km/h
 PAN = {"pan_left": ("left", "Panning left."), "pan_right": ("right", "Panning right."),
        "pan_center": ("center", "Camera centered.")}
@@ -161,7 +162,7 @@ LINES = [
   "Seatbelt unbuckled.", "Doors closed.", "Engage openpilot first.", "Set speed works with openpilot's own cruise only.",
   "Couldn't change the set speed.", "No set speed yet.",
   "Mic level", "That's as high as it goes.", "That's as low as it goes.",
-  "Experimental mode needs openpilot on the gas and brakes.", "Trigger words saved.",
+  "Experimental mode needs openpilot on the gas and brakes.", "Trigger words saved.", "Experimental mode didn't switch.",
 ] + GREET_EXTRAS
 MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/voice/memos (soundd, audio_routing)
 
@@ -273,6 +274,7 @@ class Voice:
     self.pan_result: tuple[str, dict] | None = None
     self.speed_request = speed_request
     self.speed_wait: tuple[float, int, float] | None = None  # (km/h asked, as said, give up at)
+    self.exp_wait: tuple[bool, float] | None = None  # (experimental asked, give up at): answered once openpilot shows it
     self.now = now
     self.rng = rng or random.Random()
     self.boost = self._boost_param()  # the USB-C mic turned up this many times for the recognizer
@@ -372,12 +374,13 @@ class Voice:
     elif n in ("experimental_on", "experimental_off") and self.car.get("own_cruise") is False:
       # the car's own cruise (openpilot not on the gas and brakes): openpilot ignores the mode and the screen clears it
       self._reply("Experimental mode needs openpilot on the gas and brakes", None, t)
-    elif n == "experimental_on":
-      p.put_bool("ExperimentalMode", True)
-      self._reply("Experimental mode on", ["Experimental mode on."], t)
-    elif n == "experimental_off":
-      p.put_bool("ExperimentalMode", False)
-      self._reply("Chill mode", ["Chill mode."], t)
+    elif n in ("experimental_on", "experimental_off"):
+      on = n == "experimental_on"
+      p.put_bool("ExperimentalMode", on)
+      if self.car.get("experimental") is None:  # openpilot's own state unknown (not driving): as before, right away
+        self._exp_said(on, t)
+      else:  # answered once openpilot shows it (tick), or "didn't switch"
+        self.exp_wait = (on, t + EXP_WAIT_S)
     elif n in ("follow_closer", "follow_farther"):
       cur = int(p.get("LongitudinalPersonality", return_default=True) or 1)
       new = max(0, cur - 1) if n == "follow_closer" else min(2, cur + 1)
@@ -925,9 +928,23 @@ class Voice:
     self._reply(f"Steer ratio {target:.1f}", ["Steer ratio"] + ratio_parts(target), t)
     self._panel("ratio", t)
 
+  def _exp_said(self, on: bool, t: float) -> None:
+    if on:
+      self._reply("Experimental mode on", ["Experimental mode on."], t)
+    else:
+      self._reply("Chill mode", ["Chill mode."], t)
+
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
     self.car = car
+    if self.exp_wait is not None:
+      on, until = self.exp_wait
+      if car.get("experimental") is None or bool(car.get("experimental")) == on:
+        self.exp_wait = None
+        self._exp_said(on, t)
+      elif t > until:
+        self.exp_wait = None
+        self._reply("Experimental mode didn't switch", None, t)
     self._pan_done(t)
     if self.weather_wait is not None and (not self.weather.busy or t > self.weather_wait):
       self.weather_wait = None
@@ -1204,6 +1221,8 @@ def main() -> None:
     assistant.tick(t, {"v_ego": cs.vEgo, "steering_pressed": bool(cs.steeringPressed), "engaged": bool(engaged),
                     "learned_ratio": float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0,
                     "long_engaged": bool(sm.valid['selfdriveState'] and sm['selfdriveState'].enabled),
+                    "experimental": (bool(sm['selfdriveState'].experimentalMode)
+                                     if sm.alive['selfdriveState'] and sm.valid['selfdriveState'] else None),
                     "own_cruise": own_cruise, "v_cruise": float(getattr(cs, 'vCruiseCluster', 0.0) or 0.0),
                     "door_open": bool(getattr(cs, 'doorOpen', False)),
                     "seatbelt_unlatched": bool(getattr(cs, 'seatbeltUnlatched', False)),
