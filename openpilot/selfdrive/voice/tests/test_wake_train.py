@@ -142,10 +142,20 @@ def test_a_real_try_that_isnt_a_command_still_asks_again(tmp_path):
   assert s.caption[0] == "Sorry, say that again?"
 
 
-def test_she_is_deaf_while_her_chime_plays(tmp_path):
-  s = Voice(FakeParams(), cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w', reference_cfg=tmp_path / 'r.json')
-  s.hear(["hey", "comma"], 5.0)
-  assert 5.0 < s.deaf_until <= 6.0
-  until = s.deaf_until
-  s.wake_heard(5.5)  # heard again right after: no new chime, no longer deaf
-  assert s.deaf_until == until
+def test_the_command_after_a_pause_is_heard(tmp_path):
+  """"Hey comma," a short pause (your takes chime), then "experimental mode on": the recognizer still has it all."""
+  said = []
+  s = Voice(FakeParams(ExperimentalMode=False), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'),
+            warned_file=tmp_path / 'w', reference_cfg=tmp_path / 'r.json')
+  s.wake_heard(10.0)
+  s.hear("hey comma experimental mode on".split(), 11.2)
+  assert s.params.get_bool("ExperimentalMode") and said[0] == [CHIME] and len(said) == 2
+
+
+def test_the_chimes_echo_right_after_the_trigger_words_is_ignored(tmp_path):
+  said = []
+  s = Voice(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
+            reference_cfg=tmp_path / 'r.json')
+  s.wake_heard(10.0)
+  assert s.hear(["hey", "comma", "the"], 10.6) is None
+  assert said == [[CHIME]] and s.caption[0] == "" and s.listen_until > 13.0

@@ -37,7 +37,7 @@ WARNED_FILE = MODEL_ROOT / 'warned_recording'
 SETTING = "VoiceEnabled"
 
 LISTEN_S = 4.0  # s she listens after her name alone
-CHIME_DEAF_S = 0.8  # s she doesn't listen after her chime: its sound in the cabin is never a word
+STRAY_S = 3.0  # s after her chime: one word that isn't a command is its echo (or a bump), not a try
 WOKE_AGAIN_S = 2.0  # the trigger words heard again this soon (your takes, then the recognizer): one chime
 CONFIRM_S = 5.0  # s to answer "Did you say …?"
 HOLD_S = 5.0  # s to put force on the wheel for a camera offset change
@@ -273,7 +273,6 @@ class Voice:
     self.boost = self._boost_param()  # the USB-C mic turned up this many times for the recognizer
     self.level = 0.0  # what she hears (after the boost), 0-1, the loudest since the screen last looked
     self.woke_at = -1e9  # the trigger words alone last heard (the chime)
-    self.deaf_until = -1e9  # her own chime playing: the recognizer hears silence meanwhile
 
   # ---------------------------------------------------------------- hearing
   def hear(self, words: list[str], t: float, min_conf: float = 1.0) -> Command | None:
@@ -296,8 +295,8 @@ class Voice:
       self.wake_heard(t)  # her name alone: listening for a few seconds
       return None
     cmd = parse(rest)
-    if cmd is None and not called and len(rest) == 1:
-      return None  # one stray word while she listens (her own chime, a bump): not a try, she keeps listening
+    if cmd is None and len(rest) == 1 and (not called or t - self.woke_at < STRAY_S):
+      return None  # one stray word just after her chime (its echo, a bump): not a try, she keeps listening
     self.listen_until = -1e9
     if cmd is None:
       self._reply("Sorry, say that again?", None, t)
@@ -317,7 +316,6 @@ class Voice:
     self.listen_until = t + LISTEN_S
     if not again:
       self.say([CHIME])
-      self.deaf_until = t + CHIME_DEAF_S
 
   # ---------------------------------------------------------------- doing
   def do(self, cmd: Command, t: float) -> Command:
@@ -1185,8 +1183,6 @@ def main() -> None:
       assistant.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
       assistant.audio(pcm, t)
       heard = assistant.hearing(pcm)  # turned up for the recognizer only (the meter on screen shows this)
-      if t < assistant.deaf_until:  # her chime: silence instead, so its echo isn't heard as a word ("Sorry, say that again?")
-        heard = bytes(len(heard))
       if trainer.active:  # recording your trigger words: nothing you say is a command meanwhile
         ev = trainer.feed(heard, t)
         if ev in ("take", "redo", "again"):
@@ -1200,9 +1196,7 @@ def main() -> None:
         heard = b""
       elif matcher.usable(assistant.wake) and not assistant.memo.recording and t > assistant.listen_until:
         if matcher.feed(heard):  # your own takes: the chime as soon as you pause, before the recognizer's done
-          assistant.wake_heard(t)
-          if rec is not None:  # the recognizer starts over after the trigger words: it never hears them (or the chime) twice
-            rec.Reset()
+          assistant.wake_heard(t)  # the recognizer goes on hearing: "hey comma, <pause> experimental mode on" is one try
           cloudlog.event("voice: heard (own takes)")
       else:
         matcher.seg.reset()  # not comparing now: nothing half-heard is kept for later
