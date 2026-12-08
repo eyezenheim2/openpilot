@@ -3,6 +3,7 @@ with the car's name, then it closes by itself. Nothing to tap.
 
 card writes FingerprintUpdate as it goes; the whole thing can take under a second, so each step stays up long enough
 to read: "updating" at least UPDATING_MIN_S, "car recognized" RECOGNIZED_S, "couldn't update" FAILED_S.
+When a module didn't answer, card asks the car again: the popup counts the tries ("asking the car again, 2 of 5").
 """
 import time
 
@@ -13,6 +14,12 @@ FAILED_S = 6.0
 NAME_CHARS = 20
 
 UPDATING = ("updating", "fingerprint…\nnew firmware found,\nlearning it")
+
+
+def updating_text(attempt: int = 1, attempts: int = 1) -> tuple[str, str]:
+  if attempt <= 1:
+    return UPDATING
+  return "updating", f"fingerprint…\nasking the car again\n({attempt} of {attempts})"
 
 
 def text(state: str, name: str) -> tuple[str, str]:
@@ -32,13 +39,15 @@ class Notice:
     self.shown_state: str | None = None
     self.shown_at = 0.0
     self.target: dict = {}  # the latest FingerprintUpdate for that id
+    self.shown_attempt = 1
 
   def step(self, info, now: float) -> tuple[str, tuple[str, str] | None]:
     """-> (action, text): ("open", text), ("set", text), ("close", None) or ("", None)."""
     if isinstance(info, dict) and info.get("id") and info.get("id") != self.seen:
       self.seen, self.shown_state, self.shown_at = info["id"], "updating", now
       self.target = info
-      return "open", UPDATING
+      self.shown_attempt = int(info.get("attempt", 1) or 1)
+      return "open", updating_text(self.shown_attempt, int(info.get("attempts", 1) or 1))
     if self.shown_state is None:
       return "", None
     if isinstance(info, dict) and info.get("id") == self.seen:
@@ -49,6 +58,10 @@ class Notice:
       if state in ("recognized", "failed") and now - self.shown_at >= UPDATING_MIN_S:
         self.shown_state, self.shown_at = state, now
         return "set", text(state, target.get("label", ""))
+      attempt = int(target.get("attempt", 1) or 1)
+      if state == "updating" and attempt != self.shown_attempt:
+        self.shown_attempt = attempt
+        return "set", updating_text(attempt, int(target.get("attempts", 1) or 1))
       return "", None
     if now - self.shown_at >= (RECOGNIZED_S if self.shown_state == "recognized" else FAILED_S):
       self.shown_state = None

@@ -2,6 +2,7 @@
 import os
 import time
 import threading
+from types import SimpleNamespace
 
 import openpilot.cereal.messaging as messaging
 
@@ -123,7 +124,7 @@ class Car:
         try:
           new_CI = fingerprint_update.try_update(self.params, self.CI, lambda cached: get_car(
             *self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached,
-            None, init_params_list_sp, is_release_sp))
+            None, init_params_list_sp, is_release_sp), ask=self._ask_car())
           if new_CI is not None:
             self.CI = new_CI
         except Exception:
@@ -204,6 +205,27 @@ class Car:
 
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
+
+  def _ask_car(self):
+    """Asks the car again for its VIN or one brand's firmware, with a longer wait (fingerprint_update gives it time)."""
+    from opendbc.car.fw_versions import get_fw_versions
+    from opendbc.car.vin import get_vin
+    obd = obd_callback(self.params)
+
+    def vin(timeout: float) -> str:
+      obd(True)
+      try:
+        return get_vin(*self.can_callbacks, (0, 1), timeout=timeout)[2]
+      finally:
+        obd(False)
+
+    def fw(brand: str, timeout: float) -> list:
+      try:
+        return get_fw_versions(*self.can_callbacks, obd, query_brand=brand, timeout=timeout)
+      finally:
+        obd(False)
+
+    return SimpleNamespace(vin=vin, fw=fw)
 
   def state_update(self) -> tuple[car.CarState, custom.CarStateSP, structs.RadarDataT | None]:
     """carState update loop, driven by can"""

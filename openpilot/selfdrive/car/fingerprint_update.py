@@ -13,10 +13,15 @@ drive's start, before dashcam mode ever takes hold:
     is recognized straight away
 
 A car it has never seen, or one without a readable VIN, stays in dashcam mode: it never guesses a model.
+
+It gives the car time: a module that didn't answer at startup (the car started quickly, a module still waking up)
+is the usual reason a match fails, so while one of the model's essential modules is missing it asks the car again,
+waiting longer each time (FW_TIMEOUTS, WAIT_S apart), up to UPDATE_BUDGET_S. An unreadable VIN gets the same: asked
+again with longer waits, when the comma knows any car at all. The popup counts the tries.
 Both settings are backed up by sunnylink, so a reset keeps them.
 
 FingerprintUpdate (the screen's popup and the narrator): {"id", "state": "updating" | "recognized" | "failed",
-"label", "time"}.
+"label", "time", "attempt", "attempts"}.
 """
 import time
 from types import SimpleNamespace
@@ -26,6 +31,10 @@ LEARNED_PARAM = "LearnedFingerprints"  # {platform: [[ecu, address, subAddress o
 NOTICE_PARAM = "FingerprintUpdate"
 MAX_KNOWN = 10
 MAX_LEARNED_PER_PLATFORM = 40
+FW_TIMEOUTS = (0.3, 0.6, 1.0, 1.5)  # s each module gets to answer, on each ask after the first
+VIN_TIMEOUTS = (0.5, 1.0)
+WAIT_S = 1.0  # s between asks: a module still waking up gets a moment
+UPDATE_BUDGET_S = 20.0  # s the whole update may take before it gives up (the drive's start waits on it)
 
 
 def good_vin(vin: str | None) -> bool:
@@ -64,6 +73,46 @@ def known_platform(params, vin: str) -> str | None:
     except Exception:
       pass
   return None
+
+
+def knows_any_car(params) -> bool:
+  known = params.get(KNOWN_PARAM)
+  if isinstance(known, dict) and known:
+    return True
+  raw = params.get("CarParamsPersistent")
+  if raw:
+    try:
+      from opendbc.car.structs import car
+      with car.CarParams.from_bytes(raw) as cp:
+        return cp.brand != "mock" and good_vin(cp.carVin)
+    except Exception:
+      pass
+  return False
+
+
+def missing_essential(car_fw, platform: str, fw_versions: dict, brand: str) -> list[str]:
+  """The model's essential modules that didn't answer (asking again may help); empty when they all did."""
+  from opendbc.car.fw_query_definitions import ECU_NAME, ESSENTIAL_ECUS
+  from opendbc.car.fw_versions import FW_QUERY_CONFIGS
+  config = FW_QUERY_CONFIGS[brand]
+  answered = {(fw.address, _sub(fw)) for fw in car_fw if fw.brand == brand and not fw.logging}
+  out = []
+  for ecu, address, sub in (fw_versions.get(platform) or {}):
+    if ecu in ESSENTIAL_ECUS and platform not in config.non_essential_ecus.get(ecu, []) and (address, sub) not in answered:
+      out.append(ECU_NAME.get(ecu, str(ecu)))
+  return out
+
+
+def merge(car_fw: list, more: list) -> list:
+  """car_fw plus the answers in more it doesn't have yet (same module, same version)."""
+  have = {(f.brand, f.address, _sub(f), bytes(f.fwVersion)) for f in car_fw}
+  out = list(car_fw)
+  for f in more:
+    k = (f.brand, f.address, _sub(f), bytes(f.fwVersion))
+    if k not in have:
+      have.add(k)
+      out.append(f)
+  return out
 
 
 def remember(params, CP) -> None:
@@ -132,36 +181,64 @@ def load_learned(params) -> int:
   return len(apply(learned if isinstance(learned, dict) else {}, FW_VERSIONS))
 
 
-def _notice(params, nid: str, state: str, name: str) -> None:
-  params.put(NOTICE_PARAM, {"id": nid, "state": state, "label": name, "time": time.monotonic()})
+def _notice(params, nid: str, state: str, name: str, attempt: int = 1, attempts: int = 1) -> None:
+  params.put(NOTICE_PARAM, {"id": nid, "state": state, "label": name, "time": time.monotonic(),
+                            "attempt": attempt, "attempts": attempts})
 
 
-def try_update(params, CI, refingerprint) -> object | None:
+def try_update(params, CI, refingerprint, ask=None, sleep=time.sleep, clock=time.monotonic) -> object | None:
   """card came up unrecognized: learn this car's new firmware if it's a car the comma knows. refingerprint(cached)
-  runs get_car again on the firmware already read (no new query). Returns the new CarInterface, else None."""
+  runs get_car again on the firmware already read (no new query). ask (optional) asks the car again:
+  ask.vin(timeout) -> VIN, ask.fw(brand, timeout) -> firmware list. Returns the new CarInterface, else None."""
   from opendbc.car.fingerprints import FW_VERSIONS
   from opendbc.car.fw_versions import MODEL_TO_BRAND, match_fw_to_car
   from openpilot.common.swaglog import cloudlog
 
+  start = clock()
   CP = CI.CP
   vin = CP.carVin
+  if not good_vin(vin) and ask is not None and knows_any_car(params):
+    for timeout in VIN_TIMEOUTS:  # the VIN didn't come back: ask again, longer
+      sleep(WAIT_S)
+      try:
+        vin = ask.vin(timeout)
+      except Exception:
+        cloudlog.exception("fingerprint update: VIN ask failed")
+      if good_vin(vin):
+        cloudlog.event("fingerprint update: VIN read on a second ask")
+        break
   platform = known_platform(params, vin)
   if platform is None or platform not in FW_VERSIONS or platform not in MODEL_TO_BRAND:
     return None
   brand = MODEL_TO_BRAND[platform]
   car_fw = list(CP.carFw)
   nid, name = f"{time.monotonic_ns()}", label(platform)
-  _notice(params, nid, "updating", name)
+  attempts = 1 + (len(FW_TIMEOUTS) if ask is not None else 0)
+  _notice(params, nid, "updating", name, 1, attempts)
   cloudlog.event("fingerprint update: car unrecognized, known VIN", platform=platform)
 
-  entries = new_entries(car_fw, platform, vin, FW_VERSIONS, brand)
-  added = apply({platform: entries}, FW_VERSIONS)
-  _exact, candidates = match_fw_to_car(car_fw, vin, log=False)
-  if candidates != {platform}:
+  attempt, entries, added = 1, [], []
+  while True:
+    entries = new_entries(car_fw, platform, vin, FW_VERSIONS, brand)
+    added = apply({platform: entries}, FW_VERSIONS)
+    _exact, candidates = match_fw_to_car(car_fw, vin, log=False)
+    if candidates == {platform}:
+      break
     undo(added)
-    _notice(params, nid, "failed", name)
-    cloudlog.event("fingerprint update: no match", platform=platform, candidates=sorted(candidates), new=len(entries))
-    return None
+    missing = missing_essential(car_fw, platform, FW_VERSIONS, brand)
+    cloudlog.event("fingerprint update: no match yet", platform=platform, attempt=attempt, missing=missing,
+                   candidates=sorted(candidates), new=len(entries))
+    # asking again only helps when a module didn't answer, and only while there's time left
+    if ask is None or not missing or attempt >= attempts or clock() - start + WAIT_S > UPDATE_BUDGET_S:
+      _notice(params, nid, "failed", name, attempt, attempts)
+      return None
+    attempt += 1
+    _notice(params, nid, "updating", name, attempt, attempts)
+    sleep(WAIT_S)
+    try:
+      car_fw = merge(car_fw, ask.fw(brand, FW_TIMEOUTS[attempt - 2]))
+    except Exception:
+      cloudlog.exception("fingerprint update: firmware ask failed")
 
   try:
     new_CI = refingerprint(SimpleNamespace(brand=brand, carFw=car_fw, carVin=vin))
@@ -170,7 +247,7 @@ def try_update(params, CI, refingerprint) -> object | None:
     new_CI = None
   if new_CI is None or new_CI.CP.carFingerprint != platform:
     undo(added)
-    _notice(params, nid, "failed", name)
+    _notice(params, nid, "failed", name, attempt, attempts)
     return None
 
   if entries:
@@ -181,6 +258,6 @@ def try_update(params, CI, refingerprint) -> object | None:
     have = {(e[1], e[2], e[3]) for e in old}
     learned[platform] = (old + [e for e in entries if (e[1], e[2], e[3]) not in have])[-MAX_LEARNED_PER_PLATFORM:]
     params.put(LEARNED_PARAM, learned)
-  _notice(params, nid, "recognized", name)
-  cloudlog.event("fingerprint update: recognized", platform=platform, new=[e[:4] for e in entries])
+  _notice(params, nid, "recognized", name, attempt, attempts)
+  cloudlog.event("fingerprint update: recognized", platform=platform, attempt=attempt, new=[e[:4] for e in entries])
   return new_CI

@@ -39,3 +39,12 @@ def test_chime_until_clips_made():
   assert chime_for_missing([FINGERPRINT_UPDATING], lambda p: False) == [CHIME]
   assert chime_for_missing([FINGERPRINT_UPDATING, CAR_RECOGNIZED], lambda p: False) == [CHIME, CHIME]
   assert chime_for_missing([CAR_RECOGNIZED], lambda p: True) == [CAR_RECOGNIZED]
+
+
+def test_popup_counts_tries():
+  n = fn.Notice()
+  n.step({"id": "4", "state": "updating", "attempt": 1, "attempts": 5}, 0.0)
+  action, txt = n.step({"id": "4", "state": "updating", "attempt": 2, "attempts": 5}, 1.0)
+  assert action == "set" and "2 of 5" in txt[1]
+  assert n.step({"id": "4", "state": "updating", "attempt": 2, "attempts": 5}, 1.5) == ("", None)
+  assert n.step({"id": "4", "state": "recognized", "attempt": 3, "attempts": 5}, 5.0)[1][0] == "car recognized"

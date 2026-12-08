@@ -120,3 +120,76 @@ def test_remember():
 
 def test_label():
   assert fu.label("HONDA_ACCORD_11G") == "Honda Accord 11G"
+
+
+def drop(fw, ecu_name):
+  return [f for f in fw if str(f.ecu) != ecu_name]
+
+
+class Asker:
+  """The car on a second ask: answers with the full firmware (the slow module woke up)."""
+  def __init__(self, fw, vin=VIN, wake_on=1):
+    self.fw_full, self.vin_value, self.wake_on, self.fw_calls, self.vin_calls = fw, vin, wake_on, [], []
+
+  def fw(self, brand, timeout):
+    self.fw_calls.append(timeout)
+    return self.fw_full if len(self.fw_calls) >= self.wake_on else []
+
+  def vin(self, timeout):
+    self.vin_calls.append(timeout)
+    return self.vin_value
+
+
+def essential_names():
+  from opendbc.car.fw_query_definitions import ECU_NAME, ESSENTIAL_ECUS
+  return [ECU_NAME[k[0]] for k in FW_VERSIONS[PLATFORM] if k[0] in ESSENTIAL_ECUS]
+
+
+def test_slow_module_asked_again():
+  slow = essential_names()[-1]
+  p = FakeParams(KnownCarPlatforms={VIN: str(PLATFORM)})
+  asker = Asker(car_fw(True), wake_on=2)
+  new = fu.try_update(p, mock_CI(drop(car_fw(True), slow)), refingerprint, ask=asker, sleep=lambda s: None)
+  assert new is not None and new.CP.carFingerprint == PLATFORM
+  assert asker.fw_calls == list(fu.FW_TIMEOUTS[:2])  # longer each time
+  assert p.d["FingerprintUpdate"]["state"] == "recognized" and p.d["FingerprintUpdate"]["attempt"] == 3
+
+
+def test_module_never_answers_gives_up():
+  slow = essential_names()[-1]
+  p = FakeParams(KnownCarPlatforms={VIN: str(PLATFORM)})
+  asker = Asker(drop(car_fw(True), slow))
+  assert fu.try_update(p, mock_CI(drop(car_fw(True), slow)), refingerprint, ask=asker, sleep=lambda s: None) is None
+  assert len(asker.fw_calls) == len(fu.FW_TIMEOUTS)
+  assert p.d["FingerprintUpdate"]["state"] == "failed"
+  assert all(b"NEW-DEALER-FW\x00" not in v for v in FW_VERSIONS[PLATFORM].values())
+
+
+def test_all_answered_no_pointless_asks():
+  p = FakeParams(KnownCarPlatforms={VIN: str(PLATFORM)})
+  asker = Asker(car_fw(True))
+  assert fu.try_update(p, mock_CI(car_fw(True)), refingerprint, ask=asker, sleep=lambda s: None) is not None
+  assert asker.fw_calls == []
+
+
+def test_time_budget():
+  slow = essential_names()[-1]
+  p = FakeParams(KnownCarPlatforms={VIN: str(PLATFORM)})
+  t = [0.0]
+  asker = Asker(drop(car_fw(True), slow))
+  fu.try_update(p, mock_CI(drop(car_fw(True), slow)), refingerprint, ask=asker,
+                sleep=lambda s: t.__setitem__(0, t[0] + s + 8.0), clock=lambda: t[0])
+  assert len(asker.fw_calls) < len(fu.FW_TIMEOUTS)
+
+
+def test_vin_asked_again():
+  p = FakeParams(KnownCarPlatforms={VIN: str(PLATFORM)})
+  asker = Asker(car_fw(True))
+  new = fu.try_update(p, mock_CI(car_fw(True), vin="0" * 17), refingerprint, ask=asker, sleep=lambda s: None)
+  assert new is not None and asker.vin_calls == [fu.VIN_TIMEOUTS[0]]
+
+
+def test_vin_not_asked_when_no_car_known():
+  asker = Asker(car_fw(True))
+  assert fu.try_update(FakeParams(), mock_CI(car_fw(True), vin="0" * 17), refingerprint, ask=asker, sleep=lambda s: None) is None
+  assert asker.vin_calls == []
