@@ -75,7 +75,8 @@ def test_camera_offset_waits_for_the_wheel_one_step_at_a_time(tmp_path):
   s.hear("hey comma move left".split(), 1.0)  # while one is waiting
   assert s.state(1.0)["caption"] == "One at a time"
   s.tick(2.0, dict(car, steering_pressed=True))  # hands on the wheel: one step
-  assert s.params.get("CameraOffset") == 0.03 and s.state(2.0)["prompt"]["text"] == "Moved: +0.03" and s.state(2.0)["caption"] == "Camera offset: +0.03"
+  st = s.state(2.0)  # the driving screen's own camera offset bar, not her caption or a box
+  assert s.params.get("CameraOffset") == 0.03 and st["panel"]["kind"] == "offset" and st["prompt"] is None and st["caption"] == ""
   s.hear("hey comma move right".split(), 3.0)  # within 2 s of the change
   assert s.state(3.0)["caption"] == "One at a time"
   s.hear("hey comma move right".split(), 9.0)
@@ -99,7 +100,7 @@ def test_steer_ratio_standstill_only_from_the_list(tmp_path):
   s.hear("hey comma change steer ratio to sixteen point one".split(), 1.0)
   assert s.params.get_bool("FixedSteerRatioEnabled") and s.params.get("FixedSteerRatio") == 16.1
   assert s.params.get("FixedSteerRatioBase") == 15.3 and said[-1] == ["Steer ratio", "16", "point", "1"]
-  assert s.state(1.1)["prompt"] == {"text": "Steer ratio 16.1", "state": "done", "left": 0.0}  # big, as the offset
+  assert s.state(1.1)["panel"]["kind"] == "ratio" and s.state(1.1)["caption"] == ""  # the steer ratio bar
   s.hear("hey comma steer ratio twenty three".split(), 2.0)  # 125% of 15.3 is 19.1
   assert s.params.get("FixedSteerRatio") == 16.1 and "isn't in range" in s.state(2.0)["caption"]
   s.hear("hey comma steering tighter".split(), 3.0)
@@ -183,9 +184,10 @@ def test_steer_ratio_and_offset_status_shown_big(tmp_path):
   s, said = _voice(tmp_path, CameraOffset=-0.02)
   s.tick(0.0, {"v_ego": 5.0, "steering_pressed": False, "learned_ratio": 15.3})
   s.hear("hey comma show steer ratio".split(), 0.0)
-  assert s.state(0.1)["prompt"]["text"] == "Steer ratio 15.3 (learned)"
+  assert s.state(0.1)["panel"]["kind"] == "ratio" and s.state(0.1)["prompt"] is None
   s.hear("hey comma show camera offset".split(), 10.0)
-  assert s.state(10.1)["prompt"]["text"] == "Camera offset: -0.02"
+  assert s.state(10.1)["panel"]["kind"] == "offset" and s.state(10.1)["caption"] == ""
+  assert "panel" not in s.state(19.0)  # gone after a few seconds
   assert said[-1] == ["Camera offset,", "minus", "zero", "point", "zero", "2"]
   s.hear("hey comma steering looser".split(), 20.0)  # moving: refused, shown grey
   assert s.state(20.1)["prompt"] == {"text": "Steer ratio: stop first", "state": "none", "left": 0.0}

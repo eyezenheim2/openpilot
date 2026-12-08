@@ -246,6 +246,7 @@ class Voice:
     self.caption: tuple[str, float] = ("", -1e9)
     self.warn: tuple[str, float] = ("", -1e9)
     self.prompt: dict | None = None  # the hold-the-wheel prompt: {"text", "deadline", "state", "until", "step"}
+    self.panel: dict | None = None  # the control bar to open on the driving screen (_panel)
     self.last_offset_t = -1e9
     self.rec_since: float | None = None
     self.timer_end: float | None = None  # the timer, on the monotonic clock
@@ -371,7 +372,7 @@ class Voice:
     elif n == "offset_status":
       v = float(p.get("CameraOffset", return_default=True) or 0.0)
       self._reply(f"Camera offset: {offset_text(v)}", ["Camera offset,"] + offset_parts(v), t)
-      self._show(f"Camera offset: {offset_text(v)}", True, t)
+      self._panel("offset", t)
     elif n.startswith("ratio_"):
       self._ratio(cmd, t)
     elif n.startswith("timer_"):
@@ -795,6 +796,14 @@ class Voice:
       return
     self.prompt = {"text": text, "deadline": t, "state": "done" if ok else "none", "until": t + CAPTION_S, "step": 0}
 
+  def _panel(self, kind: str, t: float) -> None:
+    """Show the value on the driving screen's own control bar (the one a tap or a hold opens: "offset" or "ratio")
+    instead of her small caption and the box: she still says it. Never over a hold-the-wheel prompt that's waiting."""
+    self.caption = ("", 0.0)
+    if self.prompt is not None and self.prompt["state"] != "wait":
+      self.prompt = None
+    self.panel = {"kind": kind, "id": f"{kind}-{t:.3f}", "until": t + CAPTION_S}
+
   def _reply(self, text: str, parts: list[str] | None, t: float) -> None:
     """Caption `text`; the narrator says `parts` (default: the caption itself, one of LINES)."""
     self.caption = (text, t + CAPTION_S)
@@ -848,7 +857,7 @@ class Voice:
       if cur:
         self._reply(f"Steer ratio {cur:.1f}, {'fixed' if enabled else 'learned'}",
                     ["Steer ratio"] + ratio_parts(cur) + ["fixed." if enabled else "learned."], t)
-        self._show(f"Steer ratio {cur:.1f} ({'fixed' if enabled else 'learned'})", True, t)
+        self._panel("ratio", t)
       return
     if base is None:
       self._reply("The steer ratio isn't learned yet", None, t)
@@ -868,7 +877,7 @@ class Voice:
       p.put_bool("FixedSteerRatioEnabled", False)
       p.remove("FixedSteerRatioBase")
       self._reply("Learned steer ratio", None, t)
-      self._show(f"Steer ratio {learned:.1f} (learned)" if learned > 0 else "Learned steer ratio", True, t)
+      self._panel("ratio", t)
       return
     if n == "ratio_fixed_on":
       target = base
@@ -884,14 +893,14 @@ class Voice:
       target = round((cur or base) + step, 1)
       if target < values[0] - 1e-6 or target > values[-1] + 1e-6:
         self._reply("That's as far as it goes", None, t)
-        self._show(f"Steer ratio {cur or base:.1f}: as far as it goes", False, t)
+        self._panel("ratio", t)
         return
     if not enabled:
       p.put("FixedSteerRatioBase", float(base))
       p.put_bool("FixedSteerRatioEnabled", True)
     p.put("FixedSteerRatio", float(target))
     self._reply(f"Steer ratio {target:.1f}", ["Steer ratio"] + ratio_parts(target), t)
-    self._show(f"Steer ratio {target:.1f}", True, t)
+    self._panel("ratio", t)
 
   # ---------------------------------------------------------------- every frame
   def tick(self, t: float, car: dict) -> None:
@@ -937,8 +946,9 @@ class Voice:
         v = round(max(-OFFSET_MAX, min(OFFSET_MAX, v + pr["step"] * OFFSET_STEP)), 2)
         self.params.put("CameraOffset", v)
         self.last_offset_t = t
-        pr.update(state="done", text=f"Moved: {offset_text(v)}", until=t + CAPTION_S)
+        self.prompt = None
         self._reply(f"Camera offset: {offset_text(v)}", ["Camera offset,"] + offset_parts(v), t)
+        self._panel("offset", t)
       elif t > pr["deadline"]:
         pr.update(state="none", text="No change", until=t + CAPTION_S)
         self._reply("No change. Hands on the wheel first", None, t)
@@ -953,6 +963,8 @@ class Voice:
          "rec_since": self.rec_since, "prompt": None,
          "timer": clock(self.timer_end - t) if self.timer_end is not None else "",
          "memo": clock(self.memo.elapsed(t)) if self.memo.recording else ""}
+    if self.panel is not None and t <= self.panel["until"]:
+      s["panel"] = {"kind": self.panel["kind"], "id": self.panel["id"]}
     if self.prompt is not None:
       s["prompt"] = {"text": self.prompt["text"], "state": self.prompt["state"],
                      "left": max(0.0, self.prompt["deadline"] - t) if self.prompt["state"] == "wait" else 0.0}

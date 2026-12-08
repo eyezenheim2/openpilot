@@ -36,8 +36,10 @@ Until the setup is done her chip reads **"comma: setup"** and nothing listens.
 - **Her voice:** every reply is a narrator line (voiced.LINES, plus the narrator's number clips); `make_clips.py`
   makes the missing ones on the comma (section 7). A line still without its clip is a chime, the numbers, and her caption.
 - **Where she shows:** her chip at the bottom left, just over the analog clock (clear of the speed), her captions at the bottom.
-- **The big box:** steer ratio results (status, range, a new value, refusals) and the camera offset's status show in
-  the same big box as the camera offset's result: green for a value or a change, grey when refused.
+- **The control bar:** a camera offset change or readout opens the driving screen's own camera offset bar (the one a
+  tap opens), and a steer ratio change or readout its steer ratio bar (the one a hold opens), with the new value, for
+  5 s, instead of her small caption. Steer ratio range and refusals ("stop first", out of range) still show in the
+  big box, grey when refused.
 - **Not yet:** voice A–D, "how's the drive?", debug and camera-view commands, the small REC dot on the home screen.
 - **The dashcam's mic:** with the car on, micd has the USB-C mic, so the front camera's videos take their sound from
   micd (the same samples) instead of their own `arecord`; with the car off (sentry) `arecord` as before.
@@ -200,7 +202,7 @@ There's **no "center"**: every mount is different, so zero isn't anyone's real c
 2. The assistant: **"Hands on the wheel."** Nothing changes yet.
 3. The driving screen shows **"Hold the wheel to move left 1 cm"**, with a **5-second countdown**. The message stays up the whole time.
 4. **You hold the wheel with a slight turning force**, picked up by the car's steering sensor.
-   - **Force detected** → the message turns green, **"Moved: 3 cm left"** → exactly **one 1 cm step** is applied.
+   - **Force detected** → exactly **one 1 cm step** is applied, and the camera offset bar opens with the new value.
    - **No force within 5 s** → the message turns grey, **"No change"** → "No change. Hands on the wheel first."
 
 ### Rules

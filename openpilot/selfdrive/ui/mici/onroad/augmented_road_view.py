@@ -206,6 +206,7 @@ class AugmentedRoadView(CameraView):
     self._control_press: tuple[float, float, float] | None = None
     self._offset_controls_until = 0.0
     self._steer_ratio_controls_until = 0.0
+    self._voice_panel_seen: str | None = None  # the voice assistant's last offset / steer ratio panel opened
     self._planted_controls_until = 0.0
     self._volume_controls_until = 0.0
     self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
@@ -499,6 +500,7 @@ class AugmentedRoadView(CameraView):
     self._voice.render(self._content_rect)
     # Keep alert popups above the HUD text and background.
     self._alert_renderer.render(self._content_rect)
+    self._open_voice_panel()
     self._draw_camera_and_steer_controls()
     self._draw_screenshot_status()
 
@@ -788,6 +790,24 @@ class AugmentedRoadView(CameraView):
                     rl.Vector2(box.x + (box.width - extent.x) / 2,
                                box.y + (box.height - extent.y) / 2),
                     font_size, 0, rl.WHITE)
+
+  def _open_voice_panel(self) -> None:
+    """"Hey comma, move left" / "steer ratio 16.2": the same control bar a tap (camera offset) or a hold (steer ratio)
+    opens, with the new value, for 5 s, instead of her small caption."""
+    p = self._voice.panel
+    if p is None or p.get("id") == self._voice_panel_seen:
+      return
+    self._voice_panel_seen = p.get("id")
+    now = rl.get_time()
+    self._planted_controls_until = self._volume_controls_until = 0.0
+    if p["kind"] == "offset":
+      self._steer_ratio_controls_until = 0.0
+      self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
+      self._model_renderer._camera_offset = self._camera_offset_value
+      self._offset_controls_until = now + 5.0
+    else:
+      self._offset_controls_until = 0.0
+      self._steer_ratio_controls_until = now + 5.0
 
   def _draw_camera_and_steer_controls(self) -> None:
     now = rl.get_time()
