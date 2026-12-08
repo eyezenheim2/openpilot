@@ -226,6 +226,12 @@ class Profiles:
     n = 0
     for k in CAR_KEYS:
       v = self.params.get(k)
+      if k == "CalibrationParams" and not calibrated(v):
+        # never trade this car's finished calibration for a cleared or unfinished one (a reset, a wipe): keep the
+        # saved one until a new one has finished; auto restore and "restore calibration" can still put it back
+        saved = d / f"{k}.bin"
+        if saved.is_file() and calibrated(saved.read_bytes()):
+          v = saved.read_bytes()
       if v:
         (tmp / f"{k}.bin").write_bytes(v if isinstance(v, bytes) else str(v).encode())
         n += 1

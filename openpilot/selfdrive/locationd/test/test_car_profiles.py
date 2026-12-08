@@ -216,3 +216,27 @@ def test_a_model_never_seen_without_a_vin_is_a_new_car(tmp_path):
   pr.switch(key)
   pr.save(key, "Accord", ACCORD, "HONDA_ACCORD_11G")
   assert pr.resolve("", "HONDA_CIVIC_2022", "honda") == "model_HONDA_CIVIC_2022"
+
+
+def test_save_never_loses_a_finished_calibration(tmp_path):
+  params = P(CalibrationParams=cal_bytes(), LiveTorqueParameters=b"torque")
+  pr = cp.Profiles(params, tmp_path)
+  key = cp.car_key(ACCORD, "HONDA_ACCORD_11G")
+  pr.save(key, "Accord", ACCORD)
+  good = (tmp_path / key / "CalibrationParams.bin").read_bytes()
+  params.remove("CalibrationParams")  # reset / wiped: the minute's save must not throw the good one away
+  pr.save(key, "Accord", ACCORD)
+  assert (tmp_path / key / "CalibrationParams.bin").read_bytes() == good
+  params.put("CalibrationParams", cal_bytes(False))  # relearning, not finished yet: still the good one
+  pr.save(key, "Accord", ACCORD)
+  assert (tmp_path / key / "CalibrationParams.bin").read_bytes() == good
+  from openpilot.cereal import log
+  e = log.Event.new_message()
+  e.init('extrinsicsCalibration')
+  e.extrinsicsCalibration.calStatus = log.ExtrinsicsCalibration.Status.calibrated
+  e.extrinsicsCalibration.validBlocks = 50
+  new = e.to_bytes()
+  assert new != good and cp.calibrated(new)
+  params.put("CalibrationParams", new)  # a new one finished: that's the one kept now
+  pr.save(key, "Accord", ACCORD)
+  assert (tmp_path / key / "CalibrationParams.bin").read_bytes() == new
