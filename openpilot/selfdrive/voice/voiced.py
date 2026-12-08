@@ -94,9 +94,9 @@ def ratio_list(base: float) -> list[float]:
 
 
 def ratio_parts(r: float) -> list[str]:
-  """"16.1" -> the narrator's "16", "point", "1"."""
-  whole, dec = f"{r:.1f}".split(".")
-  return [whole, "point", dec] if dec != "0" else [whole]
+  """"16.1" -> the narrator's "16", "point", "1"; below zero, "minus" first."""
+  whole, dec = f"{abs(r):.1f}".split(".")
+  return (["minus"] if r < 0 and f"{abs(r):.1f}" != "0.0" else []) + ([whole, "point", dec] if dec != "0" else [whole])
 
 
 def offset_text(v: float) -> str:
@@ -109,11 +109,13 @@ def _range_parts(values: list[float]) -> list[str]:
 
 
 def offset_parts(v: float) -> list[str]:
-  """The narrator's clips for an offset, read as the screen shows it but without the minus sign (the screen shows it):
-  "-0.03" -> "zero", "point", "zero", "3"; "+0.03" -> "plus", "zero", "point", "zero", "3"."""
+  """The narrator's clips for an offset, read just as the screen shows it, sign and all:
+  "-0.03" -> "minus", "zero", "point", "zero", "3"; "+0.03" -> "plus", "zero", "point", "zero", "3"."""
   sign, whole, dec = offset_text(v)[0], *offset_text(v)[1:].split(".")
-  digit = lambda d: "zero" if d == "0" else d
-  return (["plus"] if sign == "+" else []) + [digit(whole), "point"] + [digit(d) for d in dec]
+
+  def digit(d: str) -> str:
+    return "zero" if d == "0" else d
+  return (["plus"] if sign == "+" else ["minus"]) + [digit(whole), "point"] + [digit(d) for d in dec]
 
 
 def spoken(text: str) -> str:
@@ -158,6 +160,7 @@ LINES = [
   "Seatbelt unbuckled.", "Doors closed.", "Engage openpilot first.", "Set speed works with openpilot's own cruise only.",
   "Couldn't change the set speed.", "No set speed yet.",
   "Mic level", "That's as high as it goes.", "That's as low as it goes.",
+  "Experimental mode needs openpilot on the gas and brakes.", "Trigger words saved.",
 ] + GREET_EXTRAS
 MEMO = "memo:"  # a narrator part "memo:<file>" plays that memo from /data/voice/memos (soundd, audio_routing)
 
@@ -296,8 +299,12 @@ class Voice:
       self.wake_heard(t)  # her name alone: listening for a few seconds
       return None
     cmd = parse(rest)
-    if cmd is None and len(rest) == 1 and (not called or t - self.woke_at < STRAY_S):
-      return None  # one stray word just after her chime (its echo, a bump): not a try, she keeps listening
+    if cmd is None and len(rest) == 1:
+      # one stray word ("hey comma, uh", her chime's echo, a bump): not a try. After her name it's her name alone
+      # (the chime, once, and she listens); while she listens, she keeps listening. Never a "Sorry".
+      if called:
+        self.wake_heard(t)
+      return None
     self.listen_until = -1e9
     if cmd is None:
       self._reply("Sorry, say that again?", None, t)
