@@ -38,6 +38,7 @@ INSET_SIZE = (120, 90)  # the small view on screen: clear of the speed above and
 VIEW_PARAM_EVERY = 2.0
 CHECK_EVERY = 0.5  # s between status reads
 STALE_S = 3.0  # no status update for this long while recording: the grabber died
+FT_CHECK_EVERY = 10.0  # s between counts of the saved Fairy Tale stops (a new one comes at most once a stop)
 NO_VIDEO_S = 3.0  # no frame for this long: the camera stopped
 DONE_SHOW_S = 8.0  # how long "saved" stays up after a recording ends
 ICON_H = 22
@@ -112,13 +113,29 @@ def camera_letters(status: dict | None) -> list[tuple[str, bool]]:
   return out
 
 
-def drops_label(status: dict | None) -> str | None:
-  """How many times the cameras dropped out this drive ("3 drops"), None before the first."""
+STOPS_PATH = '/data/stop_ref/stops.jsonl'  # the stop recorder's stops (selfdrive/controls/lib/stop_reference.py)
+FT_GOAL = 20  # Fairy Tale stops to collect for the stop reference
+
+
+def count_ft_stops(path: str = STOPS_PATH) -> int:
+  """Fairy Tale stops the recorder has saved (the stop reference's, collected toward FT_GOAL)."""
+  n = 0
   try:
-    n = int((status or {}).get('drops') or 0)
-  except (TypeError, ValueError):
-    return None
-  return f"{n} drop{'s' if n != 1 else ''}" if n > 0 else None
+    with open(path) as f:
+      for line in f:
+        try:
+          if 'fairy tale' in str(json.loads(line).get('model', '')).lower():
+            n += 1
+        except ValueError:
+          continue  # a line cut short
+  except OSError:
+    return 0
+  return n
+
+
+def ft_stops_label(n: int) -> tuple[str, bool]:
+  """("FT 4/20", reached the goal) beside the camera icon, where the camera drop count was."""
+  return f"FT {n}/{FT_GOAL}", n >= FT_GOAL
 
 
 def storage_tag(status: dict | None) -> tuple[str, bool] | None:
@@ -151,6 +168,7 @@ class BlindspotIndicator:
     self._tex: rl.Texture | None = None
     self._tex_size = (0, 0)
     self._preview_counter = -1
+    self._ft_checked, self._ft_stops = -FT_CHECK_EVERY, 0
     self._preview_new_at = -1e9
     self._preview_checked = 0.0
     self._resets = ResetWatch()
@@ -276,12 +294,14 @@ class BlindspotIndicator:
       rl.draw_text_ex(tag_font, text, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
       rl.draw_text_ex(tag_font, text, rl.Vector2(tx, y), 18, 0, WARN if warn else rl.WHITE)
       tx += measure_text_cached(tag_font, text, 18).x
-    drops = drops_label(self._status) if state != DONE else None
-    if drops is not None:
-      # how flaky the cameras are this drive, at a glance
+    if state != DONE:
+      # the Fairy Tale stops collected for the stop reference, toward FT_GOAL (green once there)
+      if now - self._ft_checked >= FT_CHECK_EVERY:
+        self._ft_checked, self._ft_stops = now, count_ft_stops()
+      text, done = ft_stops_label(self._ft_stops)
       tx += 8
-      rl.draw_text_ex(tag_font, drops, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
-      rl.draw_text_ex(tag_font, drops, rl.Vector2(tx, y), 18, 0, rl.Color(255, 255, 255, 200))
+      rl.draw_text_ex(tag_font, text, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
+      rl.draw_text_ex(tag_font, text, rl.Vector2(tx, y), 18, 0, GREEN if done else rl.Color(255, 255, 255, 200))
 
     if reset_message and save == SAVE_HIDDEN and state != DONE:
       self._draw_pill(content, reset_message, rl.Color(0, 90, 30, 215) if reset_message == BACK_TEXT else rl.Color(150, 90, 0, 225))
