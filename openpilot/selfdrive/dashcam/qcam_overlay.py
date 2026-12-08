@@ -519,24 +519,43 @@ def dm_icon(r: int, s: Sample) -> Image.Image | None:
   return im
 
 
+@lru_cache(maxsize=64)
+def drawn_dm_icon(r: int, active: bool, distracted: bool, faded: bool, cone_deg: int) -> Image.Image:
+  """openpilot's driver-monitoring icon drawn, for when its files aren't there: the dark disc, the grey person (head
+  and shoulders), and the cone as an arc round the rim where the driver looks (green, orange when distracted).
+  Drawn 4x larger and scaled down."""
+  k = 4
+  R = r * k
+  im = Image.new('RGBA', (2 * R, 2 * R), (0, 0, 0, 0))
+  d = ImageDraw.Draw(im)
+  fade = 0.35 if faded else 1.0
+  d.ellipse((0, 0, 2 * R - 1, 2 * R - 1), fill=(12, 13, 16, int(235 * fade)))
+  d.ellipse((R * 0.06, R * 0.06, 2 * R - R * 0.06, 2 * R - R * 0.06), outline=(40, 42, 48, int(255 * fade)), width=max(2, int(R * 0.03)))
+  if active:
+    col = CONE_ORANGE if distracted else (40, 200, 70)
+    ring, wd = R * 0.80, int(R * 0.22)
+    d.arc((R - ring, R - ring, R + ring, R + ring), -cone_deg - 30, -cone_deg + 30, fill=(*col, int(255 * fade)), width=wd)
+  person = (*(CONE_ORANGE if distracted else (218, 218, 222)), int(255 * 0.9 * fade))
+  hr = R * 0.23
+  body = Image.new('RGBA', im.size, (0, 0, 0, 0))
+  bd = ImageDraw.Draw(body)
+  bd.ellipse((R - hr, R * 0.80 - hr, R + hr, R * 0.80 + hr), fill=person)  # the head
+  bd.ellipse((R - R * 0.48, R * 1.14, R + R * 0.48, R * 1.90), fill=person)  # the shoulders: a dome ...
+  bd.rectangle((0, int(R * 1.50), 2 * R, 2 * R), fill=(0, 0, 0, 0))  # ... cut flat across the bottom
+  im.alpha_composite(body)
+  return im.resize((2 * r, 2 * r), Image.LANCZOS)
+
+
 def draw_driver(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int, s: Sample) -> None:
-  """Driver monitoring, like the driving screen's corner: openpilot's own icon (dm_icon), or, without its files, a
-  face that turns with the driver's head, with a cross where they look. Green when watched and attentive, orange
-  when distracted, grey when not watching the face."""
+  """Driver monitoring, like the driving screen's corner: openpilot's own icon (dm_icon), or, without its files, the
+  same icon drawn (drawn_dm_icon). The cone points where the driver looks: green when attentive, orange when
+  distracted; faded and without the cone when it's only watching the hands."""
   cx, cy = c
   icon = dm_icon(r, s)
-  if icon is not None:
-    d._image.alpha_composite(icon, (int(cx - r), int(cy - r)))  # the overlay image the ImageDraw draws on
-    return
-  d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(20, 20, 24, 200))
-  col = (GREEN if not s.dm_distracted else ORANGE) if (s.dm_active and s.dm_face) else (150, 150, 150)
-  k = r * 0.9
-  dx = max(-0.3, min(0.3, s.dm_yaw)) * k
-  dy = -max(-0.3, min(0.3, s.dm_pitch)) * k
-  fw, fh = r * 0.46, r * 0.6
-  d.ellipse((cx - fw + dx * 0.4, cy - fh + dy * 0.4, cx + fw + dx * 0.4, cy + fh + dy * 0.4), outline=(*WHITE, 230), width=2)
-  d.line((cx + dx, cy - fh * 0.8 + dy, cx + dx, cy + fh * 0.8 + dy), fill=(*col, 255), width=3)
-  d.line((cx - fw * 0.9 + dx, cy + dy, cx + fw * 0.9 + dx, cy + dy), fill=(*col, 255), width=3)
+  if icon is None:
+    rotation = math.degrees(math.atan2(s.dm_pitch * 2, s.dm_yaw))  # as dm_icon: the cone turned by rotation - 90 from up
+    icon = drawn_dm_icon(r, s.dm_active and s.dm_face, s.dm_distracted, not s.dm_active, round(180 - rotation) // 5 * 5)
+  d._image.alpha_composite(icon, (int(cx - r), int(cy - r)))  # the overlay image the ImageDraw draws on
 
 
 @lru_cache(maxsize=256)
