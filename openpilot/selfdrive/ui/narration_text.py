@@ -223,6 +223,12 @@ ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED]
 FINGERPRINT_CAPTION_S = 4.0  # s the "Car recognized · Honda Accord" caption stays up
 
 
+def chime_for_missing(parts: list[str], have) -> list[str]:
+  """A clip that isn't on the comma yet (make_clips.py not run) plays the chime in its place: the line is never silent.
+  Once the clips are made, the words play instead, no change needed."""
+  return [p if p == CHIME or have(p) else CHIME for p in parts]
+
+
 class FingerprintSpeech:
   """What to say for FingerprintUpdate: "Updating fingerprint." when it starts, "Car recognized." when it worked (both
   together if the update finished before the first was said). Once per update id; nothing for a failed one."""

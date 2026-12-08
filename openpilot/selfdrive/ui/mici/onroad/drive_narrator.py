@@ -37,7 +37,8 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
-                                                               SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S, FingerprintSpeech,
+                                                               SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S,
+                                                               FingerprintSpeech, chime_for_missing,
                                                                GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -46,7 +47,7 @@ from openpilot.sunnypilot.models.helpers import get_active_model_runner, get_sel
 from openpilot.sunnypilot.models.local_bundles import local_bundle_dicts
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
-from openpilot.selfdrive.ui.audio_routing import line_seconds
+from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, part_path
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
 
@@ -781,8 +782,8 @@ class DriveNarrator(Widget):
     parts = self._fingerprint.update(info)
     if not parts:
       return
-    if self._voice:
-      self._say(parts)
+    if self._voice:  # a chime until make_clips.py has made the two clips on the comma
+      self._say(chime_for_missing(parts, lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()))
     if parts[-1] == CAR_RECOGNIZED:
       self._time_caption, self._time_caption_until = ("Car recognized", info.get("label", "")), now + FINGERPRINT_CAPTION_S
 

@@ -1,5 +1,5 @@
 from openpilot.selfdrive.ui.mici import fingerprint_notice as fn
-from openpilot.selfdrive.ui.narration_text import CAR_RECOGNIZED, FINGERPRINT_UPDATING, FingerprintSpeech
+from openpilot.selfdrive.ui.narration_text import CAR_RECOGNIZED, CHIME, FINGERPRINT_UPDATING, FingerprintSpeech, chime_for_missing
 
 
 def test_popup_steps():
@@ -33,3 +33,9 @@ def test_speech():
   # finished before the first line was said: both together
   assert s.update({"id": "2", "state": "recognized"}) == [FINGERPRINT_UPDATING, CAR_RECOGNIZED]
   assert s.update({"id": "3", "state": "failed"}) == []
+
+
+def test_chime_until_clips_made():
+  assert chime_for_missing([FINGERPRINT_UPDATING], lambda p: False) == [CHIME]
+  assert chime_for_missing([FINGERPRINT_UPDATING, CAR_RECOGNIZED], lambda p: False) == [CHIME, CHIME]
+  assert chime_for_missing([CAR_RECOGNIZED], lambda p: True) == [CAR_RECOGNIZED]
