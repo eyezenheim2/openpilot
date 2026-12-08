@@ -295,3 +295,20 @@ def test_pid_steering_gets_its_lateral_accel_from_the_curvature():
           _msg('carState', 3, **state)]
   s = q.read_track(msgs, 'r--1').at(3)
   assert abs(s.des_lat - 0.8) < 1e-6 and abs(s.act_lat - 0.6) < 1e-6 and s.steer_target == 4.0  # 0.002 * 20^2, 0.0015 * 20^2
+
+
+def test_a_minute_starts_with_its_slower_values_not_dashes():
+  ns = types.SimpleNamespace
+  state = {'vEgo': 10.0, 'steeringAngleDeg': 0.0, 'aEgo': 0.0, 'vCruise': 0.0, 'cruiseState': ns(speed=0.0),
+           'steeringPressed': False, 'gasPressed': False, 'brakePressed': False}
+  msgs = [_msg('carState', 1, **state),  # the minute's first sample: nothing slower has come yet
+          _msg('carState', 2, **state),
+          _msg('vehicleParameters', 3, stiffnessFactor=0.997, steerRatio=16.6),
+          _msg('modelDataV2SP', 4, modelConfidence=0.3),
+          _msg('carState', 5, **state),
+          _msg('vehicleParameters', 6, stiffnessFactor=1.001, steerRatio=16.5),
+          _msg('carState', 7, **state)]
+  tr = q.read_track(msgs, 'r--1')
+  assert [(s.stiffness, s.steer_ratio, s.confidence) for s in tr.samples] == [
+    (0.997, 16.6, 0.3), (0.997, 16.6, 0.3), (0.997, 16.6, 0.3), (1.001, 16.5, 0.3)]  # no "--" at the start
+  assert q.read_track([_msg('carState', 1, **state)], 'r--2').samples[0].stiffness is None  # none in the minute: "--"
