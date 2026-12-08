@@ -18,6 +18,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.common.hardware import AGNOS, HARDWARE
 from openpilot.common.version import SP_BRANCH_MIGRATIONS
+from openpilot.common.own_fork import OWN_REPO, is_own_fork, origin_repo
 from openpilot.system.updated.branch_switch_compat import apply_branch_switch_compat
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
@@ -375,6 +376,10 @@ class Updater:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
 
   def fetch_update(self) -> None:
+    if not is_own_fork(OVERLAY_MERGED):  # only ever your own fork: never sunnypilot's (or anyone's) updates
+      cloudlog.warning(f"updater: origin is {origin_repo(OVERLAY_MERGED) or 'unknown'}, not {OWN_REPO}: not fetching")
+      self.params.put("UpdaterState", "idle", block=True)
+      return
     cloudlog.info("attempting git fetch inside staging overlay")
 
     self.params.put("UpdaterState", "downloading...", block=True)
