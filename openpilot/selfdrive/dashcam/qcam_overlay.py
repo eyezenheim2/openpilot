@@ -284,50 +284,6 @@ def project(s: Sample, pts, size: tuple[int, int]):
   return [None if z < 1e-3 else (x / z, y / z) for x, y, z in v.T]
 
 
-@lru_cache(maxsize=4)
-def experimental_mark(r: int) -> Image.Image:
-  """openpilot's Experimental-mode mark: two thick orbits crossed in an X and linked (each passes over the other
-  once), orange at their ends shading to red near the middle, round a red nucleus, on a dark disc. Drawn 4x larger
-  and scaled down, so the curves are smooth."""
-  k = 4
-  R = r * k
-  bg = (14, 14, 16, 235)
-  im = Image.new('RGBA', (2 * R, 2 * R), (0, 0, 0, 0))
-  d = ImageDraw.Draw(im)
-  d.ellipse((0, 0, 2 * R - 1, 2 * R - 1), fill=bg)
-  lw = max(2, int(R * 0.10))
-  halo = lw + max(2, int(R * 0.07))  # the dark gap where one orbit passes over the other
-  a, b = R * 0.74, R * 0.27
-  steps = 96
-
-  def orbit(rot: float) -> list[tuple[float, float, float]]:
-    c, sn = math.cos(math.radians(rot)), math.sin(math.radians(rot))
-    out = []
-    for i in range(steps + 1):
-      u = 2 * math.pi * i / steps
-      x, y = a * math.cos(u), b * math.sin(u)
-      out.append((R + x * c - y * sn, R + x * sn + y * c, abs(math.cos(u))))  # 1 at the ends, 0 at the middle
-    return out
-
-  def stroke(pts, lo: int, hi: int) -> None:
-    for i in range(lo, hi):
-      (x0, y0, e), (x1, y1, _) = pts[i], pts[i + 1]
-      d.line((x0, y0, x1, y1), fill=bg, width=halo)
-    for i in range(lo, hi):
-      (x0, y0, e), (x1, y1, _) = pts[i], pts[i + 1]
-      col = (255, int(80 + 80 * e), int(38 + 8 * e), 255)  # orange at the ends, red near the middle
-      d.line((x0, y0, x1, y1), fill=col, width=lw)
-      d.ellipse((x0 - lw / 2, y0 - lw / 2, x0 + lw / 2, y0 + lw / 2), fill=col)
-
-  one, two = orbit(-45), orbit(45)
-  stroke(one, 0, steps)
-  stroke(two, 0, steps)
-  stroke(one, steps // 8, 3 * steps // 8)  # orbit one back over orbit two at one crossing: linked
-  n = R * 0.15
-  d.ellipse((R - n, R - n, R + n, R + n), fill=(236, 52, 38, 255))
-  return im.resize((2 * r, 2 * r), Image.LANCZOS)
-
-
 BRAKE_HUES = ((0.0, 120.0), (-0.5, 60.0), (-1.0, 30.0), (-2.0, 0.0))  # m/s^2 -> hue: green, yellow, orange, red
 
 
@@ -402,7 +358,7 @@ def _deg(v: float | None) -> str:
 
 def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int | None = None, keep: float = 1.0) -> Image.Image:
   """What goes over the video, transparent: openpilot's path, the set speed (MAX) at the top left, the speed at the
-  top, the driver-monitoring icon at the top right with the Experimental-mode atom (and a stop sign) under it, the
+  top, the driver-monitoring icon at the top right (and a stop sign under it), the
   alert and the narrator's caption at the bottom. b: the frame's thickness (border(w) by default). keep: the share of
   the picture's height shown (the Drive video trims the bottom): the overlay is that tall, sized for the whole picture."""
   w, h = size
@@ -424,15 +380,11 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int
   top = m0 - int(h * 0.01)
   _text_c(d, (w / 2, top), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
   _text_c(d, (w / 2, top + h * 0.25), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (225, 225, 225))
-  # the top right, one under the other: the driver-monitoring icon, the Experimental-mode atom, a stop sign
+  # the top right, one under the other: the driver-monitoring icon, a stop sign
   y, cx = m0, w - m0 - int(h * 0.11)
   if s.dm_seen:
     r = int(h * 0.11)
     draw_driver(d, (cx, y + r), r, s)
-    y += 2 * r + int(h * 0.025)
-  if s.experimental:
-    r = int(h * 0.07)
-    o.alpha_composite(experimental_mark(r), (int(cx - r), int(y)))
     y += 2 * r + int(h * 0.025)
   if s.stop_sign:  # the car sees a stop sign
     r = int(h * 0.08)
