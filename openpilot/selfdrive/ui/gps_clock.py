@@ -48,6 +48,7 @@ class GpsClock:
     self._offset: float | None = None  # GPS time minus the system clock, at the last fix
     self._fix_at: float | None = None  # system clock then
     self.set = False  # a fix seen this boot: timed.py has set the system clock from it
+    self._warned_at = -1e9
 
   def update(self, sm) -> None:
     if self._fetch is not None and self._net_thread is None:  # once per boot, in the background
@@ -69,6 +70,14 @@ class GpsClock:
   def _checked(self, ts: float, now: float) -> float:
     """ts, unless the internet time is known and disagrees with it by more than TRUST_S: then the internet's."""
     if self._net_offset is not None and abs(ts - (now + self._net_offset)) > TRUST_S:
+      if now - self._warned_at > 60.0:  # in the drive's log, once a minute: which source was off, and by how much
+        self._warned_at = now
+        try:
+          from openpilot.common.swaglog import cloudlog
+          src = 'fix' if self._fix_at is not None and now - self._fix_at < FRESH_S else 'system'
+          cloudlog.warning(f"gps_clock: {src} time {ts - (now + self._net_offset):+.0f} s off the internet's, using it")
+        except Exception:
+          pass
       return now + self._net_offset
     return ts
 
