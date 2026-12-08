@@ -105,6 +105,7 @@ class Track:
   name: str = ''
   speech: list = field(default_factory=list)  # the narrator's lines said: (logMonoTime, voice, parts), for the sound track
   gps_offset: float | None = None  # wall - logMonoTime (s) from the GPS fixes logged in this minute: the true time
+  clock_offset: float | None = None  # the same from the comma's own clock (clocks), for when there's no GPS fix
   info: dict = field(default_factory=dict)  # for the header: device, car, dongle, git remote/branch/commit, steering type
 
   def at(self, t: int) -> Sample:
@@ -116,8 +117,8 @@ GPS_MIN_MS = 1_600_000_000_000  # a fix's time before 2020 isn't a real time yet
 
 
 def set_wall(tr: 'Track', offset: float) -> None:
-  """Every sample's time of day from this offset (wall - logMonoTime): the GPS's. Without a GPS fix in the video the
-  time isn't shown at all (--:--): the comma's own clock can be hours off until GPS sets it."""
+  """Every sample's time of day from this offset (wall - logMonoTime): the GPS's, or without a GPS fix anywhere in the
+  drive the comma's own clock (set over Wi-Fi / cellular; it can be off until then). Neither: no time shown (--)."""
   for t, s in zip(tr.times, tr.samples, strict=True):
     s.wall = t / 1e9 + offset
 
@@ -231,12 +232,21 @@ def read_track(msgs, name: str = '') -> Track:
           tr.gps_offset = g.unixTimestampMillis / 1000.0 - t / 1e9
       except (AttributeError, ValueError):
         pass
+    elif w == 'clocks' and tr.clock_offset is None:
+      try:
+        wall = m.clocks.wallTimeNanos
+        if wall >= GPS_MIN_MS * 1_000_000:  # before 2020: the clock isn't set yet
+          tr.clock_offset = wall / 1e9 - t / 1e9
+      except (AttributeError, ValueError):
+        pass
     elif w in ('qNarrowRoadEncodeIdx', 'qRoadEncodeIdx'):
       e = getattr(m, w)
       frames.append((e.frameId, e.timestampEof or t))
   tr.frame_times = [ts for _, ts in sorted(frames)]
   if tr.gps_offset is not None:
     set_wall(tr, tr.gps_offset)
+  elif tr.clock_offset is not None:  # no GPS fix in this minute: the comma's clock, unless another minute has GPS (render)
+    set_wall(tr, tr.clock_offset)
   return tr
 
 
