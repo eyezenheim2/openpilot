@@ -6,6 +6,10 @@ openpilot has loaded. So the time comes from the GPS fix itself while there is a
 clock once a fix this boot has set it, and before any fix, from the internet: the phone hotspot is up within
 seconds, long before a GPS fix, and any web server's reply carries the time (its Date header). Until one of those,
 it's unknown (None): the narrator leaves the time out rather than say a wrong one, and says it once it's known.
+
+The internet time is also the check on the others: a GPS fix's time or the system clock that's more than TRUST_S off
+from it (seen days behind: "Dec 3, 7:41" on Dec 8 at 3:41, online) is not used; the internet time is. It's fetched
+again every NET_REFRESH_S while online, so a wrong clock never sticks for the whole boot.
 """
 import threading
 import time
@@ -20,7 +24,8 @@ MIN_MS = 1_600_000_000_000  # a fix's time before 2020 is not a real time yet
 # header is read, so certificates aren't checked on the https spare either.
 NET_URLS = ('http://www.google.com/', 'http://api.open-meteo.com/', 'https://www.google.com/')
 NET_EVERY_S = 10.0  # between tries while offline
-NET_TRIES = 60  # ~10 minutes, then give up until the next boot (GPS will have it by then)
+NET_REFRESH_S = 600.0  # between fetches once it has it (the check on GPS and the system clock stays current)
+TRUST_S = 120.0  # GPS or the system clock this far from the internet time: wrong, the internet's is used
 
 
 def http_date(url: str, timeout: float = 4.0) -> float | None:
@@ -61,12 +66,18 @@ class GpsClock:
       now = self._wall()
       self._offset, self._fix_at, self.set = ms / 1000.0 - now, now, True
 
+  def _checked(self, ts: float, now: float) -> float:
+    """ts, unless the internet time is known and disagrees with it by more than TRUST_S: then the internet's."""
+    if self._net_offset is not None and abs(ts - (now + self._net_offset)) > TRUST_S:
+      return now + self._net_offset
+    return ts
+
   def timestamp(self) -> float | None:
     now = self._wall()
     if self._fix_at is not None and 0 <= now - self._fix_at < FRESH_S:
-      return now + self._offset
+      return self._checked(now + self._offset, now)
     if self.set:
-      return now
+      return self._checked(now, now)
     if self._net_offset is not None:
       return now + self._net_offset
     return None
@@ -86,18 +97,21 @@ class GpsClock:
     return False
 
   def _net_run(self) -> None:
-    for _ in range(NET_TRIES):
-      if self.set or self.net_once():
-        return  # GPS has it, or the internet did
-      time.sleep(NET_EVERY_S)
+    while True:  # every NET_EVERY_S until it has it, then every NET_REFRESH_S (cheap: one HEAD request)
+      ok = False
+      try:
+        ok = self.net_once()
+      except Exception:
+        pass
+      time.sleep(NET_REFRESH_S if ok else NET_EVERY_S)
 
   def gps_timestamp(self) -> float | None:
     """The time only once GPS has it (a fix this boot): what's said or shown as the time of day. The internet's time
     is only for naming files."""
     now = self._wall()
     if self._fix_at is not None and 0 <= now - self._fix_at < FRESH_S:
-      return now + self._offset
-    return now if self.set else None
+      return self._checked(now + self._offset, now)
+    return self._checked(now, now) if self.set else None
 
   def gps_now(self, tz: tzinfo) -> datetime | None:
     ts = self.gps_timestamp()

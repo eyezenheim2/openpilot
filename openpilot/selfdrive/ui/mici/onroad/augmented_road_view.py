@@ -593,7 +593,7 @@ class AugmentedRoadView(CameraView):
 
   def _date_layout(self, now) -> dict | None:
     """Where the date goes in the right column: under the temperature (temp_badge.py), never over it, and above the
-    follow-distance car icon (long_indicator.py, 27 px tall at y 100): the day, with the weekday at its top right
+    follow-distance car icon (long_indicator.py, 27 px tall at y 100): the day, with the weekday right of it, as big
     ("31 SUN")."""
     rect = self._content_rect
     if now is None:
@@ -604,9 +604,14 @@ class AugmentedRoadView(CameraView):
     day = now.strftime("%d").lstrip("0") or "0"
     day_size = max(20.0, min(88.0, rect.height * 0.19, bottom - top))
     day_extent = measure_text_cached(font, day, day_size, 0)
+    weekday = now.strftime("%a").upper()
+    gap = max(5.0, day_size * 0.16)
+    weekday_w = measure_text_cached(font, weekday, day_size, 0).x  # as big as the day
     center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
+    # move the day (and the AI label left of it) left as far as the weekday needs to fit, at full size, by the edge
+    center_x = min(center_x, rect.x + rect.width - 6 - weekday_w - gap - day_extent.x / 2)
     return {"font": font, "top": top, "day": day, "day_size": day_size, "day_extent": day_extent, "center_x": center_x,
-            "weekday": now.strftime("%a").upper()}
+            "weekday": weekday, "gap": gap}
 
   def _draw_day_date(self) -> None:
     d = self._date_layout(gps_clock.now(ZoneInfo("America/Los_Angeles")))  # GPS time, or the internet's: none, no date
@@ -615,14 +620,15 @@ class AugmentedRoadView(CameraView):
     rect, font, top, day_size, day_extent = self._content_rect, d["font"], d["top"], d["day_size"], d["day_extent"]
     rl.draw_text_ex(font, d["day"], rl.Vector2(d["center_x"] - day_extent.x / 2, top), day_size, 0, rl.WHITE)
 
-    # the weekday just right of the day, level with its top; a little smaller if it would reach the screen's edge
-    x = d["center_x"] + day_extent.x / 2 + max(5.0, day_size * 0.16)
-    size = day_size * 0.42
+    # the weekday just right of the day, as big as the day and level with it ("8 TUE"); a little smaller only if a
+    # narrow screen can't fit it
+    x = d["center_x"] + day_extent.x / 2 + d["gap"]
+    size = day_size
     room = rect.x + rect.width - 6 - x
     width = measure_text_cached(font, d["weekday"], size, 0).x
     if width > room > 0:
       size *= room / width
-    rl.draw_text_ex(font, d["weekday"], rl.Vector2(x, top + day_size * 0.08), size, 0, rl.Color(220, 228, 238, 255))
+    rl.draw_text_ex(font, d["weekday"], rl.Vector2(x, top + (day_size - size) / 2), size, 0, rl.Color(220, 228, 238, 255))
 
   def _draw_ai_label(self) -> None:
     d = self._date_layout(gps_clock.now_or_system(ZoneInfo("America/Los_Angeles")))  # shown even before the date is

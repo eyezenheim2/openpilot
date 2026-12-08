@@ -65,3 +65,24 @@ def test_the_time_of_day_is_told_only_once_gps_has_it():
   assert c.now(UTC) is not None and c.gps_now(UTC) is None  # the internet's time names files; it isn't told
   c.update(_SM('gpsLocation', ms=int(REAL * 1000)))
   assert abs(c.gps_now(UTC).timestamp() - REAL) < 1e-3
+
+
+def test_a_wrong_gps_or_system_clock_loses_to_the_internet():
+  """Seen: "Dec 3, 7:41" on screen on Dec 8 at 3:41, online. The internet time wins when they disagree."""
+  days_behind = REAL - (4 * 86400 + 20 * 3600)
+  wall = [days_behind]
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL)
+  c.update(_SM('gpsLocation', ms=int(days_behind * 1000)))  # a "fix" with the wrong time; the system clock as wrong
+  assert c.net_once()
+  assert abs(c.now(UTC).timestamp() - REAL) < 1  # the screen clock
+  assert abs(c.gps_now(UTC).timestamp() - REAL) < 1  # what the narrator says
+  wall[0] += FRESH_S + 5  # the fix gone stale: the (wrong) system clock, still checked
+  assert abs(c.now(UTC).timestamp() - (REAL + FRESH_S + 5)) < 1
+
+
+def test_gps_within_a_couple_of_minutes_of_the_internet_is_kept():
+  wall = [STALE]
+  c = GpsClock(wall=lambda: wall[0], fetch=lambda url: REAL)
+  assert c.net_once()
+  c.update(_SM('gpsLocation', ms=int((REAL + 2) * 1000)))
+  assert abs(c.now(UTC).timestamp() - (REAL + 2)) < 1e-3  # GPS is the more exact one
