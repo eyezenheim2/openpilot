@@ -8,7 +8,9 @@ openpilot offroad for a moment at the start (hardwared's "not_start_updating"):
 
   checking     up to CHECK_MAX_S: waits for internet (the phone hotspot), asks GitHub for the branch's newest commit.
                Same as what's installed, or no internet: "none", drive.
-  downloading  newer: wakes updated to fetch it now (SIGHUP, as the settings' "download" does), waits for it to be
+  asking       newer: the screen asks "update found: slide to update" (StartUpdateYes). A swipe down, or no answer in
+               ASK_MAX_S: no update this time ("skipped"), the drive starts; it asks again at the next start.
+  downloading  yes: wakes updated to fetch it now (SIGHUP, as the settings' "download" does), waits for it to be
                ready (UpdateAvailable), up to DOWNLOAD_MAX_S. The screen says so; a swipe on the popup skips it
                (StartUpdateSkip) and the drive starts on this version.
   restarting   ready: says so for RESTART_SHOW_S, then reboots; the new version goes in as the comma boots.
@@ -26,12 +28,14 @@ import time
 
 PARAM = "StartUpdate"
 SKIP_PARAM = "StartUpdateSkip"
+YES_PARAM = "StartUpdateYes"
 CHECK_MAX_S = 20.0
+ASK_MAX_S = 30.0
 DOWNLOAD_MAX_S = 300.0
 RESTART_SHOW_S = 4.0
 POKE_S = 10.0  # s between wake-ups sent to updated (it may not be running yet)
-HOLD = ("checking", "downloading", "restarting")
-HOLD_LIMITS_S = {"checking": CHECK_MAX_S + 5, "downloading": DOWNLOAD_MAX_S + 10, "restarting": 60.0}
+HOLD = ("checking", "asking", "downloading", "restarting")
+HOLD_LIMITS_S = {"checking": CHECK_MAX_S + 5, "asking": ASK_MAX_S + 5, "downloading": DOWNLOAD_MAX_S + 10, "restarting": 60.0}
 BOOT_GRACE_S = 20.0  # s after hardwared starts that it waits for this to say anything
 
 
@@ -66,6 +70,7 @@ class StartUpdate:
       self._set("disabled")
       return "disabled"
     self.params.remove(SKIP_PARAM)
+    self.params.remove(YES_PARAM)
     self._set("checking")
     start = self.clock()
     local, branch, remote = self.local_head(), self.branch(), None
@@ -78,6 +83,15 @@ class StartUpdate:
       return "offline" if remote is None else "up to date"
 
     info = {"from": local[:7], "to": remote[:7]}
+    self._set("asking", **info)
+    start = self.clock()
+    while not self.params.get_bool(YES_PARAM):
+      if self.params.get_bool(SKIP_PARAM) or self.clock() - start >= ASK_MAX_S:
+        self._set("skipped", **info)
+        return "declined"
+      self.sleep(0.5)
+
+    self.params.remove(SKIP_PARAM)
     self._set("downloading", **info)
     start, poked = self.clock(), -1e9
     while self.clock() - start < DOWNLOAD_MAX_S:

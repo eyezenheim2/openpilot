@@ -26,9 +26,9 @@ class P:
 
 
 class World:
-  def __init__(self, params, remote=NEW, online_after=0.0, ready_after=None, skip_after=None):
+  def __init__(self, params, remote=NEW, online_after=0.0, ready_after=None, skip_after=None, yes_after=0.5):
     self.p, self.t, self.remote, self.online_after = params, 0.0, remote, online_after
-    self.ready_after, self.skip_after = ready_after, skip_after
+    self.ready_after, self.skip_after, self.yes_after = ready_after, skip_after, yes_after
     self.pokes, self.rebooted, self.states = 0, False, []
 
   def clock(self):
@@ -40,6 +40,8 @@ class World:
       self.p.d["UpdateAvailable"] = True
     if self.skip_after is not None and self.t >= self.skip_after:
       self.p.d["StartUpdateSkip"] = True
+    if self.yes_after is not None and self.t >= self.yes_after and self.p.d.get(su.PARAM, {}).get("state") == "asking":
+      self.p.d["StartUpdateYes"] = True
 
   def remote_head(self, branch):
     assert branch == "planted_steering2"
@@ -66,7 +68,7 @@ class World:
 def test_update_found_downloads_and_restarts():
   w = World(P(), ready_after=30.0)
   assert w.run() == "restarting"
-  assert w.states == ["checking", "downloading", "restarting"] and w.rebooted and w.pokes >= 1
+  assert w.states == ["checking", "asking", "downloading", "restarting"] and w.rebooted and w.pokes >= 1
   assert w.p.d[su.PARAM]["to"] == NEW[:7]
 
 
@@ -95,6 +97,17 @@ def test_swipe_skips():
   assert w.run() == "skipped" and not w.rebooted
 
 
+def test_asked_no_answer_drives():
+  w = World(P(), yes_after=None)
+  assert w.run() == "declined" and not w.rebooted and w.pokes == 0
+  assert su.ASK_MAX_S <= w.t < su.ASK_MAX_S + 2
+
+
+def test_asked_swiped_no():
+  w = World(P(), yes_after=None, skip_after=3.0)
+  assert w.run() == "declined" and w.states[-1] == "skipped" and w.t < 5
+
+
 def test_disabled():
   w = World(P(DisableUpdates=True))
   assert w.run() == "disabled" and w.states == ["disabled"]
@@ -107,6 +120,7 @@ def test_hardwared_hold():
   assert not su.holding({"state": "checking", "time": 10.0}, 10.0 + su.HOLD_LIMITS_S["checking"] + 1, 99)
   assert su.holding({"state": "downloading", "time": 10.0}, 200.0, 99)
   assert not su.holding({"state": "downloading", "time": 10.0}, 10.0 + su.HOLD_LIMITS_S["downloading"] + 1, 99)
+  assert su.holding({"state": "asking", "time": 10.0}, 30.0, 99)
   for s in ("none", "failed", "skipped", "disabled"):
     assert not su.holding({"state": s, "time": 10.0}, 11.0, 99)
 
@@ -115,6 +129,8 @@ def test_popup():
   n = un.Notice()
   assert n.step({"state": "checking", "time": 0.0}, 1.0) == ("", None)  # quick checks: no popup
   assert n.step({"state": "checking", "time": 0.0}, 2.5)[0] == "open"
+  action, txt = n.step({"state": "asking", "time": 3.0}, 3.0)
+  assert action == "set" and txt == (un.ASK, "update found\nslide to update")
   action, txt = n.step({"state": "downloading", "time": 3.0}, 3.5)
   assert action == "set" and txt[0] == "updating" and "skip" in txt[1]
   assert n.step({"state": "restarting", "time": 9.0}, 9.5)[1][0] == "restarting"
@@ -122,6 +138,6 @@ def test_popup():
   assert n2.step({"state": "none", "time": 0.0}, 0.5) == ("", None)
   n2.step({"state": "failed", "time": 0.0}, 1.0)
   assert n2.step({"state": "failed", "time": 0.0}, 1.0 + un.FAILED_S)[0] == "close"
-  for s in ("checking", "downloading", "restarting", "failed"):  # the card fits a title and two lines
+  for s in ("checking", "asking", "downloading", "restarting", "failed"):  # the card fits a title and two lines
     t = un.text({"state": s})
     assert t[1].count("\n") == 1 and max(len(x) for x in t[1].split("\n")) <= 20
