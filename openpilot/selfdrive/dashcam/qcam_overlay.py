@@ -24,6 +24,7 @@ FONTS = Path(__file__).resolve().parents[1] / 'assets' / 'fonts'
 FPS = 20
 PAD, GAP = 14, 12  # px round the Drive video's picture, and between it and the cards
 CARDS_H = 236  # the cards' row under the picture (px, drawn at the video's own size)
+DRIVE_KEEP = 0.78  # the Drive video keeps the top of the picture and trims the hood off the bottom: ~2:1, wider
 DRIVE_BORDER_SHARE, DRIVE_RADIUS_SHARE = 0.005, 0.016  # the Drive video's frame: thin, rounded like the driving screen
 BORDER = 9  # the video's frame at the qcamera's own size (526 px wide): ~1.8% of the width, like op-replay-clipper's
 BORDER_SHARE = BORDER / 526  # the frame's thickness for any width (border())
@@ -383,14 +384,16 @@ def _deg(v: float | None) -> str:
   return '--' if v is None else f"{v:+.1f} deg"
 
 
-def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int | None = None) -> Image.Image:
+def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int | None = None, keep: float = 1.0) -> Image.Image:
   """What goes over the video, transparent: openpilot's path, the set speed (MAX) at the top left, the speed at the
   top, the driver-monitoring icon at the top right with the Experimental-mode atom (and a stop sign) under it, the
-  alert and the narrator's caption at the bottom. b: the frame's thickness (border(w) by default)."""
+  alert and the narrator's caption at the bottom. b: the frame's thickness (border(w) by default). keep: the share of
+  the picture's height shown (the Drive video trims the bottom): the overlay is that tall, sized for the whole picture."""
   w, h = size
-  o = Image.new('RGBA', size, (0, 0, 0, 0))
+  vis = h if keep >= 1.0 else int(h * keep) // 2 * 2
+  o = Image.new('RGBA', (w, vis), (0, 0, 0, 0))
   d = ImageDraw.Draw(o)
-  draw_path(d, size, s)
+  draw_path(d, size, s)  # projected on the whole picture; what's below the trim is cut off
   k = 3.6 if metric else MS_TO_MPH
   m0 = (border(w) if b is None else b) + int(h * 0.03)
   # MAX box
@@ -419,7 +422,7 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int
     r = int(h * 0.08)
     draw_stop_sign(d, (int(cx), int(y + r)), r)
   # alert
-  yb = h - (border(w) if b is None else b) - int(h * 0.03)
+  yb = vis - (border(w) if b is None else b) - int(h * 0.03)
   if s.alert:
     f = font(int(h * 0.09))
     tw = d.textlength(s.alert, font=f)
@@ -919,6 +922,8 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           sw, sh = int(frame.width * VIDEO_SCALE) // 2 * 2, int(frame.height * VIDEO_SCALE) // 2 * 2
           img = (frame.reformat(width=sw, height=sh, format='rgb24', interpolation='BICUBIC').to_ndarray()
                  if (sw, sh) != (frame.width, frame.height) else frame.to_ndarray(format='rgb24'))
+          full_h = img.shape[0]  # the whole picture's height: the path is projected on it
+          img = img[:int(full_h * DRIVE_KEEP) // 2 * 2]  # the hood trimmed off the bottom
           vh, vw = img.shape[:2]
           if stream is None:
             fb, fr = max(3, round(vw * DRIVE_BORDER_SHARE)), round(vw * DRIVE_RADIUS_SHARE)  # the picture's thin frame
@@ -934,7 +939,7 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           s = track.at(t)
           k = _key(s)
           if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
-            cache.update(key=k, regions=_alpha_regions(video_overlay((vw, vh), s, metric, b=fb)))
+            cache.update(key=k, regions=_alpha_regions(video_overlay((vw, full_h), s, metric, b=fb, keep=DRIVE_KEEP)))
           ck = (k, int(s.wall / 60) if s.wall else None, track.name)  # the cards: the data, the minute, the segment
           if cache.get('ckey') != ck:
             cache['ckey'] = ck

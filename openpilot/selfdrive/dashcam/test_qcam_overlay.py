@@ -58,7 +58,7 @@ def test_renders_the_video_with_the_cards_under_it(tmp_path):
   with av.open(str(out)) as c:
     st = c.streams.video[0]
     frames = list(c.decode(st))
-    vw, vh = int(526 * q.VIDEO_SCALE) // 2 * 2, int(330 * q.VIDEO_SCALE) // 2 * 2
+    vw, vh = int(526 * q.VIDEO_SCALE) // 2 * 2, int(int(330 * q.VIDEO_SCALE) // 2 * 2 * q.DRIVE_KEEP) // 2 * 2  # hood trimmed
     assert (st.codec_context.width, st.codec_context.height) == ((vw + 2 * q.PAD) // 2 * 2,
                                                                   (q.PAD + vh + q.GAP + q.CARDS_H + q.PAD) // 2 * 2)
     assert len(frames) == 80  # both minutes, one after the other
