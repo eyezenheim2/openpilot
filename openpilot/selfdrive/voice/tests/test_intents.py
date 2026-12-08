@@ -117,3 +117,9 @@ def test_mode_heard_as_memo_is_still_the_mode():
   assert parse("chill memo".split()).name == "experimental_off"
   assert parse("take a memo".split()).name == "memo_start"
   assert parse("play my memo".split()).name == "memo_play"
+
+
+def test_ratio_up_and_down_on_their_own():
+  from openpilot.selfdrive.voice.intents import parse
+  assert parse("ratio up".split()).name == "ratio_up"
+  assert parse("ratio down".split()).name == "ratio_down"
