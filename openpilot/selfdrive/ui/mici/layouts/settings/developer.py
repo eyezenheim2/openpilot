@@ -218,8 +218,9 @@ class DeveloperLayoutMici(NavScroller):
       starts = [(*_when(a), a) for a, _ in drives]
       gui_app.push_widget(PickTimePage("redo from", "the start of a drive", starts, picked_from))
 
-    self._redo_btn = BigButton("redo qcamera", redo_value(),
-                               description="Remake the qcamera overlay videos of a time range, with the newest overlay: " +
+    self._redo_btn = BigButton("redo drive videos", redo_value(),
+                               description="Remake the Google Drive overlay videos of a time range, with the newest overlay " +
+                                           "(comma connect's videos aren't touched): " +
                                            "pick when it starts and ends (from the drives still on the comma). The old " +
                                            "videos of that time are deleted on the comma; Google Drive's copies are " +
                                            "replaced as the new ones upload.")
