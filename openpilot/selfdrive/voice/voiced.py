@@ -38,6 +38,7 @@ SETTING = "VoiceEnabled"
 
 LISTEN_S = 4.0  # s she listens after her name alone
 STRAY_S = 3.0  # s after her chime: one word that isn't a command is its echo (or a bump), not a try
+CHIME_GAP_S = 2.5  # s: a chime this soon after the last one isn't played (the caption still shows)
 WOKE_AGAIN_S = 2.0  # the trigger words heard again this soon (your takes, then the recognizer): one chime
 CONFIRM_S = 5.0  # s to answer "Did you say …?"
 HOLD_S = 5.0  # s to put force on the wheel for a camera offset change
@@ -1085,6 +1086,8 @@ def main() -> None:
   params = Params()
   narration = Path(__file__).resolve().parents[1] / 'assets' / 'sounds' / 'narration'
 
+  last_chime = [-1e9]
+
   def say(parts: list[str]) -> None:
     if not params.get_bool("DriveNarrationVoice"):
       return
@@ -1099,6 +1102,15 @@ def main() -> None:
     if not all(there(x) for x in parts):
       # a line without its clips yet (make_clips.py not run): the chime and any numbers (the caption says the rest)
       parts = [CHIME] + [x for x in parts if (x.isdigit() or x == "point") and (narration / voice / f"{clip_name(x)}.wav").exists()]
+    now = time.monotonic()
+    if parts and parts[0] == CHIME:  # never two chimes back to back, whoever asks: one "hey comma", one chime
+      if now - last_chime[0] < CHIME_GAP_S:
+        parts = parts[1:]
+      else:
+        last_chime[0] = now
+    if not parts:
+      return
+    cloudlog.event("voice: say", parts=parts)
     params.put("DriveNarrationSay", {"id": f"voice-{time.monotonic_ns()}", "time": time.monotonic(), "voice": voice,
                                      "volume": int(params.get("DriveNarrationVolume", return_default=True) or 80),
                                      "parts": parts})
