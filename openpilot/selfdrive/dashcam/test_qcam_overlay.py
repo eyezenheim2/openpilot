@@ -268,3 +268,16 @@ def test_without_its_files_the_driver_icon_is_drawn_like_openpilots():
   assert distracted.getpixel((60, 48))[0] > 200 and distracted.getpixel((60, 48))[2] < 60  # orange
   hands_only = q.drawn_dm_icon(60, False, False, True, 60)
   assert hands_only.getpixel((60, 48))[3] < 160  # faded, no cone
+
+
+def test_connect_gets_the_drive_videos_layout_at_a_lower_resolution():
+  drive, connect = q.Layout(q.QCAM_SIZE), q.Layout(q.QCAM_SIZE, q.CONNECT_SCALE)
+  assert (drive.W, drive.H) == (1080, 790)
+  assert (connect.vw, connect.full_h) == q.QCAM_SIZE  # connect's road at the qcamera's own pixels
+  assert connect.W < drive.W and connect.H < drive.H and connect.vh < connect.full_h  # smaller, hood trimmed too
+  s = q.Sample(v_ego=20.0, status='engaged', confidence=0.8)
+  for lay in (drive, connect):
+    img = lay.frame(np.full((lay.full_h, lay.vw, 3), 90, np.uint8), s, 'r--1', {'steer': 'TORQUE'})
+    assert img.shape == (lay.H, lay.W, 3)
+    assert img[lay.cy + lay.cards_h // 2, lay.pad + lay.vw // 2].tolist() != list(q.BG)  # the cards are drawn
+    assert img[lay.pad, lay.pad + lay.vw // 2].tolist() == list(q.BORDER_COLORS['engaged'])  # the frame, green

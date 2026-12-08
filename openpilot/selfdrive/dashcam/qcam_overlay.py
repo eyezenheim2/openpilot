@@ -881,6 +881,61 @@ def _mux_audio(o, astream, track, av) -> None:
   o.mux(astream.encode(None))
 
 
+class Layout:
+  """The Drive video's picture and cards at a scale: 1.0 is the Google Drive video's size (the road VIDEO_SCALE times
+  the qcamera, 1080 x 790); comma connect's is CONNECT_SCALE, the same layout smaller. Below 1 everything is drawn at
+  the Drive size and scaled down once per change, so the text stays sharp."""
+
+  def __init__(self, src: tuple[int, int], scale: float = 1.0):
+    self.scale = scale
+    k = VIDEO_SCALE * scale
+    self.vw, self.full_h = int(src[0] * k) // 2 * 2, int(src[1] * k) // 2 * 2  # the whole road picture, scaled
+    self.vh = int(self.full_h * DRIVE_KEEP) // 2 * 2  # the hood trimmed off the bottom
+    self.pad, self.gap, self.cards_h = round(PAD * scale), round(GAP * scale), round(CARDS_H * scale)
+    self.W, self.H = (self.vw + 2 * self.pad) // 2 * 2, (self.pad + self.vh + self.gap + self.cards_h + self.pad) // 2 * 2
+    self.cy = self.pad + self.vh + self.gap  # the cards' top
+    self.fb, self.fr = max(2, round(self.vw * DRIVE_BORDER_SHARE)), round(self.vw * DRIVE_RADIUS_SHARE)  # the thin frame
+    # the design size the overlay and cards are drawn at
+    self.dw, self.dh = int(src[0] * VIDEO_SCALE) // 2 * 2, int(src[1] * VIDEO_SCALE) // 2 * 2
+    self.canvas = None
+    self.cache: dict = {}
+
+  def frame(self, img, s: Sample, name: str = '', info: dict | None = None, metric: bool = False):
+    """One video frame (the road already at (vw, full_h)) -> the whole picture, cards and all (an RGB array)."""
+    import numpy as np
+    if self.canvas is None:
+      self.canvas = np.zeros((self.H, self.W, 3), np.uint8)
+      self.canvas[:] = BG
+    c, cache, p = self.canvas, self.cache, self.pad
+    k = _key(s)
+    if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
+      ov = video_overlay((self.dw, self.dh), s, metric, b=max(3, round(self.dw * DRIVE_BORDER_SHARE)), keep=DRIVE_KEEP)
+      if ov.size != (self.vw, self.vh):
+        ov = ov.resize((self.vw, self.vh), Image.LANCZOS)
+      cache.update(key=k, regions=_alpha_regions(ov))
+    ck = (k, int(s.wall / 60) if s.wall else None, name)  # the cards: the data, the minute, the segment
+    if cache.get('ckey') != ck:
+      cache['ckey'] = ck
+      cd = cards(self.dw, s, name, info)
+      if cd.size != (self.vw, self.cards_h):
+        cd = cd.resize((self.vw, self.cards_h), Image.LANCZOS)
+      c[self.cy:self.cy + self.cards_h, p:p + self.vw] = np.asarray(cd)
+    c[p:p + self.vh, p:p + self.vw] = img[:self.vh]
+    fy, fx, fc = video_frame(self.vw, self.vh, BORDER_COLORS.get(s.status, BORDER_RGB), self.fb, self.fr)
+    c[p + fy, p + fx] = fc
+    for y0, y1, x0, x1, rgb_a, al in cache['regions']:
+      view = c[p + y0:p + y1, p + x0:p + x1]
+      view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
+    return c
+
+
+def _road(frame, lay: 'Layout'):
+  """A decoded frame as an RGB array at the layout's road size."""
+  if (lay.vw, lay.full_h) != (frame.width, frame.height):
+    return frame.reformat(width=lay.vw, height=lay.full_h, format='rgb24', interpolation='BICUBIC').to_ndarray()
+  return frame.to_ndarray(format='rgb24')
+
+
 def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = False, timing: dict | None = None) -> bool:
   """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as an .mp4 (plays on Google Drive). The picture
   is blended with numpy and only where something is drawn; the header and panel are redrawn only when they change."""
@@ -915,9 +970,8 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
   astream = o.add_stream('aac', rate=AUDIO_RATE, layout='mono') if said else None
   lines: list[tuple[float, str, list[str]]] = []
   stream = None
-  canvas = None
+  lay: Layout | None = None
   n_out = 0
-  cache: dict = {}
   timing['draw'] = timing['encode'] = 0.0
   try:
     for ts_path, track in parts:
@@ -938,37 +992,14 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
           k = bisect.bisect_left(track.frame_times, at) if track.frame_times else int((at - start) * FPS / 1e9)
           lines.append(((base + k) / FPS, voice, said_parts))
         for n, frame in enumerate(_frames(i, vs, timing, ts_path)):
-          sw, sh = int(frame.width * VIDEO_SCALE) // 2 * 2, int(frame.height * VIDEO_SCALE) // 2 * 2
-          img = (frame.reformat(width=sw, height=sh, format='rgb24', interpolation='BICUBIC').to_ndarray()
-                 if (sw, sh) != (frame.width, frame.height) else frame.to_ndarray(format='rgb24'))
-          full_h = img.shape[0]  # the whole picture's height: the path is projected on it
-          img = img[:int(full_h * DRIVE_KEEP) // 2 * 2]  # the hood trimmed off the bottom
-          vh, vw = img.shape[:2]
-          if stream is None:
-            fb, fr = max(3, round(vw * DRIVE_BORDER_SHARE)), round(vw * DRIVE_RADIUS_SHARE)  # the picture's thin frame
-            W, H = (vw + 2 * PAD) // 2 * 2, (PAD + vh + GAP + CARDS_H + PAD) // 2 * 2
-            cy = PAD + vh + GAP  # the cards' top
+          if lay is None:
+            lay = Layout((frame.width, frame.height))
             stream = o.add_stream('libx264', rate=FPS, options=dict(CODEC_OPTIONS))
-            stream.width, stream.height, stream.pix_fmt = W, H, 'yuv420p'
+            stream.width, stream.height, stream.pix_fmt = lay.W, lay.H, 'yuv420p'
             stream.codec_context.thread_count = ENCODE_THREADS
-            canvas = np.zeros((H, W, 3), np.uint8)
-            canvas[:] = BG
           t0 = time.monotonic()
           t = track.frame_times[n] if n < len(track.frame_times) else start + int(n * 1e9 / FPS)
-          s = track.at(t)
-          k = _key(s)
-          if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
-            cache.update(key=k, regions=_alpha_regions(video_overlay((vw, full_h), s, metric, b=fb, keep=DRIVE_KEEP)))
-          ck = (k, int(s.wall / 60) if s.wall else None, track.name)  # the cards: the data, the minute, the segment
-          if cache.get('ckey') != ck:
-            cache['ckey'] = ck
-            canvas[cy:cy + CARDS_H, PAD:PAD + vw] = np.asarray(cards(vw, s, track.name, track.info))
-          canvas[PAD:PAD + vh, PAD:PAD + vw] = img
-          fy, fx, fc = video_frame(vw, vh, BORDER_COLORS.get(s.status, BORDER_RGB), fb, fr)
-          canvas[PAD + fy, PAD + fx] = fc
-          for y0, y1, x0, x1, rgb_a, al in cache['regions']:
-            view = canvas[PAD + y0:PAD + y1, PAD + x0:PAD + x1]
-            view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
+          canvas = lay.frame(_road(frame, lay), track.at(t), track.name, track.info, metric)
           t1 = time.monotonic()
           vf = av.VideoFrame.from_ndarray(canvas, format='rgb24')
           vf.pts, vf.time_base = n_out, Fraction(1, FPS)
@@ -1004,28 +1035,18 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
 
 # ---------------------------------------------------------------- comma connect: the qcamera.ts itself, overlaid
 
-CONNECT_SS = 2  # the drawing is made this many times larger and scaled down: smooth text, lines and path
+CONNECT_SCALE = 0.5  # connect's video: the Drive video's layout at half its size (540 x 396), the road at the qcamera's own pixels
 CONNECT_CODEC = {'preset': 'medium', 'crf': '18', 'g': '40', 'bf': '0', 'profile': 'high'}  # as good as the small video allows
 
 
-def connect_overlay(size: tuple[int, int], s: Sample, metric: bool = False) -> Image.Image:
-  """What's drawn on the road for comma connect: the set speed, the speed, openpilot's path, the alert, the
-  Experimental mark and the driver-monitoring icon (video_overlay, no side panel), drawn CONNECT_SS times larger and
-  scaled down to the video's size."""
-  w, h = size
-  big = video_overlay((w * CONNECT_SS, h * CONNECT_SS), s, metric)
-  return big.resize(size, Image.LANCZOS)
-
-
 def render_connect(ts_path: Path, track: 'Track | None', out: Path, metric: bool = False) -> bool:
-  """qcamera.ts -> the same video with the overlay and the state-coloured border drawn on, as an MPEG-TS of the same size and frame times (and the
-  sound, as it was), for comma connect to play in its place (connect_overlay.py). False if nothing could be read."""
-  import numpy as np
+  """qcamera.ts -> the Google Drive video's layout (the trimmed picture with the overlay, the cards under it) at
+  connect's lower resolution (CONNECT_SCALE), as an MPEG-TS with the same frame times (and the sound, as it was), for
+  comma connect to play in its place (connect_overlay.py). False if nothing could be read."""
   from openpilot.selfdrive.dashcam import small
   av = small._av()
   track = track or Track(name=ts_path.parent.name)
   start = track.frame_times[0] if track.frame_times else (track.times[0] if track.times else 0)
-  cache: dict = {}
   n = 0
   with av.open(str(ts_path)) as i:
     if not i.streams.video:
@@ -1036,7 +1057,8 @@ def render_connect(ts_path: Path, track: 'Track | None', out: Path, metric: bool
     o = av.open(str(out), 'w', format='mpegts')
     try:
       ov = o.add_stream('libx264', rate=FPS, options=dict(CONNECT_CODEC))
-      ov.width, ov.height, ov.pix_fmt = vs.codec_context.width, vs.codec_context.height, 'yuv420p'
+      lay = Layout((vs.codec_context.width, vs.codec_context.height), CONNECT_SCALE)
+      ov.width, ov.height, ov.pix_fmt = lay.W, lay.H, 'yuv420p'
       ov.codec_context.time_base = vs.time_base or Fraction(1, 90000)  # the frames keep their own times
       ov.codec_context.thread_count = ENCODE_THREADS
       oa = None
@@ -1056,18 +1078,8 @@ def render_connect(ts_path: Path, track: 'Track | None', out: Path, metric: bool
         except Exception:
           continue  # a damaged frame: skipped, not the minute
         for frame in frames:
-          img = frame.to_ndarray(format='rgb24')
-          vh, vw = img.shape[:2]
           t = track.frame_times[n] if n < len(track.frame_times) else start + int(n * 1e9 / FPS)
-          s = track.at(t)
-          k = _key(s)
-          if cache.get('key') != k:  # redrawn only when what's shown changes
-            cache.update(key=k, regions=_alpha_regions(connect_overlay((vw, vh), s, metric)))
-          fy, fx, fc = video_frame(vw, vh, BORDER_COLORS.get(s.status, BORDER_RGB))  # the state's colour, as on Drive
-          img[fy, fx] = fc
-          for y0, y1, x0, x1, rgb_a, al in cache['regions']:
-            view = img[y0:y1, x0:x1]
-            view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
+          img = lay.frame(_road(frame, lay), track.at(t), track.name, track.info, metric)
           vf = av.VideoFrame.from_ndarray(img, format='rgb24')
           pts = frame.pts if frame.pts is not None else (0 if last_pts is None else last_pts + int(1 / FPS / ov.codec_context.time_base))
           if last_pts is not None and pts <= last_pts:

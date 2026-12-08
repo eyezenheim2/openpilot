@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """comma connect with the overlay: each minute's qcamera.ts (the small road video comma's uploader sends to connect)
-is redrawn with openpilot's data on it (qcam_overlay.render_connect: the set speed, the speed, the path, the alert,
-the Experimental mark, the driver-monitoring icon; the same size, no side panel) before it's uploaded, so connect
-plays the overlay. The uploader holds each qcamera.ts back until it's done (uploader.py, held()).
+is redrawn just like the Google Drive video (qcam_overlay.render_connect: the picture with the hood trimmed off
+and openpilot's data on it, the STEERING / LONGITUDINAL / MODEL CONFIDENCE cards under it), at a lower resolution
+(540 x 394, the road at the qcamera's own pixels), before it's uploaded, so connect plays the overlay. The uploader holds each qcamera.ts back until it's done (uploader.py, held()).
 
 Per segment (realdata/<route>--<n>/), once openpilot has finished it (no .lock):
-  qcamera.ts        replaced by the overlaid video (same size, frame times and file time; the sound as it was)
+  qcamera.ts        replaced by the overlaid video (same frame times and file time; the sound as it was)
   qcamera_plain.ts  the original, kept (a hard link) for the Google Drive videos, which draw their own overlay.
                     The uploader only sends qlog and qcamera.ts by itself, so this one stays on the comma; it's
                     deleted with the segment.
