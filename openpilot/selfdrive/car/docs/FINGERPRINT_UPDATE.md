@@ -31,7 +31,9 @@ The popup (mici `BigDialog`, closes by itself; the onroad view keeps running und
 
 ## Demo (to film it)
 
-One shot, nothing saved. Over SSH, then turn the car off and on again (the update runs at the drive's start):
+One shot, nothing saved. By voice while onroad: **"Hey comma, fingerprint demo"** (with "asking the car again"),
+**"Hey comma, quick fingerprint demo"** (straight through) or **"Hey comma, fingerprint demo off"**. Or over SSH.
+Then turn the car off and on again (the update runs at the drive's start):
 
     echo -n retry > /data/params/d/FingerprintUpdateDemo   # with "asking the car again"
     echo -n 1 > /data/params/d/FingerprintUpdateDemo       # straight through
