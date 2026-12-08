@@ -19,6 +19,8 @@ from openpilot.common.version import RELEASE_BRANCHES
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
+TITLE_ZONE_H = 170  # the title ("sunnypilot") and the version lines: a long press there pulls the newest code
+PULL_HOLD_S = 1.5  # held this long on the title: git pull (elsewhere, 0.5 s still toggles experimental mode)
 
 # wake animation: (start, duration, slide distance) in seconds and px
 # messages that scroll sideways in bright yellow along the bottom bar, next to the status icons (USB, chestnut...),
@@ -146,6 +148,7 @@ class MiciHomeLayout(Widget):
     self._mouse_down_t: float | None = None
     self._did_long_press = False
     self._is_pressed_prev = False
+    self._press_on_title = False
 
     self._version_text = self._get_version_text()
 
@@ -231,7 +234,13 @@ class MiciHomeLayout(Widget):
       self._did_long_press = False
     self._is_pressed_prev = self.is_pressed
 
-    if self._mouse_down_t is not None:
+    if self._mouse_down_t is not None and self._press_on_title:
+      if time.monotonic() - self._mouse_down_t > PULL_HOLD_S:  # long press on the title: pull, then ask to reboot
+        from openpilot.selfdrive.ui.mici.layouts.git_pull import GitPullDialog
+        gui_app.push_widget(GitPullDialog())
+        self._mouse_down_t = None
+        self._did_long_press = True
+    elif self._mouse_down_t is not None:
       if time.monotonic() - self._mouse_down_t > 0.5:
         if ui_state.has_longitudinal_control and ui_state.experimental_mode_confirmed:
           ui_state.experimental_mode = not ui_state.experimental_mode
@@ -260,6 +269,10 @@ class MiciHomeLayout(Widget):
     self._on_alerts_click = on_alerts
     self._alert_count_callback = alert_count_callback
     self._alerts_pill.set_alert_count_callback(alert_count_callback, alert_icon_callback)
+
+  def _handle_mouse_press(self, mouse_pos: MousePos):
+    super()._handle_mouse_press(mouse_pos)
+    self._press_on_title = mouse_pos.y - self.rect.y < TITLE_ZONE_H
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     if not self._did_long_press:  # a long press toggled experimental mode
