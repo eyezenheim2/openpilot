@@ -8,6 +8,8 @@
   memo      a big pulsing "MEMO 0:12" at the top while she records a voice memo
   timer     a big countdown at the top while its timer runs ("Hey comma, set a timer for ten minutes")
   warning   the one-time recording notice, or "Steer ratio can't be changed while driving", across the top
+  train     "Say "hey comma"  take 3 of 8": recording your own trigger words (Settings -> Device), in the middle
+            (draw_train_box, also the popup in Settings)
   mic meter what the USB-C mic hears while she waits for "Hey comma" (after its boost), a row of dashes just under the
             brake-pressure dashes, "MIC" on its left and the boost ("3x") on its right (draw_mic_meter)
 
@@ -84,6 +86,8 @@ class VoiceOverlay(Widget):
       self._prompt(rect, s["prompt"])
     if s.get("warn"):
       self._warning(rect, s["warn"])
+    if s.get("train"):
+      draw_train_box(rect, s, now)
 
   def draw_mic_meter(self, dash_left: float, y: float, dash_w: float, gap: float, count: int, label_left: float,
                      label_right: float, font_size: int) -> None:
@@ -227,3 +231,63 @@ class VoiceOverlay(Widget):
     for i, line in enumerate(lines):
       lw = self._text_w(line, size, FontWeight.SEMI_BOLD)
       rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), line, rl.Vector2(x + (w - lw) / 2, y + 8 + i * (size + 4)), size, 0, WHITE)
+
+
+def read_state() -> dict:
+  """voiced's state, or {} if it isn't running (stale)."""
+  try:
+    with open(STATE_PATH) as f:
+      s = json.load(f)
+    return s if time.monotonic() - float(s.get("t", 0)) < STALE_S else {}
+  except (OSError, ValueError, TypeError):
+    return {}
+
+
+def train_lines(s: dict, wake: str) -> tuple[str, str, rl.Color]:
+  """The box while recording your trigger words: (big line, small line, color), from voiced's state."""
+  tr = s.get("train") if s else None
+  if not s:
+    return "Turn the car on", "Parked is fine (or onroad at home). Recording starts then.", GREY
+  if not s.get("on"):
+    return "Turn on hey comma", "Recording needs the assistant on.", GREY
+  if s.get("mic") != "usb":
+    return "Plug in the USB-C mic", "Record with the mic you drive with.", GREY
+  if not tr:
+    return "Starting...", "", GREY
+  phase, n, k = tr.get("phase"), int(tr.get("take") or 0), int(tr.get("takes") or 8)
+  said = f'"{tr.get("wake") or wake}"'
+  note = str(tr.get("note") or "")
+  if phase == "done":
+    return "Done", note or "Your trigger words are saved.", GREEN
+  if phase == "again":
+    return "Once more", note, YELLOW
+  if phase == "got":
+    return note or "Got it", f"take {n} of {k}", GREEN if note == "Got it" else YELLOW
+  if phase == "wait":
+    return "Get ready...", f"take {n} of {k}", GREY
+  return f"Say {said}", note or f"take {n} of {k}: say it once, then pause", YELLOW
+
+
+def draw_train_box(rect: rl.Rectangle, s: dict, now: float, wake: str = "hey comma") -> None:
+  """The recording box, in the middle of `rect`: what to do, the take, a level bar while it hears you."""
+  big, small, color = train_lines(s, wake)
+  tr = (s or {}).get("train") or {}
+  bsize, ssize = 40, 24
+  bw = measure_text_cached(gui_app.font(FontWeight.BOLD), big, bsize, 0).x
+  sw = measure_text_cached(gui_app.font(FontWeight.SEMI_BOLD), small, ssize, 0).x
+  w = min(rect.width * 0.92, max(bw, sw) + 64)
+  h = 150
+  x, y = rect.x + (rect.width - w) / 2, rect.y + (rect.height - h) / 2
+  r = rl.Rectangle(x, y, w, h)
+  rl.draw_rectangle_rounded(r, 0.2, 12, rl.Color(10, 10, 12, 235))
+  rl.draw_rectangle_rounded_lines_ex(r, 0.2, 12, 3, color)
+  rl.draw_text_ex(gui_app.font(FontWeight.BOLD), big, rl.Vector2(x + (w - bw) / 2, y + 22), bsize, 0, color)
+  rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), small, rl.Vector2(x + (w - sw) / 2, y + 74), ssize, 0, WHITE)
+  if tr.get("phase") == "listen":  # what the mic hears; red dot while it's taking you down
+    bar = rl.Rectangle(x + 40, y + h - 30, w - 80, 10)
+    level = max(0.0, min(1.0, float(s.get("mic_level") or 0.0)))
+    rl.draw_rectangle_rounded(bar, 1.0, 8, rl.Color(60, 60, 60, 255))
+    rl.draw_rectangle_rounded(rl.Rectangle(bar.x, bar.y, bar.width * level, bar.height), 1.0, 8, BLUE)
+    if tr.get("talking"):
+      a = int(160 + 95 * (0.5 + 0.5 * math.sin(now * 8)))
+      rl.draw_circle(int(x + 22), int(bar.y + 5), 7, rl.Color(255, 45, 45, a))
