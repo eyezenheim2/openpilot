@@ -107,3 +107,13 @@ def test_custom_trigger_words_must_come_together():
   assert after_wake("juniper chill mode".split(), wake) is None
   assert after_wake("hey comma chill mode".split(), wake) is None  # the old one doesn't work any more
   assert after_wake("computer record".split(), ("computer",)) == ["record"]
+
+
+def test_mode_heard_as_memo_is_still_the_mode():
+  from openpilot.selfdrive.voice.intents import parse
+  assert parse("experimental memo on".split()).name == "experimental_on"
+  assert parse("experimental memo".split()).name == "experimental_on"
+  assert parse("experimental memo off".split()).name == "experimental_off"
+  assert parse("chill memo".split()).name == "experimental_off"
+  assert parse("take a memo".split()).name == "memo_start"
+  assert parse("play my memo".split()).name == "memo_play"

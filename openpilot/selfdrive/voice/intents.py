@@ -168,7 +168,8 @@ def parse(tokens: list[str]) -> Command | None:
     return Command("calib_reset")
 
   # voice memos: "take a memo", "play my memo", "delete my memo" (before "record": "record a memo" is a memo)
-  if w & {"memo", "memos", "note"}:
+  # "experimental mode" / "chill mode" often comes out "... memo" ("mode" and "memo" sound alike): a mode, not a memo
+  if w & {"memo", "memos", "note"} and not w & {"experimental", "chill"}:
     if w & {"send", "upload"} or "drive" in w:  # "send my memo to google drive", "upload all my memos"
       return Command("memo_upload_all") if "all" in w else Command("memo_upload")
     if "play" in w:
