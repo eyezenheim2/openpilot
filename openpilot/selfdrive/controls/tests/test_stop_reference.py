@@ -1,3 +1,4 @@
+import json
 import types
 from pathlib import Path
 
@@ -114,3 +115,29 @@ def test_easing_a_model_off_is_capped(tmp_path, monkeypatch):
   very_early = lambda v, d: -min(2.8, 2.5 * v * v / (2 * max(d, 0.5))) if d < 70 else 0.0  # noqa: E731
   xs, vs, sent, model = _sim(tmp_path, monkeypatch, 'Other Model', very_early)
   assert np.all(sent <= model + sla.SOFTEN_MAX + 1e-6) and xs[-1] <= 90.5
+
+
+def test_stops_from_another_model_never_become_the_reference(tmp_path):
+  stops = tmp_path / 'stops.jsonl'
+  chronos = [json.loads(line) for line in SEED.read_text().splitlines()]
+  for s in chronos:
+    s['model'] = 'Chronos (December 02, 2026)'  # a drive on another model, even with more stops than Fairy Tale
+  stops.write_text(''.join(json.dumps(s) + '\n' for s in chronos))
+  ref = R.load_reference(stops, tmp_path / 'none.json')
+  assert ref.model == R.DEFAULT_MODEL and not ref.curves  # Fairy Tale, no stops yet: every model stops its own way
+  stops.write_text(stops.read_text() + SEED.read_text().splitlines()[0] + '\n{"cut off mid-wr')
+  ref = R.load_reference(stops, tmp_path / 'none.json')
+  assert ref.model == R.DEFAULT_MODEL and ref.curves  # one Fairy Tale stop collected: it's the reference, Chronos isn't
+
+
+def test_the_fairy_tale_with_the_most_stops_and_a_config_still_wins(tmp_path):
+  stops = tmp_path / 'stops.jsonl'
+  own = [json.loads(line) for line in SEED.read_text().splitlines()]
+  for s in own:
+    s['model'] = 'Fairy tale model (November 18, 2026)'
+  stops.write_text(''.join(json.dumps(s) + '\n' for s in own))
+  assert R.load_reference(stops, tmp_path / 'none.json').model == 'Fairy tale model (November 18, 2026)'
+  cfg = tmp_path / 'reference.json'
+  cfg.write_text(json.dumps({'model': 'Other', 'enabled': True}))
+  ref = R.load_reference(stops, cfg)
+  assert ref.model == 'Other' and not ref.curves
