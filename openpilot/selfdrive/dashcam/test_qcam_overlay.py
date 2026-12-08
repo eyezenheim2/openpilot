@@ -281,3 +281,15 @@ def test_connect_gets_the_drive_videos_layout_at_a_lower_resolution():
     assert img.shape == (lay.H, lay.W, 3)
     assert img[lay.cy + lay.cards_h // 2, lay.pad + lay.vw // 2].tolist() != list(q.BG)  # the cards are drawn
     assert img[lay.pad, lay.pad + lay.vw // 2].tolist() == list(q.BORDER_COLORS['engaged'])  # the frame, green
+
+
+def test_pid_steering_gets_its_lateral_accel_from_the_curvature():
+  ns = types.SimpleNamespace
+  state = {'vEgo': 20.0, 'steeringAngleDeg': 0.0, 'aEgo': 0.0, 'vCruise': 0.0, 'cruiseState': ns(speed=0.0), 'steeringPressed': False,
+           'gasPressed': False, 'brakePressed': False}
+  pid = ns(steeringAngleDesiredDeg=4.0)  # the Accord: pidState, no lateral accel in it
+  msgs = [_msg('carState', 1, **state),
+          _msg('controlsState', 2, lateralControlState=ns(which=lambda: 'pidState', pidState=pid), desiredCurvature=0.002, curvature=0.0015),
+          _msg('carState', 3, **state)]
+  s = q.read_track(msgs, 'r--1').at(3)
+  assert abs(s.des_lat - 0.8) < 1e-6 and abs(s.act_lat - 0.6) < 1e-6 and s.steer_target == 4.0  # 0.002 * 20^2, 0.0015 * 20^2

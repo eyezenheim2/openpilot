@@ -190,6 +190,12 @@ def read_track(msgs, name: str = '') -> Track:
       cur.steer_target = getattr(st, 'steeringAngleDesiredDeg', None) if st is not None else None
       cur.des_lat = getattr(st, 'desiredLateralAccel', None) if st is not None else None
       cur.act_lat = getattr(st, 'actualLateralAccel', None) if st is not None else None
+      if cur.des_lat is None:  # PID steering (the Accord): from the planned and actual curvature, a = k v^2
+        cs = m.controlsState
+        v2 = cur.v_ego ** 2
+        dk, k = getattr(cs, 'desiredCurvature', None), getattr(cs, 'curvature', None)
+        cur.des_lat = None if dk is None else dk * v2
+        cur.act_lat = None if k is None else k * v2
     elif w == 'vehicleParameters':
       vp = m.vehicleParameters
       cur.stiffness, cur.steer_ratio = vp.stiffnessFactor or None, vp.steerRatio or None
