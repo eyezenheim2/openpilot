@@ -220,7 +220,7 @@ CAMERAS_BACK = "Cameras back."
 FINGERPRINT_UPDATING = "Updating fingerprint."
 CAR_RECOGNIZED = "Car recognized."
 ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED]
-FINGERPRINT_CAPTION_S = 4.0  # s the "Car recognized · Honda Accord" caption stays up
+FINGERPRINT_CAPTION_S = 8.0  # s the "Car recognized · Honda Accord" caption stays up (the popup covers the first ~4 s)
 
 
 def chime_for_missing(parts: list[str], have) -> list[str]:

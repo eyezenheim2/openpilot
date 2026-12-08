@@ -21,3 +21,5 @@ openpilot/selfdrive/modeld/models/driving_supercombo.onnx -filter -diff -merge -
 openpilot/selfdrive/assets/sounds/narration/** -filter -diff -merge -text
 # SMART_CAMERA.md's pictures: regular files, so they show on GitHub without the LFS server
 openpilot/selfdrive/dashcam/docs/*.png -filter -diff -merge -text
+# FINGERPRINT_UPDATE.md's pictures: regular files, so they show on GitHub without the LFS server
+openpilot/selfdrive/car/docs/*.png -filter -diff -merge -text

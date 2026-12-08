@@ -1,0 +1,36 @@
+# Fingerprint update
+
+Automatic, no setting. A dealer software update or a replaced module can give the car firmware openpilot's
+tables don't have; the car then doesn't fingerprint and openpilot drops to dashcam mode. With this, a car the
+comma has recognized before (same VIN) learns its new firmware at the drive's start instead
+(`selfdrive/car/fingerprint_update.py`).
+
+1. Unrecognized, but the VIN is a car the comma knows (`KnownCarPlatforms`, else the last drive's CarParams).
+2. The firmware the car reported is added to that model's tables: only the modules that model has, only versions it
+   doesn't have yet.
+3. The car has to match that model, and only that model. Otherwise nothing is kept.
+4. The learned firmware is saved (`LearnedFingerprints`, backed up by sunnylink) and loaded at every start, so the
+   next drive is recognized straight away.
+
+A module that didn't answer at startup gets asked again, each time with a longer wait (0.3, 0.6, 1.0, 1.5 s,
+1 s apart, 20 s at most). An unreadable VIN is asked again too (0.5, then 1 s), when the comma knows any car.
+A car it never recognized, no readable VIN, or a car picked by hand in sunnypilot's car selection: plain dashcam
+mode, it never guesses.
+
+## On the screen
+
+The popup (mici `BigDialog`, closes by itself; the onroad view keeps running under it so the narrator can speak):
+
+| | |
+|---|---|
+| ![updating](popup_1_updating.png) | First ask: a chime ("Updating fingerprint." once the clips are made) |
+| ![asking again](popup_2_asking_again.png) | A module didn't answer: asking the car again |
+| ![car recognized](popup_3_car_recognized.png) | Recognized: a chime ("Car recognized."), up 4 s |
+| ![narrator caption](caption_car_recognized.png) | The narrator's caption after the popup closes |
+| ![dashcam mode](popup_4_dashcam_mode.png) | Couldn't match: stays in dashcam mode, tries again next start (no chime) |
+
+## Voice
+
+The two lines play the narrator's chime until their clips exist. To make them (once, while the comma is online):
+
+    cd /data/openpilot && python3 -m openpilot.selfdrive.voice.make_clips

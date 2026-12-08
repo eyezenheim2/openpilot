@@ -13,13 +13,14 @@ RECOGNIZED_S = 4.0
 FAILED_S = 6.0
 NAME_CHARS = 20
 
-UPDATING = ("updating", "fingerprint…\nnew firmware found,\nlearning it")
+# the card (mici GreyBigButton, 476x180) fits the title and two 36 px lines under it
+UPDATING = ("updating", "fingerprint…\nnew firmware found")
 
 
 def updating_text(attempt: int = 1, attempts: int = 1) -> tuple[str, str]:
   if attempt <= 1:
     return UPDATING
-  return "updating", f"fingerprint…\nasking the car again\n({attempt} of {attempts})"
+  return "updating", f"asking the car\nagain ({attempt} of {attempts})"
 
 
 def text(state: str, name: str) -> tuple[str, str]:
@@ -27,7 +28,7 @@ def text(state: str, name: str) -> tuple[str, str]:
   if state == "recognized":
     return "car recognized", f"{name}\nfingerprint updated"
   if state == "failed":
-    return "dashcam mode", f"{name}\nfingerprint\ncouldn't be updated"
+    return "dashcam mode", f"{name}\ncouldn't update"
   return UPDATING
 
 
