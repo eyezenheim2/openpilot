@@ -35,7 +35,8 @@ TAKE_WAIT_S = 15.0  # no voice this long: "Say it when you're ready" (it keeps w
 VOICE_X = 2.5  # a block this many times louder than the background counts as voice (as memos)
 VOICE_MIN = 60.0
 FLOOR0 = 150.0
-MATCH_X = 1.35  # a bit of talk this close to your takes (x their own spread) is the trigger words
+MATCH_X = 1.15  # a bit of talk this close to your takes (x their own spread) is the trigger words
+LEAD_QUIET_S = 0.5  # and only after this much quiet before it: mid-conversation talk never counts
 LEN_RANGE = (0.6, 1.6)  # x your takes' length: shorter or longer isn't compared
 
 
@@ -127,6 +128,8 @@ class Segmenter:
     self.buf: list[np.ndarray] | None = None
     self.quiet = 0.0
     self.voiced = 0.0
+    self.idle = 0.0  # s of quiet so far while nobody talks
+    self.lead_quiet = 0.0  # s of quiet before the bit of talk being cut (or just cut)
     self.too_long = False
 
   @property
@@ -135,6 +138,7 @@ class Segmenter:
 
   def reset(self) -> None:
     self.pre, self.buf, self.quiet, self.voiced, self.too_long = [], None, 0.0, 0.0, False
+    self.idle = self.lead_quiet = 0.0
 
   def feed(self, pcm: bytes) -> np.ndarray | None:
     """One block (int16). Returns a finished bit of talk (int16 samples), or None. A bit longer than max_s is dropped
@@ -149,8 +153,9 @@ class Segmenter:
       self.floor = 0.9 * self.floor + 0.1 * level if level < self.floor else 0.995 * self.floor + 0.005 * level
       if loud:
         self.buf, self.quiet, self.voiced, self.too_long = self.pre + [x], 0.0, dur, False
-        self.pre = []
+        self.pre, self.lead_quiet, self.idle = [], self.idle, 0.0
       else:
+        self.idle += dur
         self.pre = (self.pre + [x])[-max(1, int(round(PRE_S / dur))):]
       return None
     self.buf.append(x)
@@ -159,12 +164,12 @@ class Segmenter:
     else:
       self.quiet += dur
     if sum(len(b) for b in self.buf) / RATE > self.max_s:
-      self.buf, self.too_long = None, True
+      self.buf, self.too_long, self.idle = None, True, 0.0
       return None
     if self.quiet >= self.quiet_end_s - 1e-6:
       out = np.concatenate(self.buf)
       keep = len(out) - int(round(max(0.0, self.quiet - 0.1) * RATE))  # most of the trailing quiet off
-      self.buf = None
+      self.buf, self.idle = None, self.quiet
       return out[:max(1, keep)].astype('<i2')
     return None
 
@@ -328,4 +333,4 @@ class WakeMatcher:
     x = self.seg.feed(pcm)
     if self.seg.too_long:
       self.seg.too_long = False
-    return x is not None and self.score(x) <= self.threshold
+    return x is not None and self.seg.lead_quiet >= LEAD_QUIET_S and self.score(x) <= self.threshold
