@@ -535,6 +535,8 @@ def main(demo=False):
       mdv2sp_send.modelDataV2SP.blendfulLeftProb = blendful.l_prob
       mdv2sp_send.modelDataV2SP.blendfulRightProb = blendful.r_prob
       mdv2sp_send.modelDataV2SP.blendfulLaneWidth = float(blendful.lane_width.x)
+      dp = modelv2_send.modelV2.meta.disengagePredictions  # the confidence ball's own number (confidence_ball.py), logged for the overlay
+      mdv2sp_send.modelDataV2SP.modelConfidence = float((1 - max(dp.brakeDisengageProbs or [1])) * (1 - max(dp.steerOverrideProbs or [1])))
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 

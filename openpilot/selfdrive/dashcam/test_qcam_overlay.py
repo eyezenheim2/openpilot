@@ -1,3 +1,4 @@
+import math
 import types
 from fractions import Fraction
 
@@ -46,7 +47,7 @@ def test_reads_a_segments_data_and_lines_it_up_with_the_frames():
   assert tr.frame_times == [1_000, 50_000_000]
 
 
-def test_renders_the_video_with_the_panel_beside_it(tmp_path):
+def test_renders_the_video_with_the_cards_under_it(tmp_path):
   import av
   src = _qcam(tmp_path / 'qcamera.ts')
   tr = q.Track(times=[0], samples=[q.Sample(v_ego=21.5, v_cruise=104.6, steer_actual=-7.0, steer_target=-6.5, torque=-0.3,
@@ -57,19 +58,23 @@ def test_renders_the_video_with_the_panel_beside_it(tmp_path):
   with av.open(str(out)) as c:
     st = c.streams.video[0]
     frames = list(c.decode(st))
-    k = q.VIDEO_SCALE  # the road, panel and header all VIDEO_SCALE larger (op-replay-clipper's proportions)
-    vw, pw, hh = int(526 * k) // 2 * 2, int(q.PANEL_W * k) // 2 * 2, int(q.HEADER_H * k) // 2 * 2
-    assert (st.codec_context.width, st.codec_context.height) == (vw + pw, int(330 * k) // 2 * 2 + hh)
+    vw, vh = int(526 * q.VIDEO_SCALE) // 2 * 2, int(330 * q.VIDEO_SCALE) // 2 * 2
+    assert (st.codec_context.width, st.codec_context.height) == ((vw + 2 * q.PAD) // 2 * 2,
+                                                                  (q.PAD + vh + q.GAP + q.CARDS_H + q.PAD) // 2 * 2)
     assert len(frames) == 80  # both minutes, one after the other
   img = frames[0].to_image()
-  assert img.getpixel((vw + pw // 2, hh + int((28 + 34) * k))) != (0, 0, 0)  # the panel's wheel is drawn
+  card_y = q.PAD + vh + q.GAP
+  assert max(img.getpixel((q.PAD + 80, card_y + 130))) > 150  # the steering card's wheel is drawn
 
 
 def test_the_wheel_turns_left_for_a_left_angle():
-  left = q.panel(330, q.Sample(steer_actual=45.0))
-  r, cx, cy = 34, (q.PANEL_W - q.CONF_W) // 2, 30 + 34
-  dot_left = (round(cx - (r + 3) * 0.7071), round(cy - (r + 3) * 0.7071))
-  assert left.getpixel(dot_left) == q.WHITE  # the actual-angle dot moved up-left
+  straight, left = q.steering_wheel(34, 0.0), q.steering_wheel(34, 45.0)
+  assert straight.size == left.size == (68, 68) and list(straight.getdata()) != list(left.getdata())
+  ring, cx, cy = 46, 30 + 46, (40 + q.CARDS_H - 1) // 2 + 4  # steering_card's ring round the wheel
+  a = math.radians(247.5)  # half way along a 45 degree turn to the left, from the top
+  px = (round(cx + ring * math.cos(a)), round(cy + ring * math.sin(a)))
+  assert q.cards(1052, q.Sample(steer_actual=45.0)).getpixel(px) == q.WHITE  # the angle's arc, up and to the left
+  assert q.cards(1052, q.Sample(steer_actual=0.0)).getpixel(px) != q.WHITE
 
 
 def test_the_planned_path_is_drawn_on_the_road_ahead():
@@ -99,16 +104,35 @@ def test_the_path_reddens_the_harder_openpilot_plans_to_brake():
   assert hard[0] > 200 and hard[1] < 40 and hard[2] < 40  # red
 
 
-def test_the_header_and_panel_draw_with_and_without_the_segments_info():
-  from openpilot.selfdrive.dashcam import qcam_overlay as q
-  s = q.Sample(wall=1764921669.0, blinker_r=True, accel_out=-0.85, dm_seen=True, dm_active=True, dm_face=True)
-  info = dict(device='mici', car='HONDA_ACCORD_11G', dongle='6504a94602f1de53', remote='https://github.com/x/openpilot.git',
-              branch='planted_steering2', commit='a806cbee0f', commit_date="'1796518261 2026-12-05 16:51:01 -0800'", dirty=False)
-  assert q.header(876, s, '00000219--2ecf329963--3', 69.0, info).size == (876, q.HEADER_H)
-  assert q.header(876, q.Sample(), 'x', 0.0).size == (876, q.HEADER_H)
-  assert q.panel(330, s, 'ANGLE').size == (q.PANEL_W, 330)
+def test_the_cards_draw_with_and_without_the_segments_info():
+  s = q.Sample(wall=1764921669.0, blinker_r=True, accel_out=-0.85, dm_seen=True, dm_active=True, dm_face=True, des_lat=0.4,
+               act_lat=0.3, torque=0.2, torque_out=0.18, stiffness=0.997, steer_ratio=16.91, confidence=0.29)
+  info = {'device': 'mici', 'car': 'HONDA_ACCORD_11G', 'branch': 'planted_steering2', 'commit': 'a806cbee0f', 'steer': 'TORQUE'}
+  assert q.cards(1052, s, '00000219--2ecf329963--3', info).size == (1052, q.CARDS_H)
+  assert q.cards(1052, q.Sample()).size == (1052, q.CARDS_H)  # nothing known: dashes
+  assert q.cards(1052, q.Sample(steer_target=3.0, steer_applied=2.5), 'x', {'steer': 'ANGLE'}).size == (1052, q.CARDS_H)
   ys, xs, cols = q.video_frame(526, 330)
   assert len(ys) and (0, 0) in set(zip(ys.tolist(), xs.tolist()))  # the corners and the border are covered
+  thin = q.video_frame(1052, 660, q.BORDER_RGB, 5, 17)
+  assert len(thin[0]) < len(q.video_frame(1052, 660)[0])  # the Drive video's frame is thinner than comma connect's
+
+
+def test_reads_the_controllers_lateral_accel_the_learned_params_and_the_confidence():
+  ns = types.SimpleNamespace
+  state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
+               gasPressed=False, brakePressed=False)
+  torque = ns(desiredLateralAccel=0.8, actualLateralAccel=0.6)
+  msgs = [_msg('controlsState', 1, lateralControlState=ns(which=lambda: 'torqueState', torqueState=torque)),
+          _msg('carOutput', 2, actuatorsOutput=ns(steeringAngleDeg=0.0, accel=-0.5, torque=0.25)),
+          _msg('vehicleParameters', 3, stiffnessFactor=0.997, steerRatio=16.91),
+          _msg('modelDataV2SP', 4, modelConfidence=0.29),
+          _msg('carState', 10, **state),
+          _msg('modelDataV2SP', 11, modelConfidence=-1.0),  # not logged by this model daemon
+          _msg('carState', 20, **state)]
+  tr = q.read_track(msgs, 'r--1')
+  s = tr.at(10)
+  assert (s.des_lat, s.act_lat, s.torque_out, s.stiffness, s.steer_ratio, s.confidence) == (0.8, 0.6, 0.25, 0.997, 16.91, 0.29)
+  assert tr.at(20).confidence is None
 
 
 def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
@@ -127,7 +151,8 @@ def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
   with_box, without = q.video_overlay(q.QCAM_SIZE, shown), q.video_overlay(q.QCAM_SIZE, gone)
   yb = 330 - q.border(526) - int(330 * 0.03) - 5
   assert with_box.getpixel((263, yb))[3] > 0 and without.getpixel((263, yb))[3] == 0  # the box at the bottom
-  x, y = q.QCAM_SIZE[0] - q.BORDER - 10 - int(330 * 0.105), q.BORDER + 10 + int(330 * 0.21) + 10 + int(330 * 0.09)
+  m0 = q.border(526) + int(330 * 0.03)
+  x, y = 526 - m0 - int(330 * 0.11), m0 + int(330 * 0.08)  # no driver icon, Chill: the sign at the top of the right column
   assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
 
 
@@ -218,14 +243,16 @@ def test_the_border_is_green_engaged_white_grey_on_override_and_dark_blue_off():
   assert any(tuple(c) == q.BORDER_COLORS['override'] for c in colours['override'])
 
 
-def test_chill_mode_shows_the_steering_wheel_mark_where_experimental_shows_the_atom():
-  chill = q.video_overlay((790, 496), q.Sample(experimental=False))
-  exp = q.video_overlay((790, 496), q.Sample(experimental=True))
-  r = int(496 * 0.105)
-  m0 = q.border(790) + int(496 * 0.03)
-  c = (790 - m0 - r, m0 + r)  # the mark's centre
-  assert chill.getpixel(c)[3] > 200 and exp.getpixel(c)[3] > 200
-  assert chill.getpixel(c)[:3] != exp.getpixel(c)[:3]
+def test_the_driver_icon_is_at_the_top_right_with_the_experimental_atom_under_it():
+  w, h = 1052, 660
+  m0 = q.border(w) + int(h * 0.03)
+  r_dm = int(h * 0.11)
+  cx = w - m0 - r_dm
+  dm = q.Sample(dm_seen=True)
+  assert q.video_overlay((w, h), dm).getpixel((cx, m0 + r_dm))[3] > 0  # the driver icon in the corner
+  atom_c = (cx, m0 + 2 * r_dm + int(h * 0.025) + int(h * 0.07))
+  chill, exp = q.video_overlay((w, h), dm), q.video_overlay((w, h), q.Sample(dm_seen=True, experimental=True))
+  assert chill.getpixel(atom_c)[3] == 0 and exp.getpixel(atom_c)[3] > 200  # the atom only in Experimental mode
 
 
 def test_the_frame_is_as_thick_for_its_size_as_op_replay_clipper_s():

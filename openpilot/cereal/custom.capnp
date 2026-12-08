@@ -475,6 +475,7 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   blendfulLeftProb @7 :Float32;
   blendfulRightProb @8 :Float32;
   blendfulLaneWidth @9 :Float32;
+  modelConfidence @10 :Float32 = -1;  # 0..1, what the driving screen's confidence ball shows; -1 not set (the qcamera overlay)
 
   enum TurnDirection {
     none @0;
