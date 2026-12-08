@@ -243,11 +243,30 @@ def read_track(msgs, name: str = '') -> Track:
       e = getattr(m, w)
       frames.append((e.frameId, e.timestampEof or t))
   tr.frame_times = [ts for _, ts in sorted(frames)]
+  backfill(tr.samples)
   if tr.gps_offset is not None:
     set_wall(tr, tr.gps_offset)
   elif tr.clock_offset is not None:  # no GPS fix in this minute: the comma's clock, unless another minute has GPS (render)
     set_wall(tr, tr.clock_offset)
   return tr
+
+
+BACKFILL = ('steer_target', 'steer_applied', 'torque', 'torque_out', 'a_target', 'accel_out', 'des_lat', 'act_lat',
+            'stiffness', 'steer_ratio', 'confidence', 'rpy')
+
+
+def backfill(samples: list[Sample]) -> None:
+  """Each minute is read on its own, from nothing: its first samples come before the slower messages (the learned
+  stiffness and steer ratio 4 a second, the confidence 2) and showed "--" for a moment at every minute's start. Those
+  first samples take the minute's first value instead."""
+  for f in BACKFILL:
+    first = next((getattr(s, f) for s in samples if getattr(s, f) is not None), None)
+    if first is None:
+      continue
+    for s in samples:
+      if getattr(s, f) is not None:
+        break
+      setattr(s, f, first)
 
 
 def read_qlog(segment_dir: Path) -> Track | None:
