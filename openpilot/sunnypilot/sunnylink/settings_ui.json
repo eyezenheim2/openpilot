@@ -2348,8 +2348,8 @@
             {
               "key": "DashcamRedoFromDay",
               "widget": "multiple_button",
-              "title": "Redo qcamera from (day)",
-              "description": "Remake the qcamera overlay videos of a time range with the newest overlay. Pick when it starts (this day, and the time below, to the half hour) and ends, then turn on Redo qcamera. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old. Times are the real time (from the GPS logged in each drive), as the videos show it.",
+              "title": "Redo Google Drive videos from (day)",
+              "description": "Remake the Google Drive overlay videos of a time range with the newest overlay (comma connect's videos aren't touched). Pick when it starts (this day, and the time below, to the half hour) and ends, then turn on Redo Google Drive videos. The old videos of that time are deleted on the comma; Google Drive's copies are replaced as the new ones upload. Drives still on the comma, up to a week old. Times are the real time (from the GPS logged in each drive), as the videos show it.",
               "options": [
                 {
                   "value": 1,
@@ -2391,7 +2391,7 @@
             {
               "key": "DashcamRedoFromTime",
               "widget": "multiple_button",
-              "title": "Redo qcamera from (time)",
+              "title": "Redo Google Drive videos from (time)",
               "description": "The time the range starts, on the day above (every 30 minutes).",
               "options": [
                 {
@@ -2598,7 +2598,7 @@
             {
               "key": "DashcamRedoToDay",
               "widget": "multiple_button",
-              "title": "Redo qcamera to (day)",
+              "title": "Redo Google Drive videos to (day)",
               "description": "When the time range ends: now, or this day at the time below (to the end of that half hour).",
               "options": [
                 {
@@ -2645,7 +2645,7 @@
             {
               "key": "DashcamRedoToTime",
               "widget": "multiple_button",
-              "title": "Redo qcamera to (time)",
+              "title": "Redo Google Drive videos to (time)",
               "description": "The range ends 30 minutes after this time, on the day above (not used with Now).",
               "options": [
                 {
@@ -2852,8 +2852,8 @@
             {
               "key": "DashcamRedoGo",
               "widget": "toggle",
-              "title": "Redo qcamera",
-              "description": "Turn on to remake the qcamera videos of the time picked above. The comma starts within about 15 seconds and turns this off again; the videos come out newest first, a few minutes each.",
+              "title": "Redo Google Drive videos",
+              "description": "Turn on to remake the Google Drive videos of the time picked above. The comma starts within about 15 seconds and turns this off again; the videos come out newest first, a few minutes each.",
               "enablement": [
                 {
                   "type": "param",
