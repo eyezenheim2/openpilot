@@ -394,24 +394,3 @@ def test_restore_calibration(tmp_path, monkeypatch):
   d.tick(0.5, {"v_ego": 20.0, "steering_pressed": False, "engaged": True})
   d.hear("hey comma restore calibration".split(), 1.0)
   assert said2[-1] == ["Disengage to restore calibration."]
-
-
-def test_fingerprint_demo_commands():
-  from openpilot.selfdrive.voice.intents import VOCABULARY, parse
-  assert parse("fingerprint demo".split()).name == "fp_demo"
-  assert parse("quick fingerprint demo".split()).name == "fp_demo_quick"
-  assert parse("fingerprint demo off".split()).name == "fp_demo_off"
-  assert {"fingerprint", "demo", "quick"} <= set(VOCABULARY)
-  assert {"Fingerprint demo set. Restart the car within ten minutes.", "Fingerprint demo off."} <= set(LINES)
-
-
-def test_fingerprint_demo_sets_param(tmp_path):
-  s, said = _voice(tmp_path)
-  s.hear("hey comma fingerprint demo".split(), 0.0)
-  from openpilot.selfdrive.car.fingerprint_update import demo_mode
-  assert demo_mode(s.params.get("FingerprintUpdateDemo")) == "retry"
-  assert said[-1] == ["Fingerprint demo set. Restart the car within ten minutes."]
-  s.hear("hey comma quick fingerprint demo".split(), 10.0)
-  assert demo_mode(s.params.get("FingerprintUpdateDemo")) == "1"
-  s.hear("hey comma fingerprint demo off".split(), 20.0)
-  assert s.params.get("FingerprintUpdateDemo") is None and said[-1] == ["Fingerprint demo off."]

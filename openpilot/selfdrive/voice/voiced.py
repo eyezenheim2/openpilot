@@ -126,7 +126,6 @@ LINES = [
   "Stop line assist on.", "Stop line assist off.", "Rolling stops.", "Full stops at signs.",
   "Green light alerts on.", "Green light alerts off.", "Lead car alerts on.", "Lead car alerts off.",
   "Battery shown.", "Battery hidden.", "Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off.",
-  "Fingerprint demo set. Restart the car within ten minutes.", "Fingerprint demo off.",
   "Going live on YouTube.", "Stream ended.", "Not while driving.", "No YouTube stream key yet.",
   "Forward view.", "Grid view.", "Selfie view.", "Matching Fairy Tale.", "Own stops.",
   "Sorry, say that again?", "Okay, no change.", "One at a time.", "Hands on the wheel.",
@@ -328,13 +327,6 @@ class Voice:
       layout = int(cmd.value or 0)
       p.put("GoLiveLayout", layout)
       self._reply(("Forward view", "Grid view", "Selfie view")[layout], None, t)
-    elif n in ("fp_demo", "fp_demo_quick"):  # fingerprint_update.py's demo: the next car start, one shot
-      from openpilot.selfdrive.car.fingerprint_update import demo_value
-      p.put("FingerprintUpdateDemo", demo_value("1" if n == "fp_demo_quick" else "retry"))
-      self._reply("Fingerprint demo set. Restart the car within ten minutes", None, t)
-    elif n == "fp_demo_off":
-      p.remove("FingerprintUpdateDemo")
-      self._reply("Fingerprint demo off", None, t)
     elif n == "sentry_status":
       self._reply("Sentry mode is on" if p.get_bool("BlindspotCamSentry") else "Sentry mode is off", None, t)
     elif n == "mic_status":

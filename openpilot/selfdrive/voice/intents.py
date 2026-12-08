@@ -42,7 +42,7 @@ VOCABULARY = sorted({
   "memo", "memos", "note", "voice", "take", "new", "play", "delete", "erase", "last", "latest",
   "reset", "calibration", "calibrate", "recalibrate", "restore", "send", "upload", "google", "drive", "all",
   "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
-  "straight", "ahead", "speaker", "doing", "how's", "hows", "sentry", "fingerprint", "demo", "quick",
+  "straight", "ahead", "speaker", "doing", "how's", "hows", "sentry",
   "live", "stream", "streaming", "youtube", "grid", "selfie", "forward", "view",
 } | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | MIC_LEVEL | MORE | LESS | set(NUMBER_WORDS)
   | set(TIMER_UNITS))
@@ -205,13 +205,6 @@ def parse(tokens: list[str]) -> Command | None:
     if "is" in w or "status" in w or w & {"what", "what's", "whats"}:
       return Command("sentry_status")
     return Command("sentry_off") if sw is False else Command("sentry_on")
-
-  # the fingerprint update demo (FingerprintUpdateDemo, fingerprint_update.py): "fingerprint demo" (with "asking the car
-  # again"), "quick fingerprint demo" (straight through), "fingerprint demo off"; it runs at the next car start
-  if "fingerprint" in w:
-    if w & OFF or "cancel" in w:
-      return Command("fp_demo_off")
-    return Command("fp_demo_quick") if "quick" in w else Command("fp_demo")
 
   # recording the cabin into the overlay videos (only ever started by voice)
   if "record" in w or "recording" in w:

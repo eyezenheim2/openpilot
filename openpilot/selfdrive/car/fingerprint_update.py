@@ -75,93 +75,6 @@ def known_platform(params, vin: str) -> str | None:
   return None
 
 
-def _ecu_name(ecu) -> str:
-  """'fwdCamera' for a CarFw's ecu (capnp enum) or a table key's (int)."""
-  if isinstance(ecu, int):
-    from opendbc.car.fw_query_definitions import ECU_NAME
-    return ECU_NAME.get(ecu, str(ecu))
-  return str(ecu)
-
-
-# ---- demo: film it without a dealer visit ----
-# One shot, set over SSH; the next car start acts as if the known car's front camera had firmware openpilot has never
-# seen: the real update runs (popups, chimes, the narrator), the car is recognized, nothing is saved.
-#   "1": straight through   "retry": the camera's first answer is dropped too, so it shows "asking the car again"
-# Stored as "<mode>@<unix time it was armed>". It counts only for a car start within DEMO_WINDOW_S of arming: the comma
-# loses power with the car, so "restart the car" is a reboot too; any later restart finds it stale and it's off.
-DEMO_PARAM = "FingerprintUpdateDemo"
-DEMO_ECU = "fwdCamera"
-DEMO_WINDOW_S = 600.0
-
-
-def _wall_now() -> float:
-  from datetime import UTC, datetime
-  return datetime.now(UTC).timestamp()
-
-
-def demo_value(mode: str, now: float | None = None) -> str:
-  """What to store to arm the demo now."""
-  return f"{mode}@{int(_wall_now() if now is None else now)}"
-
-
-def demo_mode(value, now: float | None = None) -> str | None:
-  """The mode when the stored value is armed and fresh; None when it's stale, from the future, or has no time."""
-  if not value:
-    return None
-  value = value.decode() if isinstance(value, bytes) else str(value)
-  mode, _, armed = value.strip().partition("@")
-  try:
-    age = (_wall_now() if now is None else now) - float(armed)
-  except ValueError:
-    return None
-  return mode.strip().lower() or None if 0 <= age <= DEMO_WINDOW_S else None
-
-
-class Demo:
-  def __init__(self, mode: str, hidden: list):
-    self.mode, self._hidden = mode, hidden
-
-  @property
-  def hide_answers(self) -> tuple:
-    return (DEMO_ECU,) if self.mode == "retry" else ()
-
-  def restore(self) -> None:
-    """The tables as they were (the car's own version, learned again during the demo, is already in them)."""
-    for lst, saved in self._hidden:
-      lst[:] = saved + [v for v in lst if v not in saved]
-    self._hidden = []
-
-
-def demo_start(params) -> "Demo | None":
-  """Read and clear FingerprintUpdateDemo; hide the front camera's known versions for the cars the comma knows."""
-  value = params.get(DEMO_PARAM)
-  if not value:
-    return None
-  params.remove(DEMO_PARAM)  # one shot, even if something below fails; a stale one is just cleared
-  mode = demo_mode(value)
-  if mode is None:
-    return None
-  from opendbc.car.fingerprints import FW_VERSIONS
-  known = params.get(KNOWN_PARAM) or {}
-  platforms = set(known.values()) if isinstance(known, dict) else set()
-  raw = params.get("CarParamsPersistent")
-  if raw:
-    try:
-      from opendbc.car.structs import car
-      with car.CarParams.from_bytes(raw) as cp:
-        if cp.brand != "mock":
-          platforms.add(str(cp.carFingerprint))
-    except Exception:
-      pass
-  hidden = []
-  for platform in platforms:
-    for key, lst in (FW_VERSIONS.get(platform) or {}).items():
-      if _ecu_name(key[0]) == DEMO_ECU:
-        hidden.append((lst, list(lst)))
-        lst.clear()
-  return Demo(mode, hidden) if hidden else None
-
-
 def knows_any_car(params) -> bool:
   known = params.get(KNOWN_PARAM)
   if isinstance(known, dict) and known:
@@ -273,12 +186,10 @@ def _notice(params, nid: str, state: str, name: str, attempt: int = 1, attempts:
                             "attempt": attempt, "attempts": attempts})
 
 
-def try_update(params, CI, refingerprint, ask=None, sleep=time.sleep, clock=time.monotonic, save: bool = True,
-               hide_answers: tuple = ()) -> object | None:
+def try_update(params, CI, refingerprint, ask=None, sleep=time.sleep, clock=time.monotonic) -> object | None:
   """card came up unrecognized: learn this car's new firmware if it's a car the comma knows. refingerprint(cached)
   runs get_car again on the firmware already read (no new query). ask (optional) asks the car again:
-  ask.vin(timeout) -> VIN, ask.fw(brand, timeout) -> firmware list. Returns the new CarInterface, else None.
-  The demo: save=False keeps nothing; hide_answers drops those modules' first answers (so it asks again)."""
+  ask.vin(timeout) -> VIN, ask.fw(brand, timeout) -> firmware list. Returns the new CarInterface, else None."""
   from opendbc.car.fingerprints import FW_VERSIONS
   from opendbc.car.fw_versions import MODEL_TO_BRAND, match_fw_to_car
   from openpilot.common.swaglog import cloudlog
@@ -300,7 +211,7 @@ def try_update(params, CI, refingerprint, ask=None, sleep=time.sleep, clock=time
   if platform is None or platform not in FW_VERSIONS or platform not in MODEL_TO_BRAND:
     return None
   brand = MODEL_TO_BRAND[platform]
-  car_fw = [f for f in CP.carFw if _ecu_name(f.ecu) not in hide_answers]
+  car_fw = list(CP.carFw)
   nid, name = f"{time.monotonic_ns()}", label(platform)
   attempts = 1 + (len(FW_TIMEOUTS) if ask is not None else 0)
   _notice(params, nid, "updating", name, 1, attempts)
@@ -339,7 +250,7 @@ def try_update(params, CI, refingerprint, ask=None, sleep=time.sleep, clock=time
     _notice(params, nid, "failed", name, attempt, attempts)
     return None
 
-  if entries and save:
+  if entries:
     learned = params.get(LEARNED_PARAM) or {}
     if not isinstance(learned, dict):
       learned = {}

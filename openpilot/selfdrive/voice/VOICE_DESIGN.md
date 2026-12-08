@@ -151,7 +151,6 @@ Any that only change after a restart get made live or are dropped.
 |---|---|---|
 | show the battery / hide the battery | Battery icon | "Battery shown." / "Battery hidden." |
 | sentry mode / sentry mode off / is sentry on | Sentry mode | "Sentry mode on." / "Sentry mode off." / "Sentry mode is on." |
-| fingerprint demo / quick fingerprint demo / fingerprint demo off | The fingerprint update demo at the next car start (with "asking the car again" / straight through / cancelled) | "Fingerprint demo set. Restart the car within ten minutes." / "Fingerprint demo off." |
 | show debug / hide debug | ShowDebugInfo | "Debug on." / "Debug off." |
 | rear camera · side cameras · front camera · cameras off | BlindspotCamView | "Rear camera." … |
 

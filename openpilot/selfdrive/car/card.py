@@ -116,30 +116,19 @@ class Car:
       except Exception:
         cloudlog.exception("fingerprint update: learned firmware not loaded")
 
-      demo = None
-      try:
-        demo = fingerprint_update.demo_start(self.params)  # FingerprintUpdateDemo: film it, nothing saved
-      except Exception:
-        cloudlog.exception("fingerprint update: demo not started")
+      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
+                        fixed_fingerprint, init_params_list_sp, is_release_sp)
 
-      try:
-        self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
-                          fixed_fingerprint, init_params_list_sp, is_release_sp)
-
-        # unrecognized, but a car the comma knows (its VIN): learn its new firmware instead of dashcam mode
-        if self.CI.CP.brand == "mock" and not fixed_fingerprint:
-          try:
-            new_CI = fingerprint_update.try_update(self.params, self.CI, lambda cached: get_car(
-              *self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached,
-              None, init_params_list_sp, is_release_sp), ask=self._ask_car(), save=demo is None,
-              hide_answers=demo.hide_answers if demo else ())
-            if new_CI is not None:
-              self.CI = new_CI
-          except Exception:
-            cloudlog.exception("fingerprint update failed")
-      finally:
-        if demo is not None:
-          demo.restore()
+      # unrecognized, but a car the comma knows (its VIN): learn its new firmware instead of dashcam mode
+      if self.CI.CP.brand == "mock" and not fixed_fingerprint:
+        try:
+          new_CI = fingerprint_update.try_update(self.params, self.CI, lambda cached: get_car(
+            *self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached,
+            None, init_params_list_sp, is_release_sp), ask=self._ask_car())
+          if new_CI is not None:
+            self.CI = new_CI
+        except Exception:
+          cloudlog.exception("fingerprint update failed")
       try:
         fingerprint_update.remember(self.params, self.CI.CP)
       except Exception:
