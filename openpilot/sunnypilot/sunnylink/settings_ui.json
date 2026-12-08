@@ -1664,95 +1664,6 @@
               "description": "When a drive starts with no finished calibration for that car (after a reset or a wipe), its own comes back by itself: its saved car profile, else its drive logs. Up to 3 cars, told apart by VIN. Pressing reset calibration still relearns: it waits until that car has calibrated again."
             },
             {
-              "key": "HomeFeatures",
-              "widget": "toggle",
-              "title": "Home Features",
-              "description": "The at-home modes, with the comma unplugged from the car: onroad at home, smart camera mode (and its sentry recording), selfie cam, wifi webcam and YouTube live. Off (default): stock, none of them start. Never affects the car."
-            },
-            {
-              "key": "HomeOnroad",
-              "widget": "toggle",
-              "title": "Onroad at Home",
-              "description": "Plugged in at home (no car harness), show the driving screen anyway to try the screen, cameras and voice assistant. Never applies in the car.",
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "SmartCameraMode",
-              "widget": "toggle",
-              "title": "Smart Camera Mode",
-              "description": "At home (no car harness), openpilot starts and records the road camera like a drive; the screen shows just the camera with a REC icon, no overlays. Never applies in the car.",
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "SmartCameraView",
-              "widget": "multiple_button",
-              "title": "Smart Camera View",
-              "description": "Which camera smart camera mode shows on the screen. All shows the road camera on the left and the wide and driver cameras on the right.",
-              "options": [
-                {
-                  "value": 0,
-                  "label": "Road"
-                },
-                {
-                  "value": 1,
-                  "label": "Wide"
-                },
-                {
-                  "value": 2,
-                  "label": "Driver"
-                },
-                {
-                  "value": 3,
-                  "label": "All"
-                }
-              ],
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "SelfieCam",
-              "widget": "toggle",
-              "title": "Selfie Cam",
-              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie. Its on-screen record button saves the video with sound (the USB-C mic, else the built-in one) as an MP4 in /data/media/0/selfie. Recording people needs their consent in California. Never applies in the car.",
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "WifiWebcam",
-              "widget": "toggle",
-              "title": "WiFi Webcam",
-              "description": "At home, the driver camera streams over Wi-Fi to a computer on the same network (the comma's screen shows the address). In OBS, add a Media Source with input format h264, then Start Virtual Camera to use it in Zoom and other apps. The comma's built-in mic streams too (mic.wav at the same address). Anyone on the same Wi-Fi can open it while it's on. Never applies in the car.",
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
-                  "equals": true
-                }
-              ]
-            },
-            {
               "key": "BuiltinMic",
               "widget": "toggle",
               "title": "Built-in Mic",
@@ -1872,6 +1783,179 @@
               "key": "LanguageSetting",
               "widget": "info",
               "title": "Language"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "at_home",
+      "label": "At Home",
+      "icon": "device",
+      "order": 8,
+      "remote_configurable": true,
+      "description": "The comma at home, unplugged from the car: the camera modes, Sentry Mode and Go Live.",
+      "sections": [
+        {
+          "id": "home_modes",
+          "title": "Home Modes",
+          "description": "What the comma does plugged in at home. Home Features must be on for any of them.",
+          "items": [
+            {
+              "key": "HomeFeatures",
+              "widget": "toggle",
+              "title": "Home Features",
+              "description": "The at-home modes, with the comma unplugged from the car: onroad at home, smart camera mode (and its sentry recording), selfie cam, wifi webcam and YouTube live. Off (default): stock, none of them start. Never affects the car."
+            },
+            {
+              "key": "HomeOnroad",
+              "widget": "toggle",
+              "title": "Onroad at Home",
+              "description": "Plugged in at home (no car harness), show the driving screen anyway to try the screen, cameras and voice assistant. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "SmartCameraMode",
+              "widget": "toggle",
+              "title": "Smart Camera Mode",
+              "description": "At home (no car harness), openpilot starts and records the road camera like a drive; the screen shows just the camera with a REC icon, no overlays. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "SmartCameraView",
+              "widget": "multiple_button",
+              "title": "Smart Camera View",
+              "description": "Which camera smart camera mode shows on the screen. All shows the road camera on the left and the wide and driver cameras on the right.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "Road"
+                },
+                {
+                  "value": 1,
+                  "label": "Wide"
+                },
+                {
+                  "value": 2,
+                  "label": "Driver"
+                },
+                {
+                  "value": 3,
+                  "label": "All"
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "SelfieCam",
+              "widget": "toggle",
+              "title": "Selfie Cam",
+              "description": "At home (no car harness), the driver camera full screen, mirrored like a selfie. Its on-screen record button saves the video with sound (the USB-C mic, else the built-in one) as an MP4 in /data/media/0/selfie. Recording people needs their consent in California. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "WifiWebcam",
+              "widget": "toggle",
+              "title": "WiFi Webcam",
+              "description": "At home, the driver camera streams over Wi-Fi to a computer on the same network (the comma's screen shows the address). In OBS, add a Media Source with input format h264, then Start Virtual Camera to use it in Zoom and other apps. The comma's built-in mic streams too (mic.wav at the same address). Anyone on the same Wi-Fi can open it while it's on. Never applies in the car.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "home_sentry",
+          "title": "Sentry Mode",
+          "description": "Recording while parked and after the car turns off.",
+          "items": [
+            {
+              "key": "BlindspotCamSentry",
+              "widget": "toggle",
+              "title": "Sentry Mode",
+              "description": "For a parked car: run the comma on a big power bank (the car cuts power when it's off). Unplug the car's OBD-C cable from the comma and plug the power bank into that same port with a USB-C to USB-C cable rated 5 A / 100 W (no adapter needed; the camera hub stays in the other port). With smart camera mode on, it records the road, wide and driver cameras side by side in one low-res AVI a minute (no HD), SD card first, with the sound, and comma connect shows them plus every recording USB camera (on Wi-Fi or a hotspot). The USB cameras keep their own HD recordings. Power bank: USB-C PD, 45 W or more (the comma plus the camera hub), 40,000 mAh (about 150 Wh) or bigger for a night, and pass-through charging that doesn't cut out when its charger is plugged in or pulled (a cut reboots the comma). A blinking red Sentry camera on the home screen shows it's recording. Sentry turns off when the comma reboots, so turn it on again after moving the comma to the power bank. It records the cabin's sound always (even with Dashcam Mic off): the USB-C mic if one is plugged in, else the comma's own. WARNING: in California and some other states, recording a conversation needs everyone's consent. Tell passengers, or turn sentry off. (Not legal advice.)",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "BlindspotCamRecord",
+                  "equals": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "home_go_live",
+          "title": "Go Live",
+          "description": "Streaming the comma's cameras to YouTube.",
+          "items": [
+            {
+              "key": "GoLive",
+              "widget": "toggle",
+              "title": "Go Live on YouTube",
+              "description": "Streams the comma's cameras and mic straight to your YouTube channel, for walking around or parked, with the comma unplugged from the car (on a power bank, on your phone's hotspot). Never on a drive. Needs your stream key (YouTube Studio > Go live > Stream), set once over SSH. About 2.5 Mbps (around 1.1 GB an hour of data). The screen's red light shows LIVE. Turns itself off when the comma reboots. Or say \"Hey comma, go live\" / \"stop live\".",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "GoLiveLayout",
+              "widget": "multiple_button",
+              "title": "Live Picture",
+              "description": "Forward: the road camera, you in the corner. Grid: every camera side by side, the USB ones too. Selfie: just you. Or say \"Hey comma, forward view / grid view / selfie view\".",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "Forward"
+                },
+                {
+                  "value": 1,
+                  "label": "Grid"
+                },
+                {
+                  "value": 2,
+                  "label": "Selfie"
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "HomeFeatures",
+                  "equals": true
+                }
+              ]
             }
           ]
         }
@@ -2252,59 +2336,6 @@
                 {
                   "type": "param",
                   "key": "BlindspotCamRecord",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "BlindspotCamSentry",
-              "widget": "toggle",
-              "title": "Sentry Mode",
-              "description": "For a parked car: run the comma on a big power bank (the car cuts power when it's off). Unplug the car's OBD-C cable from the comma and plug the power bank into that same port with a USB-C to USB-C cable rated 5 A / 100 W (no adapter needed; the camera hub stays in the other port). With smart camera mode on, it records the road, wide and driver cameras side by side in one low-res AVI a minute (no HD), SD card first, with the sound, and comma connect shows them plus every recording USB camera (on Wi-Fi or a hotspot). The USB cameras keep their own HD recordings. Power bank: USB-C PD, 45 W or more (the comma plus the camera hub), 40,000 mAh (about 150 Wh) or bigger for a night, and pass-through charging that doesn't cut out when its charger is plugged in or pulled (a cut reboots the comma). A blinking red Sentry camera on the home screen shows it's recording. Sentry turns off when the comma reboots, so turn it on again after moving the comma to the power bank. It records the cabin's sound always (even with Dashcam Mic off): the USB-C mic if one is plugged in, else the comma's own. WARNING: in California and some other states, recording a conversation needs everyone's consent. Tell passengers, or turn sentry off. (Not legal advice.)",
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "BlindspotCamRecord",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "GoLive",
-              "widget": "toggle",
-              "title": "Go Live on YouTube",
-              "description": "Streams the comma's cameras and mic straight to your YouTube channel, for walking around or parked, with the comma unplugged from the car (on a power bank, on your phone's hotspot). Never on a drive. Needs your stream key (YouTube Studio > Go live > Stream), set once over SSH. About 2.5 Mbps (around 1.1 GB an hour of data). The screen's red light shows LIVE. Turns itself off when the comma reboots. Or say \"Hey comma, go live\" / \"stop live\".",
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "GoLiveLayout",
-              "widget": "multiple_button",
-              "title": "Live Picture",
-              "description": "Forward: the road camera, you in the corner. Grid: every camera side by side, the USB ones too. Selfie: just you. Or say \"Hey comma, forward view / grid view / selfie view\".",
-              "options": [
-                {
-                  "value": 0,
-                  "label": "Forward"
-                },
-                {
-                  "value": 1,
-                  "label": "Grid"
-                },
-                {
-                  "value": 2,
-                  "label": "Selfie"
-                }
-              ],
-              "enablement": [
-                {
-                  "type": "param",
-                  "key": "HomeFeatures",
                   "equals": true
                 }
               ]
