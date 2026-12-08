@@ -257,3 +257,14 @@ def test_the_driver_icon_is_at_the_top_right_with_the_experimental_atom_under_it
 
 def test_the_frame_is_as_thick_for_its_size_as_op_replay_clipper_s():
   assert q.border(526) == q.BORDER and q.border(790) == 14
+
+
+def test_without_its_files_the_driver_icon_is_drawn_like_openpilots():
+  up_right = q.drawn_dm_icon(60, True, False, False, 60)  # the cone up and to the right, green
+  rim = up_right.getpixel((round(60 + 41 * math.cos(math.radians(60))), round(60 - 41 * math.sin(math.radians(60)))))
+  assert rim[1] > 150 and rim[0] < 100 and rim[3] > 200
+  assert up_right.getpixel((60, 48))[:3] == up_right.getpixel((60, 80))[:3] != (0, 0, 0)  # the head and shoulders, grey
+  distracted = q.drawn_dm_icon(60, True, True, False, 60)
+  assert distracted.getpixel((60, 48))[0] > 200 and distracted.getpixel((60, 48))[2] < 60  # orange
+  hands_only = q.drawn_dm_icon(60, False, False, True, 60)
+  assert hands_only.getpixel((60, 48))[3] < 160  # faded, no cone
