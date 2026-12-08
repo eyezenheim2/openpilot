@@ -7,8 +7,9 @@ See the LICENSE.md file in the root directory for more details.
 The screensaver: "claude, dreaming". A night sky drifting by as if on a highway after dark, stars twinkling, now
 and then a shooting star, and "claude" floating slowly across it in a warm breathing glow, with a little thought
 fading in and out underneath. Floating around with it: sunnypilot, mvl-boston and eyezenheim, the names behind this
-fork, each drifting on its own path and glowing for a moment when it passes close to claude. Everything keeps
-moving, so nothing burns into the screen. Tap to wake.
+fork, each drifting on its own path and glowing for a moment when it passes close to claude. The comma and
+sunnypilot teams take turns joining them: a few at a time fade in, drift a while, and fade out for the next.
+Everything keeps moving, so nothing burns into the screen. Tap to wake.
 """
 import math
 import os
@@ -47,6 +48,18 @@ FRIENDS = [
   ("mvl-boston", FontWeight.SEMI_BOLD, 0.36, 200.0, 0.55),  # sky blue
   ("eyezenheim", FontWeight.SEMI_BOLD, 0.36, 150.0, 0.55),  # mint
 ]
+# the teams, by GitHub username, taking turns on screen: (usernames, hue, saturation)
+COMMA_TEAM = ["sshane", "adeebshihadeh", "haraschax", "greatgitsby", "deanlee", "maxime-desroches", "YassineYousfi",
+              "incognitojam", "ZwX1616", "Quantizr", "stefpi", "felsager"]
+SUNNYPILOT_TEAM = ["sunnyhaibin", "devtekve", "nayan8teen", "Discountchubbs", "rav4kumar"]
+TEAMS = [
+  (COMMA_TEAM, 0.0, 0.0),  # comma: white
+  (SUNNYPILOT_TEAM, 40.0, 0.45),  # sunnypilot: soft gold
+]
+TEAM_SIZE = 0.28  # x claude's
+TEAM_ON_SCREEN = (3, 6)  # at once: comma four, big screen
+TEAM_STAY_S = (14.0, 22.0)  # each one drifts this long before making room for the next
+FADE_S = 1.5
 NEAR_X = 1.3  # a friend this close to claude (x claude's width) lights up
 
 
@@ -62,6 +75,8 @@ class _Friend:
     self.bob = rng.uniform(0, math.tau)  # a little up-and-down of its own
     self.w = self.h = 0.0
     self.near = 0.0  # 0-1, eased
+    self.fade = 1.0  # 0-1: team names fade in and out as they take turns
+    self.leave_at: float | None = None  # when a team name starts fading out (None: stays for good)
 
   def move(self, dt: float, w: float, h: float) -> None:
     self.x += self.vx * dt
@@ -141,6 +156,13 @@ class ScreenSaverSP(Widget):
 
     self._friends = [_Friend(t, wt, int(self.font_size * k), hue, sat, self.rect.width, self.rect.height, self._scale, self._rng)
                      for t, wt, k, hue, sat in FRIENDS]
+    # the teams take turns: a shuffled line, a few on screen at once
+    self._team_line = [(name, hue, sat) for names, hue, sat in TEAMS for name in names]
+    self._rng.shuffle(self._team_line)
+    self._team_next = 0
+    for i in range(TEAM_ON_SCREEN[0 if self._is_mici else 1]):
+      # staggered, so they don't all leave together
+      self._friends.append(self._next_team_friend(time.monotonic() - i * (TEAM_STAY_S[1] / (i + 2)), fade=1.0))
     self._stars = [_Star(self.rect.width, self.rect.height, self._scale, self._rng) for _ in range(90 if self._is_mici else 220)]
     self._shooting: dict | None = None
     self._next_shooting = time.monotonic() + self._rng.uniform(*SHOOTING_EVERY_S)
@@ -178,6 +200,23 @@ class ScreenSaverSP(Widget):
     gui_app.pop_widget()
     return super()._handle_mouse_release(mouse_pos)
 
+  def _next_team_friend(self, now: float, fade: float = 0.0) -> _Friend:
+    name, hue, sat = self._team_line[self._team_next % len(self._team_line)]
+    self._team_next += 1
+    fr = _Friend(name, FontWeight.SEMI_BOLD, int(self.font_size * TEAM_SIZE), hue, sat, self.rect.width, self.rect.height,
+                 self._scale, self._rng)
+    fr.fade = fade
+    fr.leave_at = now + self._rng.uniform(*TEAM_STAY_S)
+    return fr
+
+  def _place_clear(self, fr: _Friend, w: float, h: float) -> None:
+    """A team name arriving: somewhere not on top of claude or anyone else, if there's room."""
+    others = [o.box() for o in self._friends if o is not fr] + [(self.x, self.y, self.logo_width, self.logo_height)]
+    for _ in range(25):
+      fr.x, fr.y = self._rng.uniform(0, max(1.0, w - fr.w)), self._rng.uniform(fr.h * 0.3, max(fr.h * 0.3, h - fr.h * 1.3))
+      if all(fr.x + fr.w < ox or fr.x > ox + ow or fr.y + fr.h < oy or fr.y > oy + oh for ox, oy, ow, oh in others):
+        return
+
   # ---------------------------------------------------------------- moving
   def _update_state(self):
     super()._update_state()
@@ -210,6 +249,21 @@ class ScreenSaverSP(Widget):
     cx, cy = self.x + self.logo_width / 2, self.y + self.logo_height / 2
     tw = measure_text_cached(gui_app.font(FontWeight.MEDIUM), max(THOUGHTS, key=len), self.small_size, 0).x
     claude_box = (min(self.x, cx - tw / 2), self.y, max(self.logo_width, tw), box_h)  # the name and its thought
+    # team names taking turns: one fades out, the next in line fades in somewhere clear
+    for i, fr in enumerate(self._friends):
+      if fr.leave_at is None:
+        continue
+      if now >= fr.leave_at:
+        fr.fade -= dt / FADE_S
+        if fr.fade <= 0.0:
+          new = self._next_team_friend(now)
+          sz = measure_text_cached(gui_app.font(new.weight), new.text, new.size, 0)
+          new.w, new.h = sz.x, sz.y
+          self._place_clear(new, w, h)
+          self._friends[i] = new
+      elif fr.fade < 1.0:
+        fr.fade = min(1.0, fr.fade + dt / FADE_S)
+
     for fr in self._friends:
       sz = measure_text_cached(gui_app.font(fr.weight), fr.text, fr.size, 0)
       fr.w, fr.h = sz.x, sz.y
@@ -298,11 +352,14 @@ class ScreenSaverSP(Widget):
   def _draw_friends(self, now: float) -> None:
     for fr in self._friends:
       y = fr.y + math.sin(now * 0.9 + fr.bob) * 2.0 * self._scale
-      a = int(150 + 105 * fr.near)  # dimmer than claude, brighter when close
+      ease = 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, fr.fade)))
+      if ease <= 0.0:
+        continue
+      a = int((150 + 105 * fr.near) * ease)  # dimmer than claude, brighter when close
       col = rl.color_from_hsv(fr.hue, fr.sat, 0.75 + 0.25 * fr.near)
       if fr.near > 0.05:
         rl.draw_circle_gradient(rl.Vector2(fr.x + fr.w / 2, y + fr.h / 2), fr.w * 0.6,
-                                rl.Color(col.r, col.g, col.b, int(40 * fr.near)), rl.BLANK)
+                                rl.Color(col.r, col.g, col.b, int(40 * fr.near * ease)), rl.BLANK)
       rl.draw_text_ex(gui_app.font(fr.weight), fr.text, rl.Vector2(fr.x, y), fr.size, 0, rl.Color(col.r, col.g, col.b, a))
 
   def _draw_name(self, now: float) -> None:
@@ -324,6 +381,6 @@ class ScreenSaverSP(Widget):
     if alpha <= 0:
       return
     tw = measure_text_cached(self.small_font, thought, self.small_size, 0).x
-    tx = cx - tw / 2
+    tx = max(0.0, min(cx - tw / 2, self.rect.width - tw))  # centered under the name, but never cut off at an edge
     ty = self.y + self.logo_height + self.small_size * 0.35
     rl.draw_text_ex(self.small_font, thought, rl.Vector2(tx, ty), self.small_size, 0, rl.Color(225, 225, 235, int(200 * alpha)))
