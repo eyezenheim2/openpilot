@@ -87,8 +87,34 @@ def _ecu_name(ecu) -> str:
 # One shot, set over SSH; the next car start acts as if the known car's front camera had firmware openpilot has never
 # seen: the real update runs (popups, chimes, the narrator), the car is recognized, nothing is saved.
 #   "1": straight through   "retry": the camera's first answer is dropped too, so it shows "asking the car again"
+# Stored as "<mode>@<unix time it was armed>". It counts only for a car start within DEMO_WINDOW_S of arming: the comma
+# loses power with the car, so "restart the car" is a reboot too; any later restart finds it stale and it's off.
 DEMO_PARAM = "FingerprintUpdateDemo"
 DEMO_ECU = "fwdCamera"
+DEMO_WINDOW_S = 600.0
+
+
+def _wall_now() -> float:
+  from datetime import UTC, datetime
+  return datetime.now(UTC).timestamp()
+
+
+def demo_value(mode: str, now: float | None = None) -> str:
+  """What to store to arm the demo now."""
+  return f"{mode}@{int(_wall_now() if now is None else now)}"
+
+
+def demo_mode(value, now: float | None = None) -> str | None:
+  """The mode when the stored value is armed and fresh; None when it's stale, from the future, or has no time."""
+  if not value:
+    return None
+  value = value.decode() if isinstance(value, bytes) else str(value)
+  mode, _, armed = value.strip().partition("@")
+  try:
+    age = (_wall_now() if now is None else now) - float(armed)
+  except ValueError:
+    return None
+  return mode.strip().lower() or None if 0 <= age <= DEMO_WINDOW_S else None
 
 
 class Demo:
@@ -108,11 +134,13 @@ class Demo:
 
 def demo_start(params) -> "Demo | None":
   """Read and clear FingerprintUpdateDemo; hide the front camera's known versions for the cars the comma knows."""
-  mode = params.get(DEMO_PARAM)
-  if not mode:
+  value = params.get(DEMO_PARAM)
+  if not value:
     return None
-  params.remove(DEMO_PARAM)  # one shot, even if something below fails
-  mode = mode.decode() if isinstance(mode, bytes) else str(mode)
+  params.remove(DEMO_PARAM)  # one shot, even if something below fails; a stale one is just cleared
+  mode = demo_mode(value)
+  if mode is None:
+    return None
   from opendbc.car.fingerprints import FW_VERSIONS
   known = params.get(KNOWN_PARAM) or {}
   platforms = set(known.values()) if isinstance(known, dict) else set()
@@ -131,7 +159,7 @@ def demo_start(params) -> "Demo | None":
       if _ecu_name(key[0]) == DEMO_ECU:
         hidden.append((lst, list(lst)))
         lst.clear()
-  return Demo(mode.strip().lower(), hidden) if hidden else None
+  return Demo(mode, hidden) if hidden else None
 
 
 def knows_any_car(params) -> bool:

@@ -201,7 +201,7 @@ class DemoParams(FakeParams):
 
 
 def run_demo(mode, fw):
-  p = DemoParams(KnownCarPlatforms={VIN: str(PLATFORM)}, FingerprintUpdateDemo=mode)
+  p = DemoParams(KnownCarPlatforms={VIN: str(PLATFORM)}, FingerprintUpdateDemo=fu.demo_value(mode))
   before = {k: list(v) for k, v in FW_VERSIONS[PLATFORM].items()}
   demo = fu.demo_start(p)
   assert demo is not None and "FingerprintUpdateDemo" not in p.d  # one shot
@@ -232,3 +232,16 @@ def test_demo_retry_asks_again():
 
 def test_no_demo():
   assert fu.demo_start(DemoParams()) is None
+
+
+def test_demo_window():
+  assert fu.demo_mode(fu.demo_value("retry", now=1000), now=1000 + 60) == "retry"
+  assert fu.demo_mode(fu.demo_value("1", now=1000), now=1000 + fu.DEMO_WINDOW_S + 1) is None  # a later restart: off
+  assert fu.demo_mode(fu.demo_value("1", now=1000), now=900) is None  # clock went back: off
+  assert fu.demo_mode("retry", now=1000) is None  # no time: off
+
+
+def test_stale_demo_cleared_and_off():
+  p = DemoParams(KnownCarPlatforms={VIN: str(PLATFORM)}, FingerprintUpdateDemo="retry@1")
+  assert fu.demo_start(p) is None and "FingerprintUpdateDemo" not in p.d
+  assert all(len(v) for v in FW_VERSIONS[PLATFORM].values())  # nothing hidden
