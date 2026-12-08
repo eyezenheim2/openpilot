@@ -179,3 +179,31 @@ def test_experimental_mode_on_the_cars_own_cruise_says_so(tmp_path):
   s.car = dict(s.car, own_cruise=True)
   s.hear("hey comma experimental mode on".split(), 5.0)
   assert s.params.get_bool("ExperimentalMode") and s.caption[0] == "Experimental mode on"
+
+
+
+def test_hey_comma_squeezed_out_of_talk_doesnt_call_her(tmp_path):
+  from openpilot.selfdrive.voice.voiced import wake_conf
+  said = []
+  s = Voice(FakeParams(ExperimentalMode=False), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'),
+            warned_file=tmp_path / 'w', reference_cfg=tmp_path / 'r.json')
+  wc = wake_conf([("so", 0.4), ("hey", 0.5), ("comma", 0.62), ("mode", 0.3)], ("hey", "comma"))
+  assert wc == 0.5
+  assert s.hear("so hey comma mode".split(), 1.0, 0.3, wc) is None and said == []
+  wc = wake_conf([("hey", 0.97), ("comma", 0.93), ("experimental", 0.9), ("mode", 0.95), ("on", 0.9)], ("hey", "comma"))
+  s.hear("hey comma experimental mode on".split(), 5.0, 0.9, wc)
+  assert s.params.get_bool("ExperimentalMode")
+
+
+def test_your_takes_only_count_after_a_pause(tmp_path):
+  rng = np.random.default_rng(7)
+  tr = WakeTrainer(tmp_path / 'wake', takes=6)
+  tr.start(("hey", "comma"), 0.0)
+  run_session(tr, rng, 6)
+  m = WakeMatcher(tmp_path / 'wake')
+  assert m.load()
+  # right after other talk (no pause before): not the trigger words
+  talk = np.concatenate([quiet(rng, 1.0), other(rng), quiet(rng, 0.32), hey_comma(rng, 1.05), quiet(rng, 1.0)])
+  assert not any(m.feed(b) for b in blocks(talk))
+  # after a pause: it is
+  assert any(m.feed(b) for b in blocks(np.concatenate([quiet(rng, 1.0), hey_comma(rng, 1.05), quiet(rng, 1.0)])))

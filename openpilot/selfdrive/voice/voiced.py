@@ -52,6 +52,7 @@ TIMER_MAX_S = 160 * 60  # the narrator's numbers go to 160
 RATIO_STEP = 0.1
 RATIO_MIN_FACTOR, RATIO_MAX_FACTOR, RATIO_ABS_MAX = 0.75, 1.25, 23.33
 UNSURE_CONF = 0.6  # a number heard with less confidence than this is asked back
+WAKE_CONF = 0.75  # the trigger words heard with less confidence than this (talk squeezed into her words) don't call her
 CALIB_DELAY_S = 3.0  # s between her answer and the reset (the reset restarts openpilot's driving processes, her too)
 CALIB_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as Settings -> Device
 BOOST_PARAM, BOOST_DEFAULT, BOOST_MAX = "VoiceMicBoost", 3, 8  # x: the USB-C mic turned up for the recognizer only
@@ -279,8 +280,9 @@ class Voice:
     self.woke_at = -1e9  # the trigger words alone last heard (the chime)
 
   # ---------------------------------------------------------------- hearing
-  def hear(self, words: list[str], t: float, min_conf: float = 1.0) -> Command | None:
-    """A finished utterance. Returns the command done (or asked about), if any."""
+  def hear(self, words: list[str], t: float, min_conf: float = 1.0, wake_conf: float = 1.0) -> Command | None:
+    """A finished utterance. Returns the command done (or asked about), if any. `wake_conf`: how sure the recognizer was
+    of the trigger words in it (the lowest of theirs); unsure, they don't count."""
     if self.confirm is not None and t <= self.confirm[1]:
       ans = yes_no(words)
       if ans is not None:
@@ -290,6 +292,8 @@ class Voice:
         self._reply("Okay, no change", None, t)
         return None
     rest = after_wake(words, self.wake)
+    if rest is not None and wake_conf < WAKE_CONF and t > self.listen_until:
+      rest = None  # "hey comma" squeezed out of other talk: not her name
     called = rest is not None
     if rest is None:
       if t > self.listen_until:
@@ -1019,6 +1023,18 @@ def known_words(model_dir: Path) -> set[str] | None:
   return None
 
 
+def wake_conf(scored: list[tuple[str, float]], wake: tuple[str, ...]) -> float:
+  """How sure the recognizer was of the trigger words: the lowest confidence among them where they first come
+  together (1.0 if they aren't there, or nothing was scored)."""
+  low = [w.lower() for w, _ in scored]
+  n = len(wake)
+  for i in range(len(low) - n + 1):
+    got = tuple(low[i:i + n])
+    if got == wake or (wake[0] == "hey" and got == ("okay",) + wake[1:]):
+      return min(c for _, c in scored[i:i + n])
+  return 1.0
+
+
 def pick_wake(typed: str | None, known: set[str] | None) -> tuple[tuple[str, ...], bool]:
   """The trigger words to listen for, and whether they're the ones typed in Settings: "hey comma" when nothing usable
   was typed, or when a typed word isn't in the model's dictionary (it could never be heard)."""
@@ -1228,7 +1244,8 @@ def main() -> None:
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]
                    or [1.0])
         if words and words != ['[unk]']:
-          cmd = assistant.hear(words, t, conf)
+          wc = wake_conf([(w.get('word', ''), w.get('conf', 1.0)) for w in res.get('result', [])], assistant.wake)
+          cmd = assistant.hear(words, t, conf, wc)
           cloudlog.event("voice: heard", words=" ".join(words), command=cmd.name if cmd else None)
     if t - written > 0.2:
       written = t
