@@ -135,7 +135,7 @@ def test_reads_the_controllers_lateral_accel_the_learned_params_and_the_confiden
   assert tr.at(20).confidence is None
 
 
-def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
+def test_the_narrators_caption_and_stop_signs_come_from_its_log():
   import json
   ns = types.SimpleNamespace
   cap = json.dumps({'v': 1, 'title': 'Stop sign', 'sub': 'Stopping', 'accent': [230, 70, 60], 'stop_sign': True}).encode()
@@ -152,8 +152,8 @@ def test_the_narrators_caption_and_stop_signs_come_from_its_log_and_are_drawn():
   yb = 330 - q.border(526) - int(330 * 0.03) - 5
   assert with_box.getpixel((263, yb))[3] > 0 and without.getpixel((263, yb))[3] == 0  # the box at the bottom
   m0 = q.border(526) + int(330 * 0.03)
-  x, y = 526 - m0 - int(330 * 0.11), m0 + int(330 * 0.08)  # no driver icon, Chill: the sign at the top of the right column
-  assert with_box.getpixel((x, y))[:3] != (0, 0, 0) and without.getpixel((x, y))[3] == 0  # the stop sign pops up
+  x, y = 526 - m0 - int(330 * 0.11), m0 + int(330 * 0.08)  # the top right, where a stop sign used to pop up
+  assert with_box.getpixel((x, y))[3] == 0 and without.getpixel((x, y))[3] == 0  # no stop sign drawn
 
 
 def test_the_narrators_lines_come_from_its_log_and_become_a_sound_track():
