@@ -1,7 +1,8 @@
 """Long press on the home screen's title ("sunnypilot"): pull the newest code of this branch from GitHub, then ask to reboot.
 
 The same as, over SSH:  cd /data/openpilot && git pull --ff-only origin <branch> && git submodule update --init --recursive
-Only fast-forward: anything changed by hand on the comma is never written over (it says what's in the way instead).
+Only from github.com/eyezenheim2/openpilot (common/own_fork.py), never sunnypilot's code, and only
+fast-forward: anything changed by hand on the comma is never written over (it says what's in the way instead).
 The new code only runs after the reboot, so nothing changes until you slide to reboot.
 """
 import subprocess
@@ -11,6 +12,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.common.basedir import BASEDIR
+from openpilot.common.own_fork import OWN_REPO, is_own_fork
 from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialogBase
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -42,6 +44,8 @@ def explain(err: str) -> str:
 
 def pull() -> tuple[bool, str, int]:
   """(ok, message, new commits)."""
+  if not is_own_fork(BASEDIR):  # only ever your own fork: never sunnypilot's updates
+    return False, f"not pulling: this comma's code isn't from {OWN_REPO}", 0
   try:
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     if branch == "HEAD":
