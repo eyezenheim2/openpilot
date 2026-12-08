@@ -358,7 +358,7 @@ def _deg(v: float | None) -> str:
 
 def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int | None = None, keep: float = 1.0) -> Image.Image:
   """What goes over the video, transparent: openpilot's path, the set speed (MAX) at the top left, the speed at the
-  top, the driver-monitoring icon at the top right (and a stop sign under it), the
+  top, the driver-monitoring icon at the top right, the
   alert and the narrator's caption at the bottom. b: the frame's thickness (border(w) by default). keep: the share of
   the picture's height shown (the Drive video trims the bottom): the overlay is that tall, sized for the whole picture."""
   w, h = size
@@ -380,15 +380,10 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int
   top = m0 - int(h * 0.01)
   _text_c(d, (w / 2, top), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
   _text_c(d, (w / 2, top + h * 0.25), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (225, 225, 225))
-  # the top right, one under the other: the driver-monitoring icon, a stop sign
-  y, cx = m0, w - m0 - int(h * 0.11)
+  # the driver-monitoring icon at the top right
   if s.dm_seen:
     r = int(h * 0.11)
-    draw_driver(d, (cx, y + r), r, s)
-    y += 2 * r + int(h * 0.025)
-  if s.stop_sign:  # the car sees a stop sign
-    r = int(h * 0.08)
-    draw_stop_sign(d, (int(cx), int(y + r)), r)
+    draw_driver(d, (w - m0 - r, m0 + r), r, s)
   # alert
   yb = vis - (border(w) if b is None else b) - int(h * 0.03)
   if s.alert:
@@ -431,17 +426,6 @@ def draw_caption(d: ImageDraw.ImageDraw, w: int, h: int, yb: int, title: str, su
     d.text((x + tw, ty), sep, font=fs, fill=(160, 165, 170, 255))
     d.text((x + tw + sw, ty), sub, font=fs, fill=(*accent, 255))
   return y
-
-
-def draw_stop_sign(d: ImageDraw.ImageDraw, c: tuple[int, int], r: int) -> None:
-  """A stop sign: a red octagon with a white rim and STOP."""
-  cx, cy = c
-  pts = [(cx + r * math.cos(math.radians(22.5 + 45 * i)), cy + r * math.sin(math.radians(22.5 + 45 * i))) for i in range(8)]
-  d.polygon(pts, fill=(*WHITE, 255))
-  ri = r * 0.86
-  d.polygon([(cx + ri * math.cos(math.radians(22.5 + 45 * i)), cy + ri * math.sin(math.radians(22.5 + 45 * i))) for i in range(8)],
-            fill=(200, 16, 30, 255))
-  _text_c(d, (cx, cy - r * 0.32), 'STOP', font(max(8, int(r * 0.55))), (*WHITE, 255))
 
 
 DM_ICONS = FONTS.parent / 'icons_mici' / 'onroad' / 'driver_monitoring'  # the driving screen's own (driver_state.py)
