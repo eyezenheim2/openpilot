@@ -207,3 +207,19 @@ def test_your_takes_only_count_after_a_pause(tmp_path):
   assert not any(m.feed(b) for b in blocks(talk))
   # after a pause: it is
   assert any(m.feed(b) for b in blocks(np.concatenate([quiet(rng, 1.0), hey_comma(rng, 1.05), quiet(rng, 1.0)])))
+
+
+
+def test_experimental_mode_is_answered_once_openpilot_shows_it(tmp_path):
+  s = Voice(FakeParams(ExperimentalMode=False), cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
+            reference_cfg=tmp_path / 'r.json')
+  car = dict(s.car, own_cruise=True, experimental=False)
+  s.tick(0.0, car)
+  s.hear("hey comma experimental mode on".split(), 1.0)
+  assert s.caption[0] == ""  # not yet: openpilot still shows chill
+  s.tick(1.2, dict(car, experimental=True))
+  assert s.caption[0] == "Experimental mode on"
+  s.hear("hey comma chill mode".split(), 10.0)
+  s.tick(11.0, dict(car, experimental=True))
+  s.tick(13.0, dict(car, experimental=True))  # never changed
+  assert s.caption[0] == "Experimental mode didn't switch"
