@@ -273,9 +273,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TrainingVersion", {PERSISTENT, STRING}},
     {"UbloxAvailable", {PERSISTENT, BOOL}},
     {"UpdateAvailable", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
-    {"StartUpdate", {CLEAR_ON_MANAGER_START, JSON}},  // start_update.py: update on car start, {"state", "time", "from", "to"}
-    {"StartUpdateSkip", {CLEAR_ON_MANAGER_START, BOOL}},  // the update popup swiped away: drive on this version
-    {"StartUpdateYes", {CLEAR_ON_MANAGER_START, BOOL}},  // "update found: slide to update" slid
     {"UpdateFailedCount", {CLEAR_ON_MANAGER_START, INT}},
     {"UpdaterAvailableBranches", {PERSISTENT, STRING}},
     {"UpdaterCurrentDescription", {CLEAR_ON_MANAGER_START, STRING}},

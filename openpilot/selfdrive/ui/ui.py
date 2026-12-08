@@ -11,7 +11,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui import rec_light
-from openpilot.selfdrive.ui.mici import fingerprint_notice, new_car_notice, update_notice
+from openpilot.selfdrive.ui.mici import fingerprint_notice, new_car_notice
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 
 BIG_UI = gui_app.big_ui()
@@ -51,7 +51,6 @@ def main():
     if not BIG_UI:
       new_car_notice.check()  # first time in a car it hasn't seen: the "new car, calibration reset" popup
       fingerprint_notice.check()  # unrecognized car the comma knows: "updating fingerprint", then "car recognized"
-      update_notice.check()  # update on car start: "updating", then "restarting"
 
     if should_render:
       # recording at home / watched live: a blinking red dot in the corner (rec_light.py; asleep: the light screen)
