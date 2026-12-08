@@ -105,10 +105,11 @@ def _range_parts(values: list[float]) -> list[str]:
 
 
 def offset_parts(v: float) -> list[str]:
-  """The narrator's clips for an offset, read as the screen shows it: "-0.03" -> "minus", "zero", "point", "zero", "3"."""
+  """The narrator's clips for an offset, read as the screen shows it but without the minus sign (the screen shows it):
+  "-0.03" -> "zero", "point", "zero", "3"; "+0.03" -> "plus", "zero", "point", "zero", "3"."""
   sign, whole, dec = offset_text(v)[0], *offset_text(v)[1:].split(".")
   digit = lambda d: "zero" if d == "0" else d
-  return ["plus" if sign == "+" else "minus", digit(whole), "point"] + [digit(d) for d in dec]
+  return (["plus"] if sign == "+" else []) + [digit(whole), "point"] + [digit(d) for d in dec]
 
 
 def spoken(text: str) -> str:

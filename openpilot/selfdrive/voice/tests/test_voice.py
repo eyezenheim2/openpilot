@@ -188,7 +188,7 @@ def test_steer_ratio_and_offset_status_shown_big(tmp_path):
   s.hear("hey comma show camera offset".split(), 10.0)
   assert s.state(10.1)["panel"]["kind"] == "offset" and s.state(10.1)["caption"] == ""
   assert "panel" not in s.state(19.0)  # gone after a few seconds
-  assert said[-1] == ["Camera offset,", "minus", "zero", "point", "zero", "2"]
+  assert said[-1] == ["Camera offset,", "zero", "point", "zero", "2"]  # no "minus"
   s.hear("hey comma steering looser".split(), 20.0)  # moving: refused, shown grey
   assert s.state(20.1)["prompt"] == {"text": "Steer ratio: stop first", "state": "none", "left": 0.0}
 
