@@ -140,3 +140,12 @@ def test_a_real_try_that_isnt_a_command_still_asks_again(tmp_path):
             reference_cfg=tmp_path / 'r.json')
   s.hear(["hey", "comma", "the"], 1.0)
   assert s.caption[0] == "Sorry, say that again?"
+
+
+def test_she_is_deaf_while_her_chime_plays(tmp_path):
+  s = Voice(FakeParams(), cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w', reference_cfg=tmp_path / 'r.json')
+  s.hear(["hey", "comma"], 5.0)
+  assert 5.0 < s.deaf_until <= 6.0
+  until = s.deaf_until
+  s.wake_heard(5.5)  # heard again right after: no new chime, no longer deaf
+  assert s.deaf_until == until
