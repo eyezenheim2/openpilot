@@ -488,6 +488,8 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid
       mdv2sp_send.modelDataV2SP.laneTurnDirection = DH.lane_turn_direction
+      dp = modelv2_send.modelV2.meta.disengagePredictions  # the confidence ball's own number (confidence_ball.py), logged for the overlay
+      mdv2sp_send.modelDataV2SP.modelConfidence = float((1 - max(dp.brakeDisengageProbs or [1])) * (1 - max(dp.steerOverrideProbs or [1])))
 
       fill_driving_model_data(drivingdata_send, modelv2_send)
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof, extrinsics_calibration_seen)
