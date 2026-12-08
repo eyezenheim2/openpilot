@@ -177,7 +177,7 @@ def test_the_narrators_lines_come_from_its_log_and_become_a_sound_track():
   assert q.speech_track([], 4.0, player=Player()) is None
 
 
-def test_the_clock_comes_only_from_the_gps_logged_in_the_drive():
+def test_the_clock_comes_from_gps_else_the_commas_own_clock():
   ns = types.SimpleNamespace
   state = dict(vEgo=5.0, steeringAngleDeg=0.0, aEgo=0.0, vCruise=0.0, cruiseState=ns(speed=0.0), steeringPressed=False,
                gasPressed=False, brakePressed=False)
@@ -189,7 +189,9 @@ def test_the_clock_comes_only_from_the_gps_logged_in_the_drive():
   tr = q.read_track([clocks, _msg('carState', 5_000_000_000, **state), no_fix, fix], 'r--2')
   assert abs(tr.at(5_000_000_000).wall - (afternoon + 5.0)) < 0.01  # before the fix too: the GPS's time
   only_clock = q.read_track([clocks, _msg('carState', 5_000_000_000, **state)], 'r--3')
-  assert only_clock.at(5_000_000_000).wall is None  # no fix: no time shown (not the comma's clock)
+  assert abs(only_clock.at(5_000_000_000).wall - (wrong + 5.0)) < 0.01  # no GPS fix at all: the comma's clock
+  unset = q.read_track([_msg('clocks', 1_000_000_000, wallTimeNanos=10**18), _msg('carState', 5_000_000_000, **state)], 'r--4')
+  assert unset.at(5_000_000_000).wall is None  # a clock still at 2001: not set yet, no time shown
 
 
 def test_driver_monitoring_uses_openpilots_own_icon(tmp_path, monkeypatch):
