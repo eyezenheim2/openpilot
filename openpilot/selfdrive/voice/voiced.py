@@ -285,6 +285,7 @@ class Voice:
         self._reply("Okay, no change", None, t)
         return None
     rest = after_wake(words, self.wake)
+    called = rest is not None
     if rest is None:
       if t > self.listen_until:
         return None  # not called: nothing
@@ -292,8 +293,10 @@ class Voice:
     if not rest:
       self.wake_heard(t)  # her name alone: listening for a few seconds
       return None
-    self.listen_until = -1e9
     cmd = parse(rest)
+    if cmd is None and not called and len(rest) == 1:
+      return None  # one stray word while she listens (her own chime, a bump): not a try, she keeps listening
+    self.listen_until = -1e9
     if cmd is None:
       self._reply("Sorry, say that again?", None, t)
       return None
@@ -1193,13 +1196,12 @@ def main() -> None:
       elif matcher.usable(assistant.wake) and not assistant.memo.recording and t > assistant.listen_until:
         if matcher.feed(heard):  # your own takes: the chime as soon as you pause, before the recognizer's done
           assistant.wake_heard(t)
+          if rec is not None:  # the recognizer starts over after the trigger words: it never hears them (or the chime) twice
+            rec.Reset()
           cloudlog.event("voice: heard (own takes)")
-      if heard and rec is not None and not rec.AcceptWaveform(heard):
-        if t > assistant.listen_until:  # partway through: the trigger words alone so far mean the chime now
-          part = json.loads(rec.PartialResult()).get('partial', '').split()
-          if part and after_wake(part, assistant.wake) == []:
-            assistant.wake_heard(t)
-      elif heard and rec is not None:
+      else:
+        matcher.seg.reset()  # not comparing now: nothing half-heard is kept for later
+      if heard and rec is not None and rec.AcceptWaveform(heard):
         res = json.loads(rec.Result())
         words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]

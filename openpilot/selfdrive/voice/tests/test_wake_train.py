@@ -121,3 +121,22 @@ def test_trigger_words_heard_twice_one_chime(tmp_path):
   assert said == [[CHIME]] and s.listen_until > 14.0
   s.hear(["hey", "comma"], 20.0)
   assert said == [[CHIME], [CHIME]]
+
+
+def test_a_stray_word_after_the_chime_is_not_a_sorry(tmp_path):
+  said = []
+  s = Voice(FakeParams(ExperimentalMode=False), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'),
+            warned_file=tmp_path / 'w', reference_cfg=tmp_path / 'r.json')
+  s.wake_heard(10.0)  # your takes heard "hey comma": the chime
+  assert s.hear(["the"], 10.5) is None  # the chime's echo, heard as a word
+  assert said == [[CHIME]] and s.caption[0] == "" and s.listen_until > 13.0  # no "Sorry", still listening
+  s.hear("experimental mode on".split(), 11.5)
+  assert s.params.get_bool("ExperimentalMode")
+
+
+def test_a_real_try_that_isnt_a_command_still_asks_again(tmp_path):
+  said = []
+  s = Voice(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
+            reference_cfg=tmp_path / 'r.json')
+  s.hear(["hey", "comma", "the"], 1.0)
+  assert s.caption[0] == "Sorry, say that again?"
