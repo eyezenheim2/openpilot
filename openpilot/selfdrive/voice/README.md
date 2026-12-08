@@ -84,9 +84,8 @@ driving. It needs the car on (or onroad at home) and the USB-C mic plugged in; t
 the box away; the recording goes on until it's done or you turn the toggle off (then the set from before stays).
 
 After that, every time you pause after talking it compares what you said with your takes, and if it's your trigger
-words the chime plays right away instead of waiting for the speech recognizer. It also chimes as soon as the
-recognizer hears the trigger words partway, so you get the chime sooner either way. Saying it all in one breath works
-as before. Change the trigger words and the takes are set aside until you record the new ones. Record again any time to
+words the chime plays right away instead of waiting for the speech recognizer. Saying it all in one breath works as
+before. Change the trigger words and the takes are set aside until you record the new ones. Record again any time to
 replace them.
 
 ---
