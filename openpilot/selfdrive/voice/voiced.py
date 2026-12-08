@@ -24,6 +24,7 @@ from openpilot.selfdrive.voice.cabin import CabinRecorder, clean_old
 from openpilot.selfdrive.voice.memo import MemoRecorder
 from openpilot.selfdrive.voice.memo_upload import MemoUploader
 from openpilot.selfdrive.voice import set_speed
+from openpilot.selfdrive.voice.wake_train import TRAIN_PARAM, WakeMatcher, WakeTrainer
 from openpilot.selfdrive.ui.narration_text import (GREETINGS, NUMBERS, greeting_caption, greeting_choices, name_clip, resolve_name,
                                                    weather_condition, weather_parts)
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
@@ -36,6 +37,7 @@ WARNED_FILE = MODEL_ROOT / 'warned_recording'
 SETTING = "VoiceEnabled"
 
 LISTEN_S = 4.0  # s she listens after her name alone
+WOKE_AGAIN_S = 2.0  # the trigger words heard again this soon (your takes, then the recognizer): one chime
 CONFIRM_S = 5.0  # s to answer "Did you say …?"
 HOLD_S = 5.0  # s to put force on the wheel for a camera offset change
 SETTLE_S = 2.0  # s after a camera offset change before another
@@ -269,6 +271,7 @@ class Voice:
     self.rng = rng or random.Random()
     self.boost = self._boost_param()  # the USB-C mic turned up this many times for the recognizer
     self.level = 0.0  # what she hears (after the boost), 0-1, the loudest since the screen last looked
+    self.woke_at = -1e9  # the trigger words alone last heard (the chime)
 
   # ---------------------------------------------------------------- hearing
   def hear(self, words: list[str], t: float, min_conf: float = 1.0) -> Command | None:
@@ -287,8 +290,7 @@ class Voice:
         return None  # not called: nothing
       rest = words
     if not rest:
-      self.listen_until = t + LISTEN_S  # her name alone: listening for a few seconds
-      self.say([CHIME])
+      self.wake_heard(t)  # her name alone: listening for a few seconds
       return None
     self.listen_until = -1e9
     cmd = parse(rest)
@@ -301,6 +303,15 @@ class Voice:
       self._reply(f"Did you say {shown}? Say yes or no", ["Did you say"] + ratio_parts(cmd.value) + ["Say yes or no."], t)
       return cmd
     return self.do(cmd, t)
+
+  def wake_heard(self, t: float) -> None:
+    """The trigger words alone (the recognizer, a partial result, or your own recorded takes): the chime, and she
+    listens for a few seconds. Heard again right after (the same words, another way): she keeps listening, no second chime."""
+    again = t - self.woke_at < WOKE_AGAIN_S
+    self.woke_at = t
+    self.listen_until = t + LISTEN_S
+    if not again:
+      self.say([CHIME])
 
   # ---------------------------------------------------------------- doing
   def do(self, cmd: Command, t: float) -> Command:
@@ -1096,6 +1107,7 @@ def main() -> None:
                             'deviceState', 'chestnutState', 'peripheralState'], poll='rawAudioData')
   own_cruise = None  # openpilot's own cruise (not the car's stock one): the set speed works only with it
   assistant = Voice(params, say=say)
+  trainer, matcher = WakeTrainer(), WakeMatcher()  # your own trigger words: recording them, then hearing them
   clean_old()
   rec, model, model_dir, enabled, checked, written, mic = None, None, None, False, -1e9, -1e9, ""
   while True:
@@ -1127,6 +1139,16 @@ def main() -> None:
           if model_dir is None or rec is None:
             cloudlog.warning(f"voice: not set up: {e}")
           rec = None
+      training = enabled and params.get_bool(TRAIN_PARAM)
+      if training and not trainer.active and trainer.phase != "done":
+        trainer.start(assistant.wake, t)
+        assistant.say([CHIME])
+        cloudlog.event("voice: recording trigger words", words=" ".join(assistant.wake))
+      elif not training and trainer.active:  # turned off part way: the set from before stays
+        trainer.stop()
+      elif not training and trainer.phase == "done" and t > trainer.until:
+        trainer.phase = "idle"
+      matcher.load()
       if not enabled or mic != 'usb':  # off, or the USB-C mic pulled out: no recording either
         assistant.cabin.stop()
         assistant.rec_since = None
@@ -1157,7 +1179,27 @@ def main() -> None:
       assistant.cabin.add(sm.logMonoTime['rawAudioData'], pcm)
       assistant.audio(pcm, t)
       heard = assistant.hearing(pcm)  # turned up for the recognizer only (the meter on screen shows this)
-      if rec is not None and rec.AcceptWaveform(heard):
+      if trainer.active:  # recording your trigger words: nothing you say is a command meanwhile
+        ev = trainer.feed(heard, t)
+        if ev in ("take", "redo", "again"):
+          assistant.say([CHIME])
+        elif ev == "done":
+          params.put_bool(TRAIN_PARAM, False)
+          assistant._reply("Trigger words saved", None, t)
+          cloudlog.event("voice: trigger words recorded", takes=len(list(matcher.dir.glob('take_*.wav'))))
+        if rec is not None:
+          rec.Reset()
+        heard = b""
+      elif matcher.usable(assistant.wake) and not assistant.memo.recording and t > assistant.listen_until:
+        if matcher.feed(heard):  # your own takes: the chime as soon as you pause, before the recognizer's done
+          assistant.wake_heard(t)
+          cloudlog.event("voice: heard (own takes)")
+      if heard and rec is not None and not rec.AcceptWaveform(heard):
+        if t > assistant.listen_until:  # partway through: the trigger words alone so far mean the chime now
+          part = json.loads(rec.PartialResult()).get('partial', '').split()
+          if part and after_wake(part, assistant.wake) == []:
+            assistant.wake_heard(t)
+      elif heard and rec is not None:
         res = json.loads(rec.Result())
         words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]
@@ -1168,7 +1210,8 @@ def main() -> None:
     if t - written > 0.2:
       written = t
       _write_state(assistant.state(t, {"on": enabled, "ready": rec is not None, "mic": mic,
-                                       "wake": " ".join(assistant.wake), "wake_ok": assistant.wake_ok}))
+                                       "wake": " ".join(assistant.wake), "wake_ok": assistant.wake_ok,
+                                       "train": trainer.state(t), "own_wake": matcher.usable(assistant.wake)}))
 
 
 if __name__ == "__main__":

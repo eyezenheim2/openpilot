@@ -16,6 +16,8 @@ SMART_CAMERA_VIEWS = ("road", "wide", "driver", "all")  # SmartCameraView: 0, 1,
 GO_LIVE_LAYOUTS = ("forward", "grid", "selfie")  # GoLiveLayout: 0, 1, 2 (selfdrive/dashcam/go_live.py)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
 from openpilot.selfdrive.voice.intents import DEFAULT_WAKE, WAKE_PARAM, wake_words
+from openpilot.selfdrive.voice.wake_train import TAKES, TRAIN_PARAM
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraDialog
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
@@ -24,6 +26,22 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.system.ui.widgets.html_render import HtmlRenderer
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+
+
+class WakeTrainDialog(BigDialogBase):
+  """The box that pops up when "record my trigger words" is turned on: voiced's recording, live. Swipe it away any
+  time; the recording goes on until it's done or the toggle's turned off."""
+  def __init__(self, wake: str):
+    super().__init__()
+    self._wake = wake
+
+  def _render(self, rect):
+    import time
+    from openpilot.selfdrive.ui.mici.onroad.voice_overlay import draw_train_box, read_state
+    s = read_state()
+    draw_train_box(rect, s, time.monotonic(), self._wake)
+    if s.get("train", {}) is None and not ui_state.params.get_bool(TRAIN_PARAM) and s.get("on"):
+      self.dismiss()  # turned off (or done and shown): the box goes
 
 
 class ReviewTermsPage(TermsPage, NavScroller):
@@ -248,6 +266,19 @@ class DeviceLayoutMici(NavScroller):
       BigInputDialog("trigger words...", ui_state.params.get(WAKE_PARAM) or "", minimum_length=0,
                      confirm_callback=wake_callback)))
 
+    def train_callback(on: bool):
+      if on:
+        gui_app.push_widget(WakeTrainDialog(wake_text()))
+
+    self._wake_train = BigParamControl("record my trigger words", TRAIN_PARAM, toggle_callback=train_callback,
+                                       description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
+                                       description=f"Say your trigger words {TAKES} times in your own voice, through the " +
+                                                   "USB-C mic, and the assistant hears them faster and more surely. A box " +
+                                                   "pops up and walks you through it. Best in the car, parked, engine " +
+                                                   "running, as you'd say it driving. Turns itself off when done; again " +
+                                                   "to record over them. New trigger words need a new recording.")
+    self._wake_train.set_enabled(lambda: ui_state.params.get_bool("VoiceEnabled"))
+
     builtin_mic = BigParamControl("built-in mic", "BuiltinMic", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
                                   description="The comma's own mic, when the assistant's USB-C mic isn't in use. Off: the alerts " +
                                               "don't get louder in a noisy cabin (they stay at their volume floor).")
@@ -288,6 +319,7 @@ class DeviceLayoutMici(NavScroller):
                                              description="What YouTube viewers see: forward (the road camera, you in the " +
                                                          "corner), grid (every camera, the USB ones too) or selfie (just you).")
     self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
+                           (TRAIN_PARAM, self._wake_train),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
                            ("SelfieCam", selfie_cam), ("WifiWebcam", wifi_webcam), ("GoLive", youtube_live),
                            ("HomeFeatures", home_features), ("AutoRestoreCalibration", self._auto_restore))
@@ -320,6 +352,7 @@ class DeviceLayoutMici(NavScroller):
       record_mic,
       voice,
       self._wake_btn,
+      self._wake_train,
       builtin_mic,
       home_features,
       home_onroad,

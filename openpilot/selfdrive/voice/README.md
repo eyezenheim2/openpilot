@@ -52,6 +52,7 @@ works, answering with a chime and a caption.
 | **hey comma (external mic)** | On | The assistant listens through the USB-C mic while it's plugged in. The chip reads **"Hey Comma USB"**, or **"comma: plug in the mic"** without one. |
 | **Built-in mic** | Off | The comma's own mic, used only for openpilot's sound level and comma connect audio when the USB-C mic isn't in use. The assistant never uses it. |
 | **trigger words** | *hey comma* | What you say before a command. On the comma only (sunnylink has no text settings); see [Trigger words](#trigger-words). |
+| **record my trigger words** | Off | Record your trigger words in your own voice so they're picked up faster and more surely. A box pops up and walks you through it; see [Your own voice](#your-own-voice). |
 
 Plugging the mic in or out, or flipping a toggle, switches over within a few seconds.
 
@@ -69,6 +70,24 @@ on the comma and type them with the on-screen keyboard:
 - The speech model only knows the words in its dictionary. **A word it doesn't know could never be heard**, so
   "hey comma" is used instead. The chip on the driving screen always shows the trigger words in use, so you can tell.
 - New trigger words work within a few seconds. No reboot.
+
+### Your own voice
+
+**Settings → Device → record my trigger words** (right under *trigger words*). Turn it on and a box pops up:
+
+1. It asks you to **say your trigger words** ("hey comma"), once, then pause. A red dot shows while it's taking you down.
+2. **"Got it"**, a chime, and the next one: **8 takes** in all. Too long? It asks again.
+3. **"Done"**: the takes are saved in `/data/voice/wake/`, the toggle turns itself off and the box goes away.
+
+Best in the car, parked with the engine on, with the USB-C mic where it always is, saying it the way you would
+driving. It needs the car on (or onroad at home) and the USB-C mic plugged in; the box says so otherwise. You can swipe
+the box away; the recording goes on until it's done or you turn the toggle off (then the set from before stays).
+
+After that, every time you pause after talking it compares what you said with your takes, and if it's your trigger
+words the chime plays right away instead of waiting for the speech recognizer. It also chimes as soon as the
+recognizer hears the trigger words partway, so you get the chime sooner either way. Saying it all in one breath works
+as before. Change the trigger words and the takes are set aside until you record the new ones. Record again any time to
+replace them.
 
 ---
 

@@ -370,6 +370,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VoiceEnabled", {PERSISTENT | BACKUP, BOOL, "1"}},  // voiced: "Hey comma, …" voice commands (selfdrive/voice/VOICE_DESIGN.md)
     {"VoiceWakeWords", {PERSISTENT | BACKUP, STRING, ""}},  // voiced: the trigger words typed in Settings -> Device ("" = "hey comma")
     {"VoiceMicBoost", {PERSISTENT | BACKUP, INT, "3"}},  // voiced: the USB-C mic turned up this many times for the recognizer (1-8)
+    {"VoiceWakeTrain", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // voiced: recording your own trigger words (Settings -> Device; selfdrive/voice/wake_train.py), off when done
     {"HomeOnroad", {PERSISTENT | BACKUP, BOOL, "0"}},  // hardwared: onroad (the driving screen) with no car harness, e.g. on a charger at home
     {"HomeOnroadActive", {CLEAR_ON_MANAGER_START, BOOL}},  // hardwared: onroad only because of HomeOnroad / SmartCameraMode (the driving processes stay off)
     {"SmartCameraMode", {PERSISTENT | BACKUP, BOOL, "0"}},
