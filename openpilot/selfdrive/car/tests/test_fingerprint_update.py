@@ -193,3 +193,42 @@ def test_vin_not_asked_when_no_car_known():
   asker = Asker(car_fw(True))
   assert fu.try_update(FakeParams(), mock_CI(car_fw(True), vin="0" * 17), refingerprint, ask=asker, sleep=lambda s: None) is None
   assert asker.vin_calls == []
+
+
+class DemoParams(FakeParams):
+  def remove(self, k):
+    self.d.pop(k, None)
+
+
+def run_demo(mode, fw):
+  p = DemoParams(KnownCarPlatforms={VIN: str(PLATFORM)}, FingerprintUpdateDemo=mode)
+  before = {k: list(v) for k, v in FW_VERSIONS[PLATFORM].items()}
+  demo = fu.demo_start(p)
+  assert demo is not None and "FingerprintUpdateDemo" not in p.d  # one shot
+  _, cands = match_fw_to_car(fw, VIN, log=False)
+  assert cands == set()  # unrecognized, as after a dealer update
+  asker = Asker(fw)
+  try:
+    new = fu.try_update(p, mock_CI(fw), refingerprint, ask=asker, sleep=lambda s: None, save=False,
+                        hide_answers=demo.hide_answers)
+  finally:
+    demo.restore()
+  assert {k: sorted(v) for k, v in FW_VERSIONS[PLATFORM].items()} == {k: sorted(v) for k, v in before.items()}
+  assert "LearnedFingerprints" not in p.d
+  return new, p, asker
+
+
+def test_demo_straight_through():
+  new, p, asker = run_demo("1", car_fw(False))
+  assert new.CP.carFingerprint == PLATFORM and p.d["FingerprintUpdate"]["state"] == "recognized"
+  assert asker.fw_calls == []
+
+
+def test_demo_retry_asks_again():
+  new, p, asker = run_demo("retry", car_fw(False))
+  assert new.CP.carFingerprint == PLATFORM and p.d["FingerprintUpdate"]["attempt"] == 2
+  assert asker.fw_calls == [fu.FW_TIMEOUTS[0]]
+
+
+def test_no_demo():
+  assert fu.demo_start(DemoParams()) is None

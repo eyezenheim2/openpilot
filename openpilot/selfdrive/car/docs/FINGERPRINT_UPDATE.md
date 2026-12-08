@@ -29,6 +29,18 @@ The popup (mici `BigDialog`, closes by itself; the onroad view keeps running und
 | ![narrator caption](caption_car_recognized.png) | The narrator's caption after the popup closes |
 | ![dashcam mode](popup_4_dashcam_mode.png) | Couldn't match: stays in dashcam mode, tries again next start (no chime) |
 
+## Demo (to film it)
+
+One shot, nothing saved. Over SSH, then turn the car off and on again (the update runs at the drive's start):
+
+    echo -n retry > /data/params/d/FingerprintUpdateDemo   # with "asking the car again"
+    echo -n 1 > /data/params/d/FingerprintUpdateDemo       # straight through
+
+At that start the comma acts as if the car's front camera had firmware openpilot has never seen. The real update
+runs: popups, chimes, the narrator, and with `retry` the camera's first answer is dropped so it really asks the car
+again. The car is recognized and drives as usual; the tables go back as they were and nothing is learned. The
+switch clears itself as soon as it's read, so the start after that is a normal one.
+
 ## Voice
 
 The two lines play the narrator's chime until their clips exist. To make them (once, while the comma is online):
