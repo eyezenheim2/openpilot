@@ -138,8 +138,16 @@ def test_a_real_try_that_isnt_a_command_still_asks_again(tmp_path):
   said = []
   s = Voice(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
             reference_cfg=tmp_path / 'r.json')
-  s.hear(["hey", "comma", "the"], 1.0)
+  s.hear(["hey", "comma", "the", "the"], 1.0)
   assert s.caption[0] == "Sorry, say that again?"
+
+
+def test_hey_comma_and_a_stray_word_is_just_hey_comma(tmp_path):
+  said = []
+  s = Voice(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
+            reference_cfg=tmp_path / 'r.json')
+  assert s.hear(["hey", "comma", "uh"], 1.0) is None
+  assert said == [[CHIME]] and s.caption[0] == "" and s.listen_until > 4.0
 
 
 def test_the_command_after_a_pause_is_heard(tmp_path):

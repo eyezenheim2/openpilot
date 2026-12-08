@@ -4,6 +4,8 @@ The same as, over SSH:  cd /data/openpilot && git pull --ff-only origin <branch>
 Only from github.com/eyezenheim2/openpilot (common/own_fork.py), never sunnypilot's code, and only
 fast-forward: anything changed by hand on the comma is never written over (it says what's in the way instead).
 The new code only runs after the reboot, so nothing changes until you slide to reboot.
+Then the assistant's voice clips: any line an update added that has no clip yet is made (make_clips.py, the same as
+over SSH; it does nothing when they're all there), so her answers have a voice, not just a chime.
 """
 import subprocess
 import threading
@@ -20,6 +22,7 @@ from openpilot.system.ui.lib.application import gui_app
 
 FETCH_S = 120
 SUBMODULE_S = 300
+CLIPS_S = 900  # making voice clips (the first time it also fetches the voice, ~80 MB)
 RESULT_S = 2.0  # s the result shows before the reboot slider
 
 
@@ -42,6 +45,29 @@ def explain(err: str) -> str:
   return (err.splitlines() or ["unknown error"])[-1][:80]
 
 
+def make_clips() -> tuple[int, str]:
+  """The assistant's missing voice clips. (clips made, "" or what went wrong)."""
+  import sys
+  try:
+    out = subprocess.run([sys.executable, "-m", "openpilot.selfdrive.voice.make_clips"], cwd=BASEDIR, capture_output=True,
+                         text=True, timeout=CLIPS_S)
+  except subprocess.TimeoutExpired:
+    return 0, "voice clips took too long"
+  except OSError as e:
+    return 0, str(e)[:60]
+  made = sum(1 for line in out.stdout.splitlines() if line.startswith("["))
+  return made, "" if out.returncode == 0 else "couldn't make the voice clips"
+
+
+def with_clips(ok: bool, msg: str, n: int) -> tuple[bool, str, int]:
+  made, err = make_clips()
+  if made:
+    msg += f" + {made} voice clip{'s' if made != 1 else ''}"
+  elif err:
+    msg += f" ({err})"
+  return ok, msg, n
+
+
 def pull() -> tuple[bool, str, int]:
   """(ok, message, new commits)."""
   if not is_own_fork(BASEDIR):  # only ever your own fork: never sunnypilot's updates
@@ -55,10 +81,10 @@ def pull() -> tuple[bool, str, int]:
     _git("merge", "--ff-only", "FETCH_HEAD", timeout=60)
     new = _git("rev-parse", "HEAD")
     if new == old:
-      return True, f"nothing new on {branch}", 0
+      return with_clips(True, f"nothing new on {branch}", 0)
     _git("submodule", "update", "--init", "--recursive", timeout=SUBMODULE_S)
     n = int(_git("rev-list", "--count", f"{old}..{new}") or 0)
-    return True, f"{branch}: {n} new commit{'s' if n != 1 else ''}, {new[:7]}", n
+    return with_clips(True, f"{branch}: {n} new commit{'s' if n != 1 else ''}, {new[:7]}", n)
   except subprocess.TimeoutExpired:
     return False, "took too long. Check the internet", 0
   except (RuntimeError, OSError, ValueError) as e:
@@ -70,7 +96,7 @@ class GitPullDialog(BigDialogBase):
   finishes anyway; no reboot without the slider)."""
   def __init__(self, run=pull):
     super().__init__()
-    self._card = GreyBigButton("git pull", "pulling the newest code...")
+    self._card = GreyBigButton("git pull", "pulling the newest code and voice clips...")
     self._result: tuple[bool, str, int] | None = None
     self._shown_at: float | None = None
     self._asked = False

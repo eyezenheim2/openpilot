@@ -188,7 +188,7 @@ def test_steer_ratio_and_offset_status_shown_big(tmp_path):
   s.hear("hey comma show camera offset".split(), 10.0)
   assert s.state(10.1)["panel"]["kind"] == "offset" and s.state(10.1)["caption"] == ""
   assert "panel" not in s.state(19.0)  # gone after a few seconds
-  assert said[-1] == ["Camera offset,", "zero", "point", "zero", "2"]  # no "minus"
+  assert said[-1] == ["Camera offset,", "minus", "zero", "point", "zero", "2"]  # read with its sign
   s.hear("hey comma steering looser".split(), 20.0)  # moving: refused, shown grey
   assert s.state(20.1)["prompt"] == {"text": "Steer ratio: stop first", "state": "none", "left": 0.0}
 
@@ -312,3 +312,11 @@ def test_old_folder_moves_over_once(tmp_path):
   assert move_old_root(old, new) and (new / 'memos' / 'memo_1.wav').exists() and not old.exists()
   old.mkdir()
   assert not move_old_root(old, new)  # the new one is there: nothing is moved over it
+
+
+def test_minus_is_said():
+  from openpilot.selfdrive.voice.voiced import offset_parts, ratio_parts
+  assert offset_parts(-0.03) == ["minus", "zero", "point", "zero", "3"]
+  assert offset_parts(0.03) == ["plus", "zero", "point", "zero", "3"]
+  assert ratio_parts(-1.5) == ["minus", "1", "point", "5"]
+  assert ratio_parts(16.1) == ["16", "point", "1"]
