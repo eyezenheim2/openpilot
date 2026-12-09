@@ -38,26 +38,8 @@ BLUE = rl.Color(54, 149, 255, 255)
 WHITE = rl.Color(255, 255, 255, 255)
 BACK = rl.Color(15, 15, 18, 205)
 PROMPT_S = 5.0
-# the analog clock at the bottom left of the driving screen (augmented_road_view._draw_analog_clock_icon): its hands
-# reach 100 * 0.40 * 0.84 * 1.5 = 50.4 px from a center that far above the bottom, so it fills the bottom ~101 px.
-# Her chip sits low enough to clear the speed above it, just over the tips of the clock's hands.
 LOGO_D = 46  # the comma logo's round badge, top center
-
-
-def comma_circles(cx: float, cy: float, r: float, n: int = 16) -> list[tuple[float, float, float]]:
-  """The comma: a round head (radius r at cx, cy) and a tail that runs down from its lower right and curls left,
-  as circles shrinking along a curve. (x, y, radius) each, to draw filled."""
-  out = [(cx, cy, r)]
-  x0, y0 = cx + 0.50 * r, cy + 0.45 * r
-  x1, y1 = cx + 0.62 * r, cy + 1.45 * r
-  x2, y2 = cx - 0.55 * r, cy + 2.05 * r
-  for i in range(1, n + 1):
-    f = i / n
-    x = (1 - f) ** 2 * x0 + 2 * (1 - f) * f * x1 + f * f * x2
-    y = (1 - f) ** 2 * y0 + 2 * (1 - f) * f * y1 + f * f * y2
-    out.append((x, y, r * (0.48 * (1 - f) ** 1.2 + 0.07)))
-  return out
-
+LOGO_W, LOGO_H = 15, 27  # comma.ai's logo (icons_mici/settings/comma_icon.png, 33x60), inside the badge
 
 
 def rec_time(since: float | None, now: float) -> str:
@@ -160,7 +142,7 @@ class VoiceOverlay(Widget):
     rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), elapsed, rl.Vector2(tx, cy - 12), 24, 0, rl.Color(255, 205, 205, 255))
 
   def _chip(self, rect: rl.Rectangle, s: dict, now: float) -> None:
-    """A small comma logo, top center: white while she waits for the trigger words, glowing yellow while she listens
+    """comma.ai's logo, small, top center: white while she waits for the trigger words, glowing yellow while she listens
     after them, grey with a short note under it when she can't hear (no mic, mic busy, setting up)."""
     plugged = s.get("mic") == "usb"
     ready = s.get("ready") and plugged
@@ -176,9 +158,8 @@ class VoiceOverlay(Widget):
     if listening:
       rl.draw_ring(rl.Vector2(cx, cy), d / 2 - 3, d / 2, 0, 360, 36, YELLOW)
     col = YELLOW if listening else WHITE if ready else GREY
-    r = d * 0.17  # the comma's head; it hangs about 3 heads tall, so it's centered a little above the middle
-    for x, y, rr in comma_circles(cx - r * 0.05, cy - r * 0.55, r):
-      rl.draw_circle_v(rl.Vector2(x, y), rr, col)
+    logo = gui_app.texture("icons_mici/settings/comma_icon.png", LOGO_W, LOGO_H)  # cached after the first time
+    rl.draw_texture_ex(logo, rl.Vector2(cx - LOGO_W / 2, cy - LOGO_H / 2), 0.0, 1.0, col)
     if note:
       size = 16
       w = self._text_w(note, size, FontWeight.SEMI_BOLD)
