@@ -507,3 +507,22 @@ def test_qcamera_redo_deletes_the_gopro_videos_of_its_minutes_and_remakes_them_w
   assert gone == ['GH014302.MP4'] and (home / 'qcamera' / 'GH014301.MP4').exists()
   again = dashcam.qcam_join(home, realdata, now=T0 + 9000, overlay=False, final=True)
   assert [p.name for p in again] == ['GH014302.MP4']  # the same name: Google Drive's copy is replaced
+
+
+def test_home_mode_is_not_a_drive():
+  from openpilot.selfdrive.dashcam import smalld
+  class P:
+    def __init__(self, home): self.home = home
+    def get_bool(self, k): return self.home if k == "HomeOnroadActive" else False
+  sm = _SM(started=True)
+  assert smalld.driving(sm, P(False))       # a real drive: wait
+  assert not smalld.driving(sm, P(True))    # onroad only because of a home mode: make and send
+  assert not smalld.driving(_SM(started=False), P(False))
+
+
+class _SM:
+  def __init__(self, started):
+    from types import SimpleNamespace
+    self.seen = {'deviceState': True}
+    self._ds = SimpleNamespace(started=started)
+  def __getitem__(self, k): return self._ds
