@@ -1,8 +1,8 @@
 """The voice assistant ("Hey comma, …") on the driving screen (selfdrive/voice/VOICE_DESIGN.md), from the state voiced writes to /dev/shm/voice.json:
 
   REC       a big pulsing red dot, "REC" and the time recorded, at the top while she records the cabin
-  chip      "Hey comma USB" bottom left, just over the analog clock, while on; it glows while listening after the trigger words, reads
-            "comma: plug in the mic" without the USB-C mic, and "comma: setup" until the recognizer is installed
+  logo      a small comma logo, top center, while on; it glows yellow while listening after the trigger words, and is grey with
+            "plug in the mic" / "mic busy" / "setup" under it while she can't hear
   caption   her answer, at the bottom (her name in yellow), for a few seconds
   prompt    "Hold the wheel to move left 1 cm" with a countdown bar, then the result in green (or "No change" in grey)
   memo      a big pulsing "MEMO 0:12" at the top while she records a voice memo
@@ -38,10 +38,8 @@ BLUE = rl.Color(54, 149, 255, 255)
 WHITE = rl.Color(255, 255, 255, 255)
 BACK = rl.Color(15, 15, 18, 205)
 PROMPT_S = 5.0
-# the analog clock at the bottom left of the driving screen (augmented_road_view._draw_analog_clock_icon): its hands
-# reach 100 * 0.40 * 0.84 * 1.5 = 50.4 px from a center that far above the bottom, so it fills the bottom ~101 px.
-# Her chip sits low enough to clear the speed above it, just over the tips of the clock's hands.
-CLOCK_H = 2 * 100 * 0.40 * 0.84 * 1.5
+LOGO_D = 46  # the comma logo's round badge, top center
+LOGO_W, LOGO_H = 15, 27  # comma.ai's logo (icons_mici/settings/comma_icon.png, 33x60), inside the badge
 
 
 def rec_time(since: float | None, now: float) -> str:
@@ -144,31 +142,28 @@ class VoiceOverlay(Widget):
     rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), elapsed, rl.Vector2(tx, cy - 12), 24, 0, rl.Color(255, 205, 205, 255))
 
   def _chip(self, rect: rl.Rectangle, s: dict, now: float) -> None:
+    """comma.ai's logo, small, top center: white while she waits for the trigger words, glowing yellow while she listens
+    after them, grey with a short note under it when she can't hear (no mic, mic busy, setting up)."""
     plugged = s.get("mic") == "usb"
     ready = s.get("ready") and plugged
     waiting = s.get("mic") == "usb-wait"  # plugged in, micd waiting for the mic to be free
-    wake = str(s.get("wake") or "hey comma").title()  # the trigger words in use (Settings -> Device), e.g. "Hey Comma"
-    label = wake if ready else "comma: setup" if plugged else "comma: mic busy" if waiting else "comma: plug in the mic"
-    tag = "USB" if plugged else ""
-    size, h = 22, 34
-    w = 14 + 16 + 10 + self._text_w(label, size, FontWeight.SEMI_BOLD) + (12 + self._text_w(tag, 16) + 14 if tag and ready else 0) + 16
-    x, y = rect.x + 10, rect.y + rect.height - CLOCK_H - h + 2  # bottom left, just over the clock: clear of the speed
-    r = rl.Rectangle(x, y, w, h)
-    rl.draw_rectangle_rounded(r, 1.0, 16, BACK)
-    if s.get("listening"):  # after her name: she's listening
-      a = int(160 + 95 * (0.5 + 0.5 * math.sin(now * 2 * math.pi * 2)))
-      rl.draw_rectangle_rounded_lines_ex(r, 1.0, 16, 3, rl.Color(YELLOW.r, YELLOW.g, YELLOW.b, a))
-    col = WHITE if ready else GREY
-    mx, my = x + 14 + 8, y + h / 2  # a small mic
-    rl.draw_rectangle_rounded(rl.Rectangle(mx - 5, my - 11, 10, 15), 1.0, 8, col)
-    rl.draw_line_ex(rl.Vector2(mx, my + 6), rl.Vector2(mx, my + 11), 2, col)
-    tx = mx + 18
-    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), label, rl.Vector2(tx, my - size / 2), size, 0, col)
-    if tag and ready:
-      tx += self._text_w(label, size, FontWeight.SEMI_BOLD) + 10
-      tw = self._text_w(tag, 16) + 12
-      rl.draw_rectangle_rounded(rl.Rectangle(tx, my - 11, tw, 22), 0.4, 8, BLUE)
-      rl.draw_text_ex(gui_app.font(FontWeight.BOLD), tag, rl.Vector2(tx + 6, my - 8), 16, 0, WHITE)
+    note = "" if ready else "setup" if plugged else "mic busy" if waiting else "plug in the mic"
+    listening = bool(s.get("listening")) and ready
+    d = LOGO_D
+    cx, cy = rect.x + rect.width / 2, rect.y + 10 + d / 2
+    if listening:  # after the trigger words: a pulsing yellow glow
+      pulse = 0.5 + 0.5 * math.sin(now * 2 * math.pi * 2)
+      rl.draw_circle(int(cx), int(cy), d / 2 + 6 + 4 * pulse, rl.Color(YELLOW.r, YELLOW.g, YELLOW.b, int(60 + 60 * pulse)))
+    rl.draw_circle(int(cx), int(cy), d / 2, BACK)
+    if listening:
+      rl.draw_ring(rl.Vector2(cx, cy), d / 2 - 3, d / 2, 0, 360, 36, YELLOW)
+    col = YELLOW if listening else WHITE if ready else GREY
+    logo = gui_app.texture("icons_mici/settings/comma_icon.png", LOGO_W, LOGO_H)  # cached after the first time
+    rl.draw_texture_ex(logo, rl.Vector2(cx - LOGO_W / 2, cy - LOGO_H / 2), 0.0, 1.0, col)
+    if note:
+      size = 16
+      w = self._text_w(note, size, FontWeight.SEMI_BOLD)
+      rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), note, rl.Vector2(cx - w / 2, cy + d / 2 + 4), size, 0, GREY)
 
   def _memo(self, rect: rl.Rectangle, text: str, now: float) -> None:
     """Recording a voice memo: a big pulsing red dot, "MEMO" and its time, top center."""
