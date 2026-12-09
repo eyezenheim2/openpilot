@@ -12,7 +12,8 @@ is on the screen. loggerd still starts a realdata folder each minute (its logs);
 With an SD card in (mounted at /mnt/external_realdata) they go to its sentry folder instead, same layout:
 /mnt/external_realdata/sentry/video/... The card is checked at the start of each minute.
 
-comma connect: the same cameras, plus each USB camera that's recording (usb_share.py, from blindspotd), are encoded
+comma connect (only with "Sentry to comma connect" on, SentryConnectUpload; off by default, since sentry runs on a
+power bank: nothing is encoded for connect, each minute's realdata folder is deleted, and nothing uploads): the same cameras, plus each USB camera that's recording (usb_share.py, from blindspotd), are encoded
 as H.264 at 526 x 330 (sentry_grid.ConnectGrid: 2 x 2, 3 x 2 or 4 x 2 squares) (with PyAV and libx264) and becomes that
 minute's qcamera.ts in its realdata folder, so connect plays the three cameras. The folder keeps only its qlog and
 that qcamera.ts (the rlog goes). Until it's in place the folder holds a sentry.lock, so the uploader and the connect
@@ -351,7 +352,8 @@ def main() -> None:
             dest = sentry_root()
             store.track(segment, name, dest)
             try:
-              video = VideoMinute(dest, name, store.connect_ts(segment), av, fallback=store.root)
+              to_connect = av if params.get_bool("SentryConnectUpload") else None  # off: no upload, less battery
+              video = VideoMinute(dest, name, store.connect_ts(segment), to_connect, fallback=store.root)
               video_seg = segment
             except Exception:
               cloudlog.exception("sentry: can't start the video")
@@ -384,7 +386,7 @@ def main() -> None:
             except Exception:
               cloudlog.exception(f"sentry: camera {i} frame")
         grid.clock(time.time())  # noqa: TID251
-        if t >= next_want:
+        if t >= next_want and video.ts is not None:
           usb_share.want()  # blindspotd: keep the USB cameras' frames coming for connect
           next_want = t + 1.0
         try:

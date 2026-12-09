@@ -2030,6 +2030,19 @@
               ]
             },
             {
+              "key": "SentryConnectUpload",
+              "widget": "toggle",
+              "title": "Sentry to comma connect",
+              "description": "Off (default): sentry recordings stay on the comma or SD card and nothing uploads to comma connect, which also saves the power bank. On: each sentry minute's low-res camera grid goes up to comma connect.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "BlindspotCamSentry",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "GoLive",
               "widget": "toggle",
               "title": "Go Live on YouTube",

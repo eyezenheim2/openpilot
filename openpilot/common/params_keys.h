@@ -364,6 +364,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"GoLiveLayout", {PERSISTENT | BACKUP, INT, "0"}},  // go_live.py: 0 forward (road + you), 1 grid, 2 selfie
     {"YouTubeStreamKey", {PERSISTENT | DONT_LOG, STRING}},  // go_live.py: YouTube Studio's stream key
     {"BlindspotCamSentry", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // sentry mode: keep recording in park and after the car turns off; off again after a reboot
+    {"SentryConnectUpload", {PERSISTENT | BACKUP, BOOL, "0"}},  // sentry_rec.py: off (default): sentry minutes stay on the comma / SD card, nothing goes up to comma connect
     {"BlindspotSmall", {PERSISTENT | BACKUP, BOOL, "1"}},  // small 480p copies every 5 min, uploaded whenever online (blindspot/small.py)
     {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"DashcamQcamRedo", {PERSISTENT, STRING, ""}},
