@@ -18,7 +18,8 @@ On the last ~7 mph the reference's own gentle ending is followed (never softer t
 Files (on the comma, next to the stops):
   /data/stop_ref/stops.jsonl      the recorder's stops
   /data/stop_ref/reference.json   optional: {"model": "<display name>", "enabled": true, "offsets": {"<model>": m}}
-    model    the reference (default: the model with the most saved stops)
+    model    the reference (default: Fairy Tale: the Fairy Tale with the most saved stops, else DEFAULT_MODEL).
+             Stops saved with any other model (a drive on another one) never become the reference.
     enabled  false: every model stops its own way (the assist as before)
     offsets  metres short of a model's own stop point to aim (a model that stops past the line: e.g. 2.5)
 """
@@ -32,6 +33,9 @@ import numpy as np
 DIR = Path('/data/stop_ref')
 STOPS = DIR / 'stops.jsonl'
 CONFIG = DIR / 'reference.json'
+# Fairy Tale + the assist: the stops the driver collects as right (coast, then brake). Always the reference unless
+# reference.json says otherwise, so a drive on another model can never make its stops the reference.
+DEFAULT_MODEL = 'Fairy Tale Model v1.1 (November 20, 2026)'
 RELOAD_S = 60.0  # s between looks at the files
 V_STEP = 0.5  # m/s: the curves' bins
 MIN_BIN_SAMPLES = 2
@@ -160,23 +164,42 @@ class Reference:
       return 0.0
 
 
+def _read_stops(path: Path) -> list[dict]:
+  out = []
+  try:
+    for line in path.read_text().splitlines():
+      if line.strip():
+        try:
+          out.append(json.loads(line))
+        except ValueError:
+          continue  # a line cut short (power off mid-write): the rest still count
+  except OSError:
+    pass
+  return out
+
+
+def _is_fairy_tale(model: str) -> bool:
+  return 'fairy tale' in model.lower()
+
+
 def load_reference(stops_path: Path = STOPS, config_path: Path = CONFIG) -> Reference:
+  """The reference: the configured model, else Fairy Tale (the one with the most saved stops, else DEFAULT_MODEL),
+  its curves from its own saved stops. Until it has some, there are none: every model stops its own way."""
   try:
     cfg = json.loads(config_path.read_text())
   except (OSError, ValueError):
     cfg = {}
-  stops = []
-  try:
-    stops = [json.loads(line) for line in stops_path.read_text().splitlines() if line.strip()]
-  except (OSError, ValueError):
-    pass
+  stops = _read_stops(stops_path)
   counts: dict[str, int] = {}
   for s in stops:
-    counts[s.get('model', '')] = counts.get(s.get('model', ''), 0) + 1
-  model = cfg.get('model') or (max(counts, key=lambda k: counts[k]) if counts else '')
+    m = s.get('model', '')
+    if _is_fairy_tale(m):
+      counts[m] = counts.get(m, 0) + 1
+  model = cfg.get('model') or (max(counts, key=lambda k: counts[k]) if counts else DEFAULT_MODEL)
   ref = Reference(model=model, enabled=bool(cfg.get('enabled', True)), offsets=cfg.get('offsets', {}) or {})
+  own = [s for s in stops if s.get('model') == model]
   for kind in ('light', 'sign'):
-    c = build_curve([s for s in stops if s.get('model') == model and s.get('kind') == kind])
+    c = build_curve([s for s in own if s.get('kind') == kind])
     if c is not None:
       ref.curves[kind] = c
   return ref

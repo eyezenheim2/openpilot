@@ -25,6 +25,7 @@ class SettingsLayout(NavScroller):
     driving_btn.set_click_callback(lambda: gui_app.push_widget(driving_panel))
 
     network_panel = NetworkLayoutMici()
+    self._network_panel = network_panel
     network_btn = SettingsBigButton("network", "", gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 76, 56))
     network_btn.set_click_callback(lambda: gui_app.push_widget(network_panel))
 
@@ -54,6 +55,11 @@ class SettingsLayout(NavScroller):
     ])
 
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
+
+  def open_wifi(self):
+    """Straight to the Wi-Fi list (the home screen's Wi-Fi icon): Network, then Wi-Fi, as if tapped through."""
+    gui_app.push_widget(self._network_panel)
+    gui_app.push_widget(self._network_panel._wifi_ui)
 
   def show_pairing(self):
     gui_app.push_widget(self)

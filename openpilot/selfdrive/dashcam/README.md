@@ -32,8 +32,10 @@ With one camera plugged in, it records into the Front folders. With two or more,
 Right, Rear). With several cameras the sides and the rear record at 720p, and a front camera at 1080p. A front camera (say a
 gimbal OBSBOT, the one the camera commands and "camera follows" turn) is set by hand:
 `python -m openpilot.selfdrive.dashcam.cameras set front <port>` (`cameras list` shows the ports). The left blinker shows the left camera full screen, and the right blinker the right one.
-Flashing the high beams (pulling the stalk toward you) shows the rear camera full screen for 10 seconds; flash again to
-close it sooner. A blinker takes over. (Read from the car's STALK_STATUS message, 0x374 byte 5 bit 5.)
+Pushing the high-beam stalk forward shows the OBSBOT (the camera set as front; the rear one if there's no OBSBOT)
+full screen for 10 seconds; push again to close it sooner.
+Pulling it toward you (flashing) does nothing now. A blinker takes over. (Read from the car's STALK_STATUS message,
+0x374 byte 5 bit 7, HIGH_BEAM_HOLD: on the 2025 Accord it flips once per push, so each change is one push.)
 
 Cameras of the same model look alike, so each one is known by the USB port it's plugged into. Tell them apart once,
 with the car off and sentry mode off (so the recorder isn't using them):

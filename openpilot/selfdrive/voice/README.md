@@ -71,6 +71,12 @@ on the comma and type them with the on-screen keyboard:
   "hey comma" is used instead. The chip on the driving screen always shows the trigger words in use, so you can tell.
 - New trigger words work within a few seconds. No reboot.
 
+### The stalk
+
+Pushing the high-beam stalk forward calls her too, just like saying the trigger words: the chime, then she listens
+a few seconds for your command. The same push opens the rear camera full screen (selfdrive/dashcam). (Honda
+STALK_STATUS 0x374 byte 5 bit 7: on the 2025 Accord it flips once per push.)
+
 ### Your own voice
 
 **Settings → Device → record my trigger words** (right under *trigger words*). Turn it on and a box pops up:

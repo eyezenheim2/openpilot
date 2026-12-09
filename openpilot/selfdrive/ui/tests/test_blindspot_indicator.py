@@ -46,13 +46,16 @@ def test_a_letter_for_each_camera():
   assert camera_letters({'cams': {'left': 0.0, 'right': 0.2}}) == [('L', True), ('R', True)]
 
 
-def test_drops_label():
-  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import drops_label
-  assert drops_label(None) is None
-  assert drops_label({'drops': 0}) is None
-  assert drops_label({'drops': 1}) == "1 drop"
-  assert drops_label({'drops': 3}) == "3 drops"
-  assert drops_label({'drops': 'x'}) is None
+def test_fairy_tale_stop_count(tmp_path):
+  import json
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import FT_GOAL, count_ft_stops, ft_stops_label
+  f = tmp_path / 'stops.jsonl'
+  assert count_ft_stops(str(f)) == 0  # nothing saved yet
+  f.write_text(''.join(json.dumps({'model': m}) + '\n' for m in
+               ('Fairy Tale Model v1.1 (November 20, 2026)', 'Chronos (December 02, 2026)', 'Fairy tale model (November 18, 2026)'))
+               + '{"cut off')
+  assert count_ft_stops(str(f)) == 2  # Fairy Tale only; another model's stop and a cut-off line don't count
+  assert ft_stops_label(2) == (f"FT 2/{FT_GOAL}", False) and ft_stops_label(FT_GOAL)[1]
 
 
 def test_storage_tag():

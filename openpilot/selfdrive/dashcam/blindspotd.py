@@ -7,7 +7,7 @@
   /data/media/0/dashcam; dashcam.py and smalld.py name them, make the LowRes and Upload videos and upload those.
   Oldest videos deleted to stay under the cap (card: 90% full, the comma: 10 GB free). BlindspotCamFormat 1: 2 JPEG
   frames a second into Frames/<Camera>/ instead, for offline detector tests
-- with BlindspotCamView on, writes a mirrored preview (320x240 RGBA) to /dev/shm for the driving screen
+- with BlindspotCamView on, writes a mirrored preview (640x480 RGBA, 640x360 at 16:9) to /dev/shm for the driving screen
 - publishes its state for the screen's camera icon (/dev/shm/blindspot_status.json)
 
 It only reads from the camera and never feeds anything that drives the car.
@@ -40,14 +40,18 @@ RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera
 # holding 30 fps in the dark (AE priority 0) left these cameras' pictures black, so let the frame rate drop to
 # brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
 STEADY_FPS = False
-REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after flashing the high beams
-# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 5 HIGH_BEAM_FLASH (stalk pulled)
+REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
+# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 7 HIGH_BEAM_HOLD. On the 2025 Accord it flips
+# once per push of the stalk forward (a scan: 5 pushes, 5 flips), so every change is one push. (Was byte 5 bit 5
+# HIGH_BEAM_FLASH, the stalk pulled.)
 STALK_STATUS = 884
-FLASH_BYTE, FLASH_MASK = 5, 0x20
+PUSH_BYTE, PUSH_MASK = 5, 0x80
+STALK_VIEW = ('front', 'rear')  # the camera a push of the stalk shows: the OBSBOT ('front'), or the rear one without it
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
-PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
+PREVIEW_SIZE = (640, 480)  # sharp filling the driving screen on the blinker (at 16:9: 640x360, exactly half of 720p,
+# so JPEG draft mode decodes it straight, no slower than 320 was; 320 stretched to full screen looked blurry)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
 SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like normal video (10 looked choppy)
 # every camera at 1080p when it offers it, with two or three on the hub too. At 720p, three cameras' detailed daytime
@@ -231,29 +235,32 @@ def open_camera_node(vid: int, pid: int) -> bool:
 
 
 def preview_size(cam_size: tuple[int, int] | None) -> tuple[int, int]:
-  """PREVIEW_SIZE's width, the camera's shape: 320x240 for 480p, 320x180 for 720p (the screen reads the size)."""
+  """PREVIEW_SIZE's width, the camera's shape: 640x480 for 480p, 640x360 for 720p (the screen reads the size)."""
   if not cam_size:
     return PREVIEW_SIZE
   return PREVIEW_SIZE[0], round(PREVIEW_SIZE[0] * cam_size[1] / cam_size[0])
 
 
-def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | None:
-  """Mirrored RGBA preview. JPEG draft mode decodes straight at 1/2 scale, so this is a few ms."""
+def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool = True) -> bytes | None:
+  """RGBA preview, mirrored like a side mirror (`mirror`; not for the forward-facing OBSBOT). JPEG draft mode decodes
+  straight at 1/2 scale, so this is a few ms."""
   from PIL import Image, ImageOps
   try:
     im = Image.open(BytesIO(jpeg))
     im.draft('RGB', size)
-    im = ImageOps.mirror(im.convert('RGB').resize(size)).convert('RGBA')  # mirrored, like looking in the side mirror
+    im = im.convert('RGB').resize(size)
+    im = (ImageOps.mirror(im) if mirror else im).convert('RGBA')  # mirrored, like looking in the side mirror
     return im.tobytes()
   except Exception:
     return None
 
 
-def stalk_flash(frames) -> bool | None:
-  """The high-beam flash bit from the car's stalk message in one `can` packet, or None if it isn't in this one."""
+def stalk_pushed(frames) -> bool | None:
+  """The HIGH_BEAM_HOLD bit (it flips with each push of the stalk forward) from the car's stalk message in one `can`
+  packet, or None if it isn't in this one."""
   for f in frames:
-    if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > FLASH_BYTE:
-      return bool(f.dat[FLASH_BYTE] & FLASH_MASK)
+    if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > PUSH_BYTE:
+      return bool(f.dat[PUSH_BYTE] & PUSH_MASK)
   return None
 
 
@@ -417,7 +424,7 @@ def main():
   next_card_check = 0.0
   previews = 0
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
-  flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
+  pushed: bool | None = None  # HIGH_BEAM_HOLD in the last STALK_STATUS seen (None: none seen yet)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
   mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
@@ -758,23 +765,25 @@ def main():
         next_sync = now + VIDEO_SYNC_EVERY
       if wrote_this_loop:
         next_rec = now + 1.0 / RECORD_FPS
-      # flashing the high beams (pulling the stalk) opens the rear camera full screen, or closes it if it's open
+      # each push of the high-beam stalk forward (HIGH_BEAM_HOLD flips) opens the OBSBOT (or, without one, the rear
+      # camera) full screen, or closes it if it's open
       if sm.updated['can']:
-        flash = stalk_flash(sm['can'])
-        if flash is not None:
-          if flash and not flashing and 'rear' in slots:
+        push = stalk_pushed(sm['can'])
+        if push is not None:
+          if pushed is not None and push != pushed and any(r in slots for r in STALK_VIEW):
             rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
-          flashing = flash
+          pushed = push
       # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
       # with no blinker, the rear camera for a while after a flash
       if view and now >= next_preview and slots:
         blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
         right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
-        rear = not blinker and now < rear_until and 'rear' in slots
-        src = slots['right'] if right else slots['rear'] if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
+        stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
+        rear = not blinker and now < rear_until and stalk_cam is not None
+        src = slots['right'] if right else stalk_cam if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
-          if (rgba := preview_rgba(ensure_dht(src.frame), psize)) is not None:
+          if (rgba := preview_rgba(ensure_dht(src.frame), psize, mirror=src.role != 'front')) is not None:
             previews += 1
             write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
         next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)

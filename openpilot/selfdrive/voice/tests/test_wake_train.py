@@ -138,8 +138,13 @@ def test_a_real_try_that_isnt_a_command_still_asks_again(tmp_path):
   said = []
   s = Voice(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin'), warned_file=tmp_path / 'w',
             reference_cfg=tmp_path / 'r.json')
-  s.hear(["hey", "comma", "the", "the"], 1.0)
+  s.hear(["hey", "comma", "the", "the", "the"], 1.0)
   assert s.caption[0] == "Sorry, say that again?"
+  said.clear()
+  s2 = Voice(FakeParams(), say=said.append, cabin=CabinRecorder(tmp_path / 'cabin2'), warned_file=tmp_path / 'w2',
+             reference_cfg=tmp_path / 'r2.json')
+  assert s2.hear(["hey", "comma", "on", "the"], 1.0) is None  # two stray words: her name alone, no "Sorry"
+  assert said == [[CHIME]] and s2.caption[0] == ""
 
 
 def test_hey_comma_and_a_stray_word_is_just_hey_comma(tmp_path):
@@ -223,3 +228,12 @@ def test_experimental_mode_is_answered_once_openpilot_shows_it(tmp_path):
   s.tick(11.0, dict(car, experimental=True))
   s.tick(13.0, dict(car, experimental=True))  # never changed
   assert s.caption[0] == "Experimental mode didn't switch"
+
+
+
+def test_the_stalk_bit_is_read():
+  from types import SimpleNamespace as NS
+  from openpilot.selfdrive.voice.voiced import stalk_bit
+  frame = lambda b5, addr=884, src=0: NS(address=addr, src=src, dat=bytes([0, 0, 0, 0, 0, b5, 0, 0]))
+  assert stalk_bit([frame(0x80)]) is True and stalk_bit([frame(0x20)]) is False
+  assert stalk_bit([frame(0x80, addr=885)]) is None and stalk_bit([frame(0x80, src=128)]) is None
