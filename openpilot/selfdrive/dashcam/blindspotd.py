@@ -41,8 +41,9 @@ RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera
 # brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
 STEADY_FPS = False
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
-# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 7 HIGH_BEAM_HOLD (stalk pushed forward, high
-# beams on; was byte 5 bit 5 HIGH_BEAM_FLASH, the stalk pulled)
+# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 7 HIGH_BEAM_HOLD. On the 2025 Accord it flips
+# once per push of the stalk forward (a scan: 5 pushes, 5 flips), so every change is one push. (Was byte 5 bit 5
+# HIGH_BEAM_FLASH, the stalk pulled.)
 STALK_STATUS = 884
 PUSH_BYTE, PUSH_MASK = 5, 0x80
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
@@ -252,8 +253,8 @@ def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | N
 
 
 def stalk_pushed(frames) -> bool | None:
-  """The high-beam stalk pushed forward (HIGH_BEAM_HOLD) from the car's stalk message in one `can` packet, or None if
-  it isn't in this one."""
+  """The HIGH_BEAM_HOLD bit (it flips with each push of the stalk forward) from the car's stalk message in one `can`
+  packet, or None if it isn't in this one."""
   for f in frames:
     if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > PUSH_BYTE:
       return bool(f.dat[PUSH_BYTE] & PUSH_MASK)
@@ -420,7 +421,7 @@ def main():
   next_card_check = 0.0
   previews = 0
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
-  pushed = False  # the high-beam stalk pushed forward (last STALK_STATUS seen)
+  pushed: bool | None = None  # HIGH_BEAM_HOLD in the last STALK_STATUS seen (None: none seen yet)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
   mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
@@ -761,15 +762,13 @@ def main():
         next_sync = now + VIDEO_SYNC_EVERY
       if wrote_this_loop:
         next_rec = now + 1.0 / RECORD_FPS
-      # pushing the high-beam stalk forward opens the rear camera full screen (or closes it if it's open); bringing
-      # the stalk back closes it
+      # each push of the high-beam stalk forward (HIGH_BEAM_HOLD flips) opens the rear camera full screen, or closes
+      # it if it's open
       if sm.updated['can']:
         push = stalk_pushed(sm['can'])
         if push is not None:
-          if push and not pushed and 'rear' in slots:
+          if pushed is not None and push != pushed and 'rear' in slots:
             rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
-          elif pushed and not push:
-            rear_until = 0.0
           pushed = push
       # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
       # with no blinker, the rear camera for a while after a flash
