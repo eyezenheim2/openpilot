@@ -228,3 +228,12 @@ def test_experimental_mode_is_answered_once_openpilot_shows_it(tmp_path):
   s.tick(11.0, dict(car, experimental=True))
   s.tick(13.0, dict(car, experimental=True))  # never changed
   assert s.caption[0] == "Experimental mode didn't switch"
+
+
+
+def test_the_stalk_bit_is_read():
+  from types import SimpleNamespace as NS
+  from openpilot.selfdrive.voice.voiced import stalk_bit
+  frame = lambda b5, addr=884, src=0: NS(address=addr, src=src, dat=bytes([0, 0, 0, 0, 0, b5, 0, 0]))
+  assert stalk_bit([frame(0x80)]) is True and stalk_bit([frame(0x20)]) is False
+  assert stalk_bit([frame(0x80, addr=885)]) is None and stalk_bit([frame(0x80, src=128)]) is None

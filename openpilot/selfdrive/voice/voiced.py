@@ -54,7 +54,11 @@ RATIO_MIN_FACTOR, RATIO_MAX_FACTOR, RATIO_ABS_MAX = 0.75, 1.25, 23.33
 UNSURE_CONF = 0.6  # a number heard with less confidence than this is asked back
 JUNK_CONF = 0.5  # a word heard with less confidence than this (noise, her chime's echo squeezed into a word) is dropped
 STRAY_WORDS = 2  # after "hey comma", this many words or fewer that aren't a command are noise: her name alone, no "Sorry"
-WAKE_CONF = 0.75  # the trigger words heard with less confidence than this (talk squeezed into her words) don't call her
+WAKE_CONF = 0.75
+# the high-beam stalk pushed forward calls her too (as "hey comma": the chime, and she listens). Honda STALK_STATUS
+# 0x374 byte 5 bit 7 (HIGH_BEAM_HOLD): on the 2025 Accord it flips once per push, so each change is one push.
+# (The same push opens the rear camera view: selfdrive/dashcam/blindspotd.py.)
+STALK_STATUS, PUSH_BYTE, PUSH_MASK = 884, 5, 0x80  # the trigger words heard with less confidence than this (talk squeezed into her words) don't call her
 CALIB_DELAY_S = 3.0  # s between her answer and the reset (the reset restarts openpilot's driving processes, her too)
 CALIB_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as Settings -> Device
 BOOST_PARAM, BOOST_DEFAULT, BOOST_MAX = "VoiceMicBoost", 3, 8  # x: the USB-C mic turned up for the recognizer only
@@ -1042,6 +1046,15 @@ def known_words(model_dir: Path) -> set[str] | None:
   return None
 
 
+def stalk_bit(frames) -> bool | None:
+  """HIGH_BEAM_HOLD from the car's stalk message in one `can` packet (it flips with each push forward), or None if the
+  message isn't in this packet."""
+  for f in frames:
+    if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > PUSH_BYTE:
+      return bool(f.dat[PUSH_BYTE] & PUSH_MASK)
+  return None
+
+
 def wake_conf(scored: list[tuple[str, float]], wake: tuple[str, ...]) -> float:
   """How sure the recognizer was of the trigger words: the lowest confidence among them where they first come
   together (1.0 if they aren't there, or nothing was scored)."""
@@ -1165,7 +1178,8 @@ def main() -> None:
 
   pm = messaging.PubMaster(['customReservedRawData0'])
   sm = messaging.SubMaster(['rawAudioData', 'carState', 'vehicleParameters', 'selfdriveState', 'selfdriveStateSP',
-                            'deviceState', 'chestnutState', 'peripheralState'], poll='rawAudioData')
+                            'deviceState', 'chestnutState', 'peripheralState', 'can'], poll='rawAudioData')
+  stalk = None  # HIGH_BEAM_HOLD last seen: a change is a push of the stalk forward
   own_cruise = None  # openpilot's own cruise (not the car's stock one): the set speed works only with it
   assistant = Voice(params, say=say)
   trainer, matcher = WakeTrainer(), WakeMatcher()  # your own trigger words: recording them, then hearing them
@@ -1174,6 +1188,11 @@ def main() -> None:
   while True:
     sm.update(100)
     t = time.monotonic()
+    if sm.updated['can'] and (bit := stalk_bit(sm['can'])) is not None:
+      if stalk is not None and bit != stalk and enabled and rec is not None and not trainer.active:
+        assistant.wake_heard(t)  # pushed the stalk: like "hey comma", the chime and she listens for the command
+        cloudlog.event("voice: called by the stalk")
+      stalk = bit
     if t - checked > 2.0:
       checked = t
       enabled = params.get_bool(SETTING)
