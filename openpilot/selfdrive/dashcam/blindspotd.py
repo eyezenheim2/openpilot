@@ -46,6 +46,7 @@ REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, a
 # HIGH_BEAM_FLASH, the stalk pulled.)
 STALK_STATUS = 884
 PUSH_BYTE, PUSH_MASK = 5, 0x80
+STALK_VIEW = ('front', 'rear')  # the camera a push of the stalk shows: the OBSBOT ('front'), or the rear one without it
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
@@ -240,13 +241,15 @@ def preview_size(cam_size: tuple[int, int] | None) -> tuple[int, int]:
   return PREVIEW_SIZE[0], round(PREVIEW_SIZE[0] * cam_size[1] / cam_size[0])
 
 
-def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | None:
-  """Mirrored RGBA preview. JPEG draft mode decodes straight at 1/2 scale, so this is a few ms."""
+def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool = True) -> bytes | None:
+  """RGBA preview, mirrored like a side mirror (`mirror`; not for the forward-facing OBSBOT). JPEG draft mode decodes
+  straight at 1/2 scale, so this is a few ms."""
   from PIL import Image, ImageOps
   try:
     im = Image.open(BytesIO(jpeg))
     im.draft('RGB', size)
-    im = ImageOps.mirror(im.convert('RGB').resize(size)).convert('RGBA')  # mirrored, like looking in the side mirror
+    im = im.convert('RGB').resize(size)
+    im = (ImageOps.mirror(im) if mirror else im).convert('RGBA')  # mirrored, like looking in the side mirror
     return im.tobytes()
   except Exception:
     return None
@@ -762,12 +765,12 @@ def main():
         next_sync = now + VIDEO_SYNC_EVERY
       if wrote_this_loop:
         next_rec = now + 1.0 / RECORD_FPS
-      # each push of the high-beam stalk forward (HIGH_BEAM_HOLD flips) opens the rear camera full screen, or closes
-      # it if it's open
+      # each push of the high-beam stalk forward (HIGH_BEAM_HOLD flips) opens the OBSBOT (or, without one, the rear
+      # camera) full screen, or closes it if it's open
       if sm.updated['can']:
         push = stalk_pushed(sm['can'])
         if push is not None:
-          if pushed is not None and push != pushed and 'rear' in slots:
+          if pushed is not None and push != pushed and any(r in slots for r in STALK_VIEW):
             rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
           pushed = push
       # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
@@ -775,11 +778,12 @@ def main():
       if view and now >= next_preview and slots:
         blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
         right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
-        rear = not blinker and now < rear_until and 'rear' in slots
-        src = slots['right'] if right else slots['rear'] if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
+        stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
+        rear = not blinker and now < rear_until and stalk_cam is not None
+        src = slots['right'] if right else stalk_cam if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
-          if (rgba := preview_rgba(ensure_dht(src.frame), psize)) is not None:
+          if (rgba := preview_rgba(ensure_dht(src.frame), psize, mirror=src.role != 'front')) is not None:
             previews += 1
             write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
         next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
