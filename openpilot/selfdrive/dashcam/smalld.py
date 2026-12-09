@@ -24,12 +24,21 @@ def online(sm) -> bool:
   return bool(sm.seen['deviceState'] and ds.networkType != log.DeviceState.NetworkType.none)
 
 
-def driving(sm) -> bool:
-  """openpilot is on (the car's on): the Google Drive videos wait until after the drive."""
+def driving(sm, params=None) -> bool:
+  """openpilot is on (the car's on): the Google Drive videos wait until after the drive. A home mode (onroad at home,
+  smart camera) is onroad with no car: not a drive, so the videos are made and sent meanwhile (they waited all day)."""
   try:
-    return bool(sm.seen['deviceState'] and sm['deviceState'].started)
+    if not (sm.seen['deviceState'] and sm['deviceState'].started):
+      return False
   except (AttributeError, KeyError):
     return False
+  try:
+    if params is None:
+      from openpilot.common.params import Params
+      params = Params()
+    return not params.get_bool("HomeOnroadActive")
+  except Exception:
+    return True
 
 
 def too_hot(sm) -> bool:
