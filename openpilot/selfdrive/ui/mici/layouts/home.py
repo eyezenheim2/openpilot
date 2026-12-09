@@ -20,6 +20,7 @@ HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
 TITLE_ZONE_H = 170  # the title ("sunnypilot") and the version lines: a long press there pulls the newest code
+WIFI_TAP_PAD = 14  # px around the Wi-Fi icon that still count as tapping it (it's small)
 PULL_HOLD_S = 1.5  # held this long on the title: git pull (elsewhere, 0.5 s still toggles experimental mode)
 
 # wake animation: (start, duration, slide distance) in seconds and px
@@ -161,10 +162,12 @@ class MiciHomeLayout(Widget):
     self._body_icon = IconWidget("icons_mici/body.png", (54, 37))
 
     self._alerts_pill = AlertsPill()
+    self._network_icon = NetworkIcon()  # tapped: straight to the Wi-Fi list
+    self._on_wifi_click: Callable | None = None
 
     self._status_bar_layout = HBoxLayout([
       IconWidget("icons_mici/settings.png", (48, 48), opacity=0.9),
-      NetworkIcon(),
+      self._network_icon,
       self._experimental_icon,
       self._usb_icon,
       self._chestnut_icon,
@@ -264,8 +267,10 @@ class MiciHomeLayout(Widget):
 
   def set_callbacks(self, on_settings: Callable | None = None, on_alerts: Callable | None = None,
                     alert_count_callback: Callable[[], int] | None = None,
-                    alert_icon_callback: Callable[[], rl.Texture | None] | None = None):
+                    alert_icon_callback: Callable[[], rl.Texture | None] | None = None,
+                    on_wifi: Callable | None = None):
     self._on_settings_click = on_settings
+    self._on_wifi_click = on_wifi
     self._on_alerts_click = on_alerts
     self._alert_count_callback = alert_count_callback
     self._alerts_pill.set_alert_count_callback(alert_count_callback, alert_icon_callback)
@@ -276,7 +281,12 @@ class MiciHomeLayout(Widget):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     if not self._did_long_press:  # a long press toggled experimental mode
-      if mouse_pos.x - self.rect.x > self.rect.width - ALERTS_ZONE_WIDTH:
+      net = self._network_icon.rect
+      if self._on_wifi_click and self._network_icon.is_visible and \
+         net.x - WIFI_TAP_PAD <= mouse_pos.x <= net.x + net.width + WIFI_TAP_PAD and \
+         net.y - WIFI_TAP_PAD <= mouse_pos.y <= net.y + net.height + WIFI_TAP_PAD:
+        self._on_wifi_click()  # the Wi-Fi icon: straight to the Wi-Fi list
+      elif mouse_pos.x - self.rect.x > self.rect.width - ALERTS_ZONE_WIDTH:
         if self._on_alerts_click and self._alert_count_callback and self._alert_count_callback() > 0:
           self._on_alerts_click()
       elif self._on_settings_click:
