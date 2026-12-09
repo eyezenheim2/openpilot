@@ -40,10 +40,11 @@ RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera
 # holding 30 fps in the dark (AE priority 0) left these cameras' pictures black, so let the frame rate drop to
 # brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
 STEADY_FPS = False
-REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after flashing the high beams
-# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 5 HIGH_BEAM_FLASH (stalk pulled)
+REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
+# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 7 HIGH_BEAM_HOLD (stalk pushed forward, high
+# beams on; was byte 5 bit 5 HIGH_BEAM_FLASH, the stalk pulled)
 STALK_STATUS = 884
-FLASH_BYTE, FLASH_MASK = 5, 0x20
+PUSH_BYTE, PUSH_MASK = 5, 0x80
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
@@ -250,11 +251,12 @@ def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | N
     return None
 
 
-def stalk_flash(frames) -> bool | None:
-  """The high-beam flash bit from the car's stalk message in one `can` packet, or None if it isn't in this one."""
+def stalk_pushed(frames) -> bool | None:
+  """The high-beam stalk pushed forward (HIGH_BEAM_HOLD) from the car's stalk message in one `can` packet, or None if
+  it isn't in this one."""
   for f in frames:
-    if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > FLASH_BYTE:
-      return bool(f.dat[FLASH_BYTE] & FLASH_MASK)
+    if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > PUSH_BYTE:
+      return bool(f.dat[PUSH_BYTE] & PUSH_MASK)
   return None
 
 
@@ -418,7 +420,7 @@ def main():
   next_card_check = 0.0
   previews = 0
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
-  flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
+  pushed = False  # the high-beam stalk pushed forward (last STALK_STATUS seen)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
   mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
@@ -759,13 +761,16 @@ def main():
         next_sync = now + VIDEO_SYNC_EVERY
       if wrote_this_loop:
         next_rec = now + 1.0 / RECORD_FPS
-      # flashing the high beams (pulling the stalk) opens the rear camera full screen, or closes it if it's open
+      # pushing the high-beam stalk forward opens the rear camera full screen (or closes it if it's open); bringing
+      # the stalk back closes it
       if sm.updated['can']:
-        flash = stalk_flash(sm['can'])
-        if flash is not None:
-          if flash and not flashing and 'rear' in slots:
+        push = stalk_pushed(sm['can'])
+        if push is not None:
+          if push and not pushed and 'rear' in slots:
             rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
-          flashing = flash
+          elif pushed and not push:
+            rear_until = 0.0
+          pushed = push
       # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
       # with no blinker, the rear camera for a while after a flash
       if view and now >= next_preview and slots:

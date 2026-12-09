@@ -229,7 +229,7 @@ class AugmentedRoadView(CameraView):
     self._long_indicator = LongIndicator()
     self._blindspot_indicator = BlindspotIndicator()
     self._right_view = BlindspotIndicator(RIGHT_PREVIEW_PATH)  # the right side camera, while signalling right
-    self._rear_view = BlindspotIndicator(REAR_PREVIEW_PATH)  # the rear camera, after flashing the high beams
+    self._rear_view = BlindspotIndicator(REAR_PREVIEW_PATH)  # the rear camera, after pushing the high-beam stalk
     self._alert_renderer = AlertRenderer()
     self._drive_narrator = DriveNarrator()
     self._pothole_sign = PotholeSign()
@@ -486,7 +486,7 @@ class AugmentedRoadView(CameraView):
     # a right side camera (two or more cameras): full screen while signalling right; shown only while it's fresh
     right = view in (1, 2) and ui_state.sm['carState'].rightBlinker
     self._right_view.render_view(self._content_rect, right, full=True)
-    # the rear camera, for a few seconds after flashing the high beams (the recorder writes it only then)
+    # the rear camera, for a few seconds after pushing the high-beam stalk (the recorder writes it only then)
     cs = ui_state.sm['carState']
     self._rear_view.render_view(self._content_rect, view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker), full=True)
     self._drive_narrator.render(self._content_rect)
