@@ -52,6 +52,8 @@ TIMER_MAX_S = 160 * 60  # the narrator's numbers go to 160
 RATIO_STEP = 0.1
 RATIO_MIN_FACTOR, RATIO_MAX_FACTOR, RATIO_ABS_MAX = 0.75, 1.25, 23.33
 UNSURE_CONF = 0.6  # a number heard with less confidence than this is asked back
+JUNK_CONF = 0.5  # a word heard with less confidence than this (noise, her chime's echo squeezed into a word) is dropped
+STRAY_WORDS = 2  # after "hey comma", this many words or fewer that aren't a command are noise: her name alone, no "Sorry"
 WAKE_CONF = 0.75  # the trigger words heard with less confidence than this (talk squeezed into her words) don't call her
 CALIB_DELAY_S = 3.0  # s between her answer and the reset (the reset restarts openpilot's driving processes, her too)
 CALIB_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")  # as Settings -> Device
@@ -305,9 +307,9 @@ class Voice:
       self.wake_heard(t)  # her name alone: listening for a few seconds
       return None
     cmd = parse(rest)
-    if cmd is None and len(rest) == 1:
-      # one stray word ("hey comma, uh", her chime's echo, a bump): not a try. After her name it's her name alone
-      # (the chime, once, and she listens); while she listens, she keeps listening. Never a "Sorry".
+    if cmd is None and len(rest) <= STRAY_WORDS:
+      # a stray word or two ("hey comma, uh", her chime's echo, road noise): not a try. After her name it's her name
+      # alone (the chime, once, and she listens); while she listens, she keeps listening. Never a "Sorry".
       if called:
         self.wake_heard(t)
       return None
@@ -1259,11 +1261,17 @@ def main() -> None:
         matcher.seg.reset()  # not comparing now: nothing half-heard is kept for later
       if heard and rec is not None and rec.AcceptWaveform(heard):
         res = json.loads(rec.Result())
-        words = [w.get('word', '') for w in res.get('result', [])] or res.get('text', '').split()
+        scored = res.get('result') or []
+        wc = wake_conf([(w.get('word', '') or '', w.get('conf', 1.0)) for w in scored], assistant.wake)
+        if scored:  # the words it's sure enough of (noise squeezed into her words dropped); the trigger words kept
+          res['result'] = [w for w in scored if w.get('word') != '[unk]' and
+                           (w.get('conf', 1.0) >= JUNK_CONF or (w.get('word') or '').lower() in assistant.wake)]
+          words = [w.get('word', '') for w in res['result']]
+        else:  # no per-word scores: the text as it is
+          words = res.get('text', '').split()
         conf = min([w.get('conf', 1.0) for w in res.get('result', []) if any(c.isalpha() for c in w.get('word', ''))]
                    or [1.0])
         if words and words != ['[unk]']:
-          wc = wake_conf([(w.get('word', ''), w.get('conf', 1.0)) for w in res.get('result', [])], assistant.wake)
           cmd = assistant.hear(words, t, conf, wc)
           cloudlog.event("voice: heard", words=" ".join(words), command=cmd.name if cmd else None)
     if t - written > 0.2:
