@@ -7,7 +7,7 @@
   /data/media/0/dashcam; dashcam.py and smalld.py name them, make the LowRes and Upload videos and upload those.
   Oldest videos deleted to stay under the cap (card: 90% full, the comma: 10 GB free). BlindspotCamFormat 1: 2 JPEG
   frames a second into Frames/<Camera>/ instead, for offline detector tests
-- with BlindspotCamView on, writes a mirrored preview (320x240 RGBA) to /dev/shm for the driving screen
+- with BlindspotCamView on, writes a mirrored preview (640x480 RGBA, 640x360 at 16:9) to /dev/shm for the driving screen
 - publishes its state for the screen's camera icon (/dev/shm/blindspot_status.json)
 
 It only reads from the camera and never feeds anything that drives the car.
@@ -47,7 +47,8 @@ FLASH_BYTE, FLASH_MASK = 5, 0x20
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
-PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
+PREVIEW_SIZE = (640, 480)  # sharp filling the driving screen on the blinker (at 16:9: 640x360, exactly half of 720p,
+# so JPEG draft mode decodes it straight, no slower than 320 was; 320 stretched to full screen looked blurry)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
 SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like normal video (10 looked choppy)
 # every camera at 1080p when it offers it, with two or three on the hub too. At 720p, three cameras' detailed daytime
@@ -231,7 +232,7 @@ def open_camera_node(vid: int, pid: int) -> bool:
 
 
 def preview_size(cam_size: tuple[int, int] | None) -> tuple[int, int]:
-  """PREVIEW_SIZE's width, the camera's shape: 320x240 for 480p, 320x180 for 720p (the screen reads the size)."""
+  """PREVIEW_SIZE's width, the camera's shape: 640x480 for 480p, 640x360 for 720p (the screen reads the size)."""
   if not cam_size:
     return PREVIEW_SIZE
   return PREVIEW_SIZE[0], round(PREVIEW_SIZE[0] * cam_size[1] / cam_size[0])

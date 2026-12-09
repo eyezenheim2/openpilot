@@ -11,7 +11,7 @@ Parked: after 2 s in park, blindspotd stops recording and the drive's last minut
 then "Video saved", or "Card safe to pull" once the USB card is unmounted.
 
 Side view: blindspotd writes a small mirrored RGBA frame to /dev/shm (decoded there, so the UI only uploads
-320x240 pixels a few times a second). BlindspotCamView: 0 off, 1 full screen while the left blinker is on,
+640x480 pixels, 640x360 at 16:9, a few times a second). BlindspotCamView: 0 off, 1 full screen while the left blinker is on,
 2 always, small in the lower left. Either way it's drawn under the narrator captions and openpilot's alerts.
 """
 import struct
@@ -201,6 +201,7 @@ class BlindspotIndicator:
               rl.unload_texture(self._tex)
             img = rl.gen_image_color(w, h, rl.BLACK)
             self._tex = rl.load_texture_from_image(img)
+            rl.set_texture_filter(self._tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)  # smooth when scaled, not blocky
             rl.unload_image(img)
             self._tex_size = (w, h)
           rl.update_texture(self._tex, pixels)

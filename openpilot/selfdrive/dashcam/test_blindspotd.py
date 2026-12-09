@@ -78,8 +78,8 @@ def test_cutoff_keeps_the_battery_well_above_the_comma_shutdown():
 
 
 def test_preview_keeps_the_cameras_shape():
-  assert b.preview_size((1920, 1080)) == (320, 180) and b.preview_size((1280, 720)) == (320, 180)
-  assert b.preview_size((640, 480)) == (320, 240)
+  assert b.preview_size((1920, 1080)) == (640, 360) and b.preview_size((1280, 720)) == (640, 360)
+  assert b.preview_size((640, 480)) == (640, 480)
   assert b.preview_size(None) == b.PREVIEW_SIZE
 
 
