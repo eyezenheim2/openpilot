@@ -67,6 +67,8 @@ RELEASE_JERK = 4.0  # m/s3: how fast it may let go
 LEAD_CLEARANCE = 5.0  # m: a lead within stop point + this means the stop is for the lead, not a line
 TSR_SERVICE = 'customReservedRawData1'  # honda_objectd: header (version=2, tsr_code) + tracked objects
 TSR_VERSION, TSR_STOP = 2, 121  # car's Traffic Sign Recognition code for a stop sign
+YOLO_VERSION = 1  # stopsignd.py's message: (version, stop 0/1, score %, box height / 4)
+YOLO_SERVICE = 'customReservedRawData2'  # stopsignd: the USB front camera's stop signs (YOLO), small model only
 SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling stop as a stop sign
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
@@ -136,6 +138,7 @@ class StopLineAssist:
     self.t = 0.0
     self.sign_seen_t = -1e9
     self.tsr_mono = 0
+    self.yolo_mono = 0
     self.ref_watch = ReferenceWatch()
     self.ref = None
     self.model_name = ''
@@ -212,14 +215,22 @@ class StopLineAssist:
     return max(dist, min(comfortable, slow_x - SIGN_SLOW_POINT_GAP))
 
   def _update_sign(self, sm):
-    """Remember when a *fresh* message last reported a stop sign; stale data can't confirm anything."""
-    mono = sm.logMonoTime[TSR_SERVICE] if hasattr(sm, 'logMonoTime') else 0
-    if mono == 0 or mono == self.tsr_mono:
+    """Remember when a *fresh* message last reported a stop sign; stale data can't confirm anything.
+    Either source confirms: the car's own sign recognition, or the USB front camera's YOLO (stopsignd.py)."""
+    if not hasattr(sm, 'logMonoTime'):
       return
-    self.tsr_mono = mono
-    raw = bytes(sm[TSR_SERVICE])
-    if len(raw) >= 2 and raw[0] == TSR_VERSION and raw[1] == TSR_STOP:
-      self.sign_seen_t = self.t
+    mono = sm.logMonoTime[TSR_SERVICE]
+    if mono != 0 and mono != self.tsr_mono:
+      self.tsr_mono = mono
+      raw = bytes(sm[TSR_SERVICE])
+      if len(raw) >= 2 and raw[0] == TSR_VERSION and raw[1] == TSR_STOP:
+        self.sign_seen_t = self.t
+    mono = sm.logMonoTime[YOLO_SERVICE] if YOLO_SERVICE in sm.logMonoTime else 0
+    if mono != 0 and mono != self.yolo_mono:
+      self.yolo_mono = mono
+      raw = bytes(sm[YOLO_SERVICE])
+      if len(raw) >= 2 and raw[0] == YOLO_VERSION and raw[1] == 1:
+        self.sign_seen_t = self.t
 
   def _sign_confirmed(self) -> bool:
     return self.t - self.sign_seen_t < SIGN_MEMORY

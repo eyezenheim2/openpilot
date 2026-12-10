@@ -115,6 +115,11 @@ def blindspot_small(started, params, CP) -> bool:
   # not tied to BlindspotCam: the recorder restarts itself by switching that off for 4 s, which killed this mid-video
   return params.get_bool("BlindspotSmall")
 
+def yolo_stop_sign(started, params, CP) -> bool:
+  # USB front camera stop signs (selfdrive/dashcam/stopsignd.py): only confirms a stop the model already plans.
+  # Idles by itself while the chestnut (big model) is on the port.
+  return started and params.get_bool("YoloStopSign") and params.get_bool("BlindspotCam")
+
 def record_potholes(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("RecordPotholes")
 
@@ -213,6 +218,7 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", and_(only_onroad, not_home)),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", and_(honda_objects, not_home)),
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
+  PythonProcess("stopsignd", "openpilot.selfdrive.dashcam.stopsignd", and_(yolo_stop_sign, not_home)),
   PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
   PythonProcess("sentry_recd", "openpilot.selfdrive.dashcam.sentry_rec", home, enabled=not PC),  # home sentry minutes -> media/0/sentry
   PythonProcess("golived", "openpilot.selfdrive.dashcam.go_live", go_live, enabled=not PC),  # live on YouTube (walking / parked)

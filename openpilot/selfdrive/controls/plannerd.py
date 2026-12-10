@@ -23,14 +23,17 @@ def main():
   cloudlog.info("plannerd got CarParamsSP")
 
   gps_location_service = get_gps_location_service(params)
-  # customReservedRawData1: honda_objectd (Accord 11G only). Only used to confirm a stop sign; never required
-  ignore_services = ["liveMapDataSP", "carStateSP", "selfdriveStateSP", "customReservedRawData1", gps_location_service]
+  # customReservedRawData1: honda_objectd (Accord 11G only), customReservedRawData2: stopsignd (USB front camera YOLO,
+  # YoloStopSign). Only used to confirm a stop sign; never required
+  ignore_services = ["liveMapDataSP", "carStateSP", "selfdriveStateSP", "customReservedRawData1", "customReservedRawData2",
+                     gps_location_service]
 
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP, CP_SP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance', 'longitudinalPlanSP'])
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState', 'vehicleParameters',
-                            'liveMapDataSP', 'carStateSP', 'selfdriveStateSP', 'customReservedRawData1', gps_location_service],
+                            'liveMapDataSP', 'carStateSP', 'selfdriveStateSP', 'customReservedRawData1', 'customReservedRawData2',
+                            gps_location_service],
                            poll='modelV2', ignore_alive=ignore_services, ignore_avg_freq=ignore_services, ignore_valid=ignore_services)
 
   while True:
