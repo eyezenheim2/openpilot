@@ -88,3 +88,22 @@ def test_stop_line_assist_takes_the_front_camera_stop_sign():
   a._update_sign(sm)
   assert a._sign_confirmed()
   assert sla.YOLO_VERSION == s.YOLO_VERSION and sla.YOLO_SERVICE == s.SERVICE
+
+
+def test_with_yolo_on_the_cars_own_stop_signs_are_ignored():
+  from openpilot.selfdrive.controls.lib import stop_line_assist as sla
+
+  class SM(dict):
+    def __init__(self):
+      super().__init__()
+      self.logMonoTime = {sla.TSR_SERVICE: 1, sla.YOLO_SERVICE: 0}
+
+  a = sla.StopLineAssist.__new__(sla.StopLineAssist)
+  a.t, a.sign_seen_t, a.tsr_mono, a.yolo_mono, a.yolo_only = 10.0, -1e9, 0, 0, True
+  sm = SM()
+  sm[sla.TSR_SERVICE] = bytes((sla.TSR_VERSION, sla.TSR_STOP))
+  a._update_sign(sm)
+  assert not a._sign_confirmed()
+  a.yolo_only, a.tsr_mono = False, 0
+  a._update_sign(sm)
+  assert a._sign_confirmed()

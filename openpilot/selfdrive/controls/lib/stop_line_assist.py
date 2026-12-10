@@ -125,6 +125,7 @@ class StopLineAssist:
     self.params = Params()
     self.enabled = self.params.get_bool("StopLineAssist")
     self.sign_enabled = not self.params.get_bool("CaliforniaStop")
+    self.yolo_only = self.params.get_bool("YoloStopSign")  # testing YOLO: the car's own stop signs are ignored
     self.counter = 0
     self.failed = False  # any unexpected error switches the assist off for the drive; planning continues untouched
 
@@ -216,11 +217,12 @@ class StopLineAssist:
 
   def _update_sign(self, sm):
     """Remember when a *fresh* message last reported a stop sign; stale data can't confirm anything.
-    Either source confirms: the car's own sign recognition, or the USB front camera's YOLO (stopsignd.py)."""
+    Either source confirms: the car's own sign recognition, or the USB front camera's YOLO (stopsignd.py).
+    With YoloStopSign on, only YOLO does: the car's camera is left out so it can't mix into the YOLO test."""
     if not hasattr(sm, 'logMonoTime'):
       return
     mono = sm.logMonoTime[TSR_SERVICE]
-    if mono != 0 and mono != self.tsr_mono:
+    if not getattr(self, 'yolo_only', False) and mono != 0 and mono != self.tsr_mono:
       self.tsr_mono = mono
       raw = bytes(sm[TSR_SERVICE])
       if len(raw) >= 2 and raw[0] == TSR_VERSION and raw[1] == TSR_STOP:
@@ -303,6 +305,7 @@ class StopLineAssist:
     if self.counter % 50 == 0:
       self.enabled = self.params.get_bool("StopLineAssist")
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
+      self.yolo_only = self.params.get_bool("YoloStopSign")
       try:
         self._update_reference(sm)
       except Exception:
