@@ -120,6 +120,10 @@ def yolo_stop_sign(started, params, CP) -> bool:
   # Idles by itself while the chestnut (big model) is on the port.
   return started and params.get_bool("YoloStopSign")
 
+def passenger_car_warning(started, params, CP) -> bool:
+  # a car camping in the passenger-side blind spot, from the driver camera (selfdrive/dashcam/passengerd.py): warns only
+  return started and params.get_bool("PassengerCarWarning")
+
 def record_potholes(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("RecordPotholes")
 
@@ -219,6 +223,7 @@ procs = [
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", and_(honda_objects, not_home)),
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
   PythonProcess("stopsignd", "openpilot.selfdrive.dashcam.stopsignd", and_(yolo_stop_sign, not_home)),
+  PythonProcess("passengerd", "openpilot.selfdrive.dashcam.passengerd", and_(passenger_car_warning, not_home)),
   PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
   PythonProcess("sentry_recd", "openpilot.selfdrive.dashcam.sentry_rec", home, enabled=not PC),  # home sentry minutes -> media/0/sentry
   PythonProcess("golived", "openpilot.selfdrive.dashcam.go_live", go_live, enabled=not PC),  # live on YouTube (walking / parked)

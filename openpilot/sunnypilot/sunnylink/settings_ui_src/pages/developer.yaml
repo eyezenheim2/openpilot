@@ -163,6 +163,10 @@ sections:
     description: 'Experiment, small model only: the narrow road camera spots stop signs (YOLO) for the full stop, for cars
       whose camera only reads speed signs. Off while the chestnut is on the port. While on, the car''s own stop signs are ignored.
       Needs onnxruntime and the model, once: python -m openpilot.selfdrive.dashcam.stopsignd setup.'
+  - key: PassengerCarWarning
+    widget: toggle
+    title: Car On Your Right
+    description: 'Daytime, small model only: the driver camera watches the passenger windows (YOLO). A car that stays close on your right for 5 s at 25 mph or more gets "Car on your right." once. Warns only. Not the driver's side; rests at night and while the chestnut is on.'
   - key: RecordPotholes
     widget: toggle
     title: Pothole Map

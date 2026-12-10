@@ -38,7 +38,7 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
                                                                SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S,
-                                                               FingerprintSpeech, chime_for_missing,
+                                                               FingerprintSpeech, chime_for_missing, CAR_ON_RIGHT, CAR_ON_RIGHT_CAPTION,
                                                                GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -50,6 +50,7 @@ from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher
 from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, part_path
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
+from openpilot.selfdrive.dashcam import passengerd
 
 NARRATION_PARAM = "DriveNarration"
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
@@ -67,6 +68,7 @@ LANE_NUDGE_MIN_MPH = 45.0  # without the map (no GPS fix): the nudge line only a
 FREEWAY_LIMIT_MPH = 50.0  # with the map: a road with a speed limit this high or more counts as a freeway
 FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)  # or by its name
 POTHOLE_CAPTION_S = 4.0  # s the "Pothole · Ahead" caption stays up
+CAR_ON_RIGHT_CAPTION_S = 4.0  # s the "Car on your right · Blind spot" caption stays up
 POTHOLE_MAX_WAIT_S = 1.0  # s a pothole warning waits for the line playing to finish, then cuts in (it's 5-7 s away)
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
 LIVE_QUIET_S = 3.0  # s since the last line before a live announcement may be said
@@ -81,7 +83,7 @@ WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255),
                                                 (255, 150, 30), (255, 90, 70), (60, 220, 200))
 TIME_ACCENT = (200, 210, 225)
 POTHOLE_ACCENT = (255, 205, 0)  # the pothole sign's road-sign yellow (not openpilot's orange/red alert colors)
-ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE)
+ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE, CAR_ON_RIGHT_CAPTION[0])
 ACCENT = {
   Msg.PLANTED: TEAL, Msg.LANES_FADED: AMBER, Msg.WAITING: WHITE, Msg.PULLING_AWAY: GREEN, Msg.GOING: GREEN,
   Msg.SIGN_GO: GREEN, Msg.GREEN_LIGHT: GREEN, Msg.ROAD_CLEAR: GREEN, Msg.SET_SPEED_UP: GREEN, Msg.SET_SPEED_DOWN: BLUE,
@@ -488,6 +490,7 @@ class DriveNarrator(Widget):
     self._lane_nudge = LaneNudgePrompt()
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
     self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
+    self._camper_said: str | None = None  # id of the last passenger-side car warning handled (passengerd)
     self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
@@ -763,6 +766,22 @@ class DriveNarrator(Widget):
     self._time_caption, self._time_caption_until = caption, now + max(POTHOLE_CAPTION_S, w['show'])
     cloudlog.info(f"narrator: {w['kind']} ahead, {w['count']} spot(s) from {w['dist']:.0f} m")
 
+  def _update_camper(self, now: float) -> None:
+    """A car has been camping in the passenger-side blind spot (passengerd's note): "Car on your right." once, with
+    a caption. Said with drive narration off too (it's a warning, like the pothole one); not while a tap has the voice muted.
+    A chime until make_clips.py has made the clip on the comma."""
+    if not ui_state.started:
+      return
+    w = passengerd.read_warning(time.monotonic())
+    if w is None or w['id'] == self._camper_said:
+      return
+    self._camper_said = w['id']
+    self._saying_curve = False
+    if self._voice:
+      self._say(chime_for_missing([CAR_ON_RIGHT], lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()))
+    self._time_caption, self._time_caption_until = CAR_ON_RIGHT_CAPTION, now + CAR_ON_RIGHT_CAPTION_S
+    cloudlog.info(f"narrator: {w['kind']} camping on the right")
+
   @staticmethod
   def _experimental() -> bool:
     sm = ui_state.sm
@@ -982,6 +1001,7 @@ class DriveNarrator(Widget):
     self._update_fingerprint(now)
     self._update_park(now)
     self._update_pothole(now)
+    self._update_camper(now)
 
     sm = ui_state.sm
     if not self._enabled or not ui_state.started or sm.recv_frame['carControl'] < ui_state.started_frame:

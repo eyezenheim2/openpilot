@@ -219,7 +219,10 @@ CAMERAS_BACK = "Cameras back."
 # change; its new firmware is learned instead of dashcam mode. Made on the comma by voice/make_clips.py (ON_DEVICE_CLIPS)
 FINGERPRINT_UPDATING = "Updating fingerprint."
 CAR_RECOGNIZED = "Car recognized."
-ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED]
+# a car camping in the passenger-side blind spot (selfdrive/dashcam/passengerd.py, from the driver camera)
+CAR_ON_RIGHT = "Car on your right."
+CAR_ON_RIGHT_CAPTION = ("Car on your right", "Blind spot")
+ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT]
 FINGERPRINT_CAPTION_S = 8.0  # s the "Car recognized · Honda Accord" caption stays up (the popup covers the first ~4 s)
 
 
