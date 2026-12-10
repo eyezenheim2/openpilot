@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
-"""Stop signs seen by the external USB front camera (YOLO), to confirm stop-line assist's stop-sign stops on a car
+"""Stop signs seen by the comma's narrow road camera (YOLO), to confirm stop-line assist's stop-sign stops on a car
 whose own Traffic Sign Recognition doesn't report stop signs (only speed limits).
 
-Experiment, branch front_camera_yolo. Only with the small model: the comma's one USB-C port has the front camera on
-it instead of the chestnut, so while a chestnut is loading or running this checks nothing and sends nothing.
+Experiment, branch front_camera_yolo. Only with the small model: while a chestnut is loading or running this checks
+nothing and sends nothing.
 
-- the recorder (blindspotd) drops the front camera's newest JPEG into /dev/shm (FRAME_PATH) a few times a second
-  while YoloStopSign is on: the front camera (cameras set front <port>), or the only camera plugged in
-- this runs YOLOX-Nano (the pedestrian detector's model, pedestrians.py: COCO, class 11 is a stop sign) on it with
-  onnxruntime, CHECK_HZ times a second on two CPU threads
+- reads the narrow road camera's newest frame over VisionIPC (shared: the driving model loses nothing), shrunk to
+  DECODE_SIZE, and runs YOLOX-Nano on it (the pedestrian detector's model, pedestrians.py: COCO, class 11 is a stop
+  sign) with onnxruntime, CHECK_HZ times a second on two CPU threads. The narrow lens makes signs look bigger, so
+  they're seen further out than on the wide camera; a sign close by off to the side can leave its view, but by then
+  it was already seen (stop_line_assist remembers it for SIGN_MEMORY s)
 - each checked frame is one message on customReservedRawData2: bytes (YOLO_VERSION, stop 0/1, score %, box height px / 4)
-- stop_line_assist.py takes a stop there like the car's own sign recognition: it only *confirms* a rolling stop the
-  driving model already plans (slowing below ~2.6 m/s within 35 m). It never starts a stop by itself, only adds
-  braking, and gas or disengaging cancels it as before.
+- stop_line_assist.py takes a stop there like the car's own sign recognition (and with YoloStopSign on, only from
+  here): it only *confirms* a rolling stop the driving model already plans (slowing below ~2.6 m/s within 35 m).
+  It never starts a stop by itself, only adds braking, and gas or disengaging cancels it as before.
 
 A stop sign counts when it's at least MIN_SCORE sure and big enough to be close (MIN_BOX_FRAC of the picture's
-height: ~18 px at 720p, roughly 35-40 m away), seen in HITS_NEEDED of the last frames checked within HIT_WINDOW s.
+height), seen in HITS_NEEDED of the frames checked within HIT_WINDOW s.
 
 On the comma, once (the same model as the pedestrian test):
   pip install onnxruntime
   python -m openpilot.selfdrive.dashcam.stopsignd setup
-Test on a recorded front video at home:
-  python -m openpilot.selfdrive.dashcam.stopsignd scan /data/media/0/dashcam_card/HD/Front/<minute>_front.mp4
+Test on a recorded drive's narrow camera video at home (fcamera.hevc in a route's segment folder):
+  python -m openpilot.selfdrive.dashcam.stopsignd scan /data/media/0/realdata/<segment>/fcamera.hevc
 Live: /dev/shm/stopsign_status.json has the mode, ms a frame and the last stop sign.
 """
 import argparse
-import io
 import json
 import os
 import sys
@@ -37,7 +37,6 @@ import numpy as np
 from openpilot.selfdrive.dashcam import pedestrians
 
 PARAM = "YoloStopSign"
-FRAME_PATH = Path('/dev/shm/stopsign_front.jpg')  # written by blindspotd
 STATUS_PATH = Path('/dev/shm/stopsign_status.json')
 SERVICE = 'customReservedRawData2'
 YOLO_VERSION = 1
@@ -46,8 +45,7 @@ MIN_SCORE = 0.45
 MIN_BOX_FRAC = 0.025  # box height / picture height: close enough to be the sign we're stopping for
 HITS_NEEDED, HIT_WINDOW = 2, 1.2  # stop signs in this many checked frames within this many seconds
 CHECK_HZ = 4.0
-FRAME_MAX_AGE = 1.0  # s: an older frame (camera unplugged, recorder off) isn't checked
-DECODE_SIZE = (640, 360)  # JPEGs are decoded at reduced size (DCT scaling, cheap); YOLO's input is 416 anyway
+DECODE_SIZE = (640, 400)  # the camera's frame shrunk to fit this (YOLO's input is 416 anyway)
 PARAMS_EVERY = 2.0
 THREADS = 2
 
@@ -116,22 +114,26 @@ class StopSignDetector:
     return find_stop_signs(out, r, rgb.shape[0])
 
 
-def decode_jpeg(jpeg: bytes, size: tuple[int, int] = DECODE_SIZE) -> np.ndarray:
-  from PIL import Image
-  img = Image.open(io.BytesIO(jpeg))
-  img.draft('RGB', size)
-  return np.asarray(img.convert('RGB'))
+def yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+  """Video-range BT.601 YUV 4:2:0 planes (U, V at half size) -> RGB uint8."""
+  yf = (y.astype(np.float32) - 16.0) * 1.164
+  uf = np.repeat(np.repeat(u.astype(np.float32) - 128.0, 2, 0), 2, 1)[:y.shape[0], :y.shape[1]]
+  vf = np.repeat(np.repeat(v.astype(np.float32) - 128.0, 2, 0), 2, 1)[:y.shape[0], :y.shape[1]]
+  rgb = np.stack((yf + 1.596 * vf, yf - 0.392 * uf - 0.813 * vf, yf + 2.017 * uf), -1)
+  return np.clip(rgb, 0, 255).astype(np.uint8)
 
 
-def read_frame(path: Path, last_mtime: int, now_wall: float) -> tuple[bytes | None, int]:
-  """The front camera's newest JPEG if it's new and fresh, else None."""
-  try:
-    st = path.stat()
-    if st.st_mtime_ns == last_mtime or now_wall - st.st_mtime_ns / 1e9 > FRAME_MAX_AGE:
-      return None, last_mtime
-    return path.read_bytes(), st.st_mtime_ns
-  except OSError:
-    return None, last_mtime
+class FrameShrinker:
+  """A VisionBuf (NV12) -> a small RGB picture fitting DECODE_SIZE."""
+  def __init__(self, size: tuple[int, int] = DECODE_SIZE):
+    self.size, self.shrinker = size, None
+
+  def __call__(self, buf) -> np.ndarray:
+    from openpilot.selfdrive.dashcam import sentry_grid
+    key = (buf.width, buf.height, buf.stride, buf.uv_offset)
+    if self.shrinker is None or self.shrinker.key != key:
+      self.shrinker = sentry_grid.Shrinker(*key, *self.size)
+    return yuv_to_rgb(*self.shrinker(buf.data))
 
 
 def write_status(status: dict, path: Path = STATUS_PATH) -> None:
@@ -144,7 +146,9 @@ def write_status(status: dict, path: Path = STATUS_PATH) -> None:
 
 
 def main() -> None:
+  from msgq.visionipc import VisionIpcClient
   from openpilot.cereal import messaging
+  from openpilot.cereal.visionipc import VisionStreamType
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
   from openpilot.common.realtime import set_core_affinity
@@ -157,11 +161,13 @@ def main() -> None:
   except Exception:
     pass
 
+  cam = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)  # conflate: the newest frame only
+  shrink = FrameShrinker()
   det = None
   next_try = 0.0
   mode = 'starting'
   confirm = Confirm()
-  last_mtime, next_params, small = 0, 0.0, False
+  last_frame_id, next_params, small = -1, 0.0, False
   ms_avg, last_stop = None, None
   cloudlog.info("stopsignd: started")
   while True:
@@ -180,15 +186,18 @@ def main() -> None:
           mode = f'no detector: {e!r}'[:200]
           cloudlog.warning(f"stopsignd: {mode}")
           next_try = now + 60.0
+    elif not cam.is_connected() and not cam.connect(False):
+      mode = 'waiting for the narrow road camera'
     else:
-      jpeg, last_mtime = read_frame(FRAME_PATH, last_mtime, time.time())  # noqa: TID251
-      if jpeg is None:
-        mode = 'waiting for the front camera'
+      buf = cam.recv(timeout_ms=100)
+      if buf is None or cam.frame_id == last_frame_id:
+        mode = 'waiting for the narrow road camera'
       else:
+        last_frame_id = cam.frame_id
         mode = 'checking'
         try:
           t0 = time.monotonic()
-          found = det.detect(decode_jpeg(jpeg))
+          found = det.detect(shrink(buf))
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
@@ -203,33 +212,38 @@ def main() -> None:
     time.sleep(max(0.0, 1.0 / CHECK_HZ - (time.monotonic() - now)))
 
 
+def _fit_rgb(rgb: np.ndarray, size: tuple[int, int] = DECODE_SIZE) -> np.ndarray:
+  from PIL import Image
+  h, w = rgb.shape[:2]
+  r = min(size[0] / w, size[1] / h)
+  return np.asarray(Image.fromarray(rgb).resize((max(2, int(w * r)), max(2, int(h * r))), Image.BILINEAR))
+
+
 def scan(video: Path, every: float = 0.25, model: Path = pedestrians.MODEL_PATH) -> list:
-  """Stop signs in a recorded front-camera video: prints each, saves a picture with the box (stopsigns/ next to it)."""
-  from openpilot.selfdrive.dashcam.avi import read_avi
+  """Stop signs in a recorded video (a route's fcamera.hevc: the narrow camera): prints each, saves a picture with
+  the box (stopsigns/ next to it)."""
+  from openpilot.selfdrive.dashcam import small
   det = StopSignDetector(model)
-  if video.suffix == '.mp4':
-    from openpilot.selfdrive.dashcam import small
-    c = small._av().open(str(video))
-    st = c.streams.video[0]
-    fps = float(st.average_rate or 30)
-    frames = (bytes(pk) for pk in c.demux(st) if pk.size)
-  else:
-    (_, _, fps), frames = read_avi(video)
+  c = small._av().open(str(video))
+  st = c.streams.video[0]
+  fps = float(st.average_rate or 20)
+  if video.suffix == '.hevc':
+    fps = 20.0  # the comma's road cameras: 20 fps (a raw stream carries no rate)
   step = max(1, round(fps * every))
   out_dir = video.parent / 'stopsigns'
   out_dir.mkdir(parents=True, exist_ok=True)
   confirm, hits, times = Confirm(), [], []
-  for n, jpeg in enumerate(frames):
+  for n, frame in enumerate(c.decode(st)):
     if n % step:
       continue
-    rgb = decode_jpeg(jpeg)
+    rgb = _fit_rgb(frame.to_ndarray(format='rgb24'))
     t0 = time.monotonic()
     found = det.detect(rgb)
     times.append(time.monotonic() - t0)
     t = n / fps
     if confirm.update(bool(found), t):
       hits.append((t, found))
-      pedestrians.draw(rgb, [('stop sign', s, b) for s, b in found], out_dir / f"{video.stem}_{int(t // 60):02d}m{t % 60:04.1f}s.jpg")
+      pedestrians.draw(rgb, [('stop sign', sc, b) for sc, b in found], out_dir / f"{video.stem}_{int(t // 60):02d}m{t % 60:04.1f}s.jpg")
       print(f"{int(t // 60):02d}:{t % 60:04.1f}  stop sign {found[0][0]:.2f}, {found[0][1][3] - found[0][1][1]} px tall")
   if times:
     print(f"{len(hits)} stop sign moments; {1000 * sum(times) / len(times):.0f} ms a frame ({len(times)} checked); pictures in {out_dir}")
@@ -240,7 +254,7 @@ def cli(argv=None) -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   sub = ap.add_subparsers(dest='cmd')
   sub.add_parser('setup', help="download the model (shared with the pedestrian test)")
-  sc = sub.add_parser('scan', help="find stop signs in a recorded front-camera video")
+  sc = sub.add_parser('scan', help="find stop signs in a recorded video (a route\'s fcamera.hevc)")
   sc.add_argument('video', type=Path)
   sc.add_argument('--every', type=float, default=0.25, help="seconds between checked frames")
   args = ap.parse_args(argv)

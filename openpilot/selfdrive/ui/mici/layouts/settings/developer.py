@@ -176,7 +176,7 @@ class DeveloperLayoutMici(NavScroller):
                                              description="On: the model's rolling stop at stop signs. Off (default): a full stop " +
                                                          "a few metres before the line when the car's camera recognises the sign.")
     self._yolo_stop_toggle = BigParamControl("yolo stop signs", "YoloStopSign",
-                                             description="Experiment, small model only: the USB front camera spots stop signs " +
+                                             description="Experiment, small model only: the narrow road camera spots stop signs " +
                                                          "(YOLO) for the full stop, for cars whose camera only reads speed signs. " +
                                                          "Off while the chestnut is on the port. While on, the car's own stop signs are ignored.")
     self._potholes_toggle = BigParamControl("pothole map", "RecordPotholes",

@@ -1,6 +1,3 @@
-import time
-from pathlib import Path
-
 import numpy as np
 
 from openpilot.selfdrive.dashcam import stopsignd as s
@@ -43,15 +40,23 @@ def test_confirm_needs_two_hits_close_together():
   assert not c.update(True, 5.0)  # the old hits expired
 
 
-def test_read_frame_only_new_and_fresh(tmp_path: Path):
-  f = tmp_path / 'f.jpg'
-  f.write_bytes(b'jpeg')
-  now = time.time()  # noqa: TID251
-  jpeg, m = s.read_frame(f, 0, now)
-  assert jpeg == b'jpeg'
-  assert s.read_frame(f, m, now)[0] is None  # same frame
-  assert s.read_frame(f, 0, now + 5)[0] is None  # stale
-  assert s.read_frame(tmp_path / 'none.jpg', 0, now)[0] is None
+def test_yuv_to_rgb_greys_and_red():
+  y = np.full((4, 4), 126, np.uint8)
+  grey = s.yuv_to_rgb(y, np.full((2, 2), 128, np.uint8), np.full((2, 2), 128, np.uint8))
+  assert grey.shape == (4, 4, 3) and np.all(np.abs(grey.astype(int) - 128) <= 1)
+  red = s.yuv_to_rgb(np.full((4, 4), 81, np.uint8), np.full((2, 2), 90, np.uint8), np.full((2, 2), 240, np.uint8))
+  r, g, b = (int(v) for v in red[0, 0])
+  assert r > 230 and g < 20 and b < 20
+
+
+def test_frame_shrinker_reads_nv12():
+  class Buf:
+    width, height, stride = 1928, 1208, 2048
+    uv_offset = stride * height
+    data = np.concatenate((np.full(stride * height, 126, np.uint8), np.full(stride * height // 2, 128, np.uint8))).tobytes()
+  rgb = s.FrameShrinker()(Buf())
+  assert rgb.shape[1] <= 640 and rgb.shape[0] <= 400 and max(rgb.shape[:2]) >= 398
+  assert np.all(np.abs(rgb.astype(int) - 128) <= 1)
 
 
 class _Params:

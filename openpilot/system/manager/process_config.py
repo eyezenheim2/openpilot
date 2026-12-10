@@ -116,9 +116,9 @@ def blindspot_small(started, params, CP) -> bool:
   return params.get_bool("BlindspotSmall")
 
 def yolo_stop_sign(started, params, CP) -> bool:
-  # USB front camera stop signs (selfdrive/dashcam/stopsignd.py): only confirms a stop the model already plans.
+  # narrow road camera stop signs (selfdrive/dashcam/stopsignd.py): only confirms a stop the model already plans.
   # Idles by itself while the chestnut (big model) is on the port.
-  return started and params.get_bool("YoloStopSign") and params.get_bool("BlindspotCam")
+  return started and params.get_bool("YoloStopSign")
 
 def record_potholes(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("RecordPotholes")

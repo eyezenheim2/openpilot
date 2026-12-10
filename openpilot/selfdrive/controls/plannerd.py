@@ -23,7 +23,7 @@ def main():
   cloudlog.info("plannerd got CarParamsSP")
 
   gps_location_service = get_gps_location_service(params)
-  # customReservedRawData1: honda_objectd (Accord 11G only), customReservedRawData2: stopsignd (USB front camera YOLO,
+  # customReservedRawData1: honda_objectd (Accord 11G only), customReservedRawData2: stopsignd (narrow road camera YOLO,
   # YoloStopSign). Only used to confirm a stop sign; never required
   ignore_services = ["liveMapDataSP", "carStateSP", "selfdriveStateSP", "customReservedRawData1", "customReservedRawData2",
                      gps_location_service]

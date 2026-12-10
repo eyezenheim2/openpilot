@@ -68,7 +68,7 @@ LEAD_CLEARANCE = 5.0  # m: a lead within stop point + this means the stop is for
 TSR_SERVICE = 'customReservedRawData1'  # honda_objectd: header (version=2, tsr_code) + tracked objects
 TSR_VERSION, TSR_STOP = 2, 121  # car's Traffic Sign Recognition code for a stop sign
 YOLO_VERSION = 1  # stopsignd.py's message: (version, stop 0/1, score %, box height / 4)
-YOLO_SERVICE = 'customReservedRawData2'  # stopsignd: the USB front camera's stop signs (YOLO), small model only
+YOLO_SERVICE = 'customReservedRawData2'  # stopsignd: the narrow road camera's stop signs (YOLO), small model only
 SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling stop as a stop sign
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
@@ -217,8 +217,8 @@ class StopLineAssist:
 
   def _update_sign(self, sm):
     """Remember when a *fresh* message last reported a stop sign; stale data can't confirm anything.
-    Either source confirms: the car's own sign recognition, or the USB front camera's YOLO (stopsignd.py).
-    With YoloStopSign on, only YOLO does: the car's camera is left out so it can't mix into the YOLO test."""
+    Either source confirms: the car's own sign recognition, or the narrow road camera's YOLO (stopsignd.py).
+    With YoloStopSign on, only YOLO does: the car's own camera is left out so it can't mix into the YOLO test."""
     if not hasattr(sm, 'logMonoTime'):
       return
     mono = sm.logMonoTime[TSR_SERVICE]
