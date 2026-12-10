@@ -5,7 +5,10 @@ whose own Traffic Sign Recognition doesn't report stop signs (only speed limits)
 Experiment, branch front_camera_yolo. Only with the small model: while a chestnut is loading or running this checks
 nothing and sends nothing.
 
-- reads the narrow and wide road cameras, taking turns (Turns: one frame a check, so no more work than one camera);
+- an external USB front camera, when one is plugged in and recording (blindspotd drops its newest JPEG in FRAME_PATH
+  a few times a second while YoloStopSign is on), is used *instead of* the comma's road cameras: they aren't checked
+  while its frames keep coming, and are again within FRAME_MAX_AGE s of it stopping (unplugged, recorder off)
+- otherwise reads the narrow and wide road cameras, taking turns (Turns: one frame a check, so no more work than one camera);
   once either sees a stop sign it stays on that camera until the sign is confirmed (or HIT_WINDOW passes), then
   goes back to taking turns. Without a wide camera it checks the narrow one only
 - reads each camera's newest frame over VisionIPC (shared: the driving model loses nothing), shrunk to
@@ -42,6 +45,7 @@ from openpilot.selfdrive.dashcam import pedestrians
 
 PARAM = "YoloStopSign"
 STATUS_PATH = Path('/dev/shm/stopsign_status.json')
+FRAME_PATH = Path('/dev/shm/stopsign_front.jpg')  # the USB front camera's newest frame, written by blindspotd
 SERVICE = 'customReservedRawData2'
 YOLO_VERSION = 1
 STOP_CLASS = 11  # COCO 'stop sign'
@@ -52,6 +56,7 @@ HITS_NEEDED, HIT_WINDOW = 2, 2.5  # stop signs in this many checked frames withi
 CAMS = ('narrow', 'wide')
 SEEN_KEEP = 10  # the status file keeps this many recent sightings, confirmed or not
 CHECK_HZ = 4.0
+FRAME_MAX_AGE = 1.0  # s: an older USB frame (camera unplugged, recorder off) isn't used: back to the road cameras
 DECODE_SIZE = (640, 400)  # the camera's frame shrunk to fit this (YOLO's input is 416 anyway)
 PARAMS_EVERY = 2.0
 THREADS = 2
@@ -157,6 +162,31 @@ def yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
   return np.clip(rgb, 0, 255).astype(np.uint8)
 
 
+def decode_jpeg(jpeg: bytes, size: tuple[int, int] = DECODE_SIZE) -> np.ndarray:
+  """A USB camera's JPEG, decoded at reduced size (DCT scaling, cheap)."""
+  import io
+  from PIL import Image
+  img = Image.open(io.BytesIO(jpeg))
+  img.draft('RGB', size)
+  return np.asarray(img.convert('RGB'))
+
+
+def read_frame(path: Path, last_mtime: int, now_wall: float, max_age: float = FRAME_MAX_AGE) -> tuple[bytes | None, int, bool]:
+  """The USB front camera: (its newest JPEG if new, else None; its mtime; whether it's live, i.e. a frame within
+  max_age s). Live means the road cameras are skipped even on a check with no new USB frame."""
+  try:
+    st = path.stat()
+  except OSError:
+    return None, last_mtime, False
+  live = now_wall - st.st_mtime_ns / 1e9 <= max_age
+  if not live or st.st_mtime_ns == last_mtime:
+    return None, last_mtime, live
+  try:
+    return path.read_bytes(), st.st_mtime_ns, True
+  except OSError:
+    return None, last_mtime, live
+
+
 class FrameShrinker:
   """A VisionBuf (NV12) -> a small RGB picture fitting DECODE_SIZE."""
   def __init__(self, size: tuple[int, int] = DECODE_SIZE):
@@ -200,6 +230,7 @@ def main() -> None:
   shrink = {c: FrameShrinker() for c in streams}
   last_frame_id = dict.fromkeys(streams, -1)
   turns = Turns()
+  usb_mtime = 0
   det = None
   next_try = 0.0
   mode = 'starting'
@@ -225,21 +256,34 @@ def main() -> None:
           cloudlog.warning(f"stopsignd: {mode}")
           next_try = now + 60.0
     else:
-      available = [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
-      cam = turns.pick(now, available)
-      buf = clients[cam].recv(timeout_ms=100) if cam else None
-      if cam is None or buf is None or clients[cam].frame_id == last_frame_id[cam]:
-        mode = 'waiting for the road cameras'
+      jpeg, usb_mtime, usb_live = read_frame(FRAME_PATH, usb_mtime, time.time())  # noqa: TID251
+      rgb, cam = None, None
+      if usb_live:  # the USB front camera is plugged in: it alone, the road cameras are skipped
+        available = ['usb']
+        if jpeg is not None:
+          try:
+            rgb, cam = decode_jpeg(jpeg), 'usb'
+          except Exception:
+            pass  # a frame caught mid-write: the next one
       else:
-        last_frame_id[cam] = clients[cam].frame_id
+        available = [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
+        cam = turns.pick(now, available)
+        buf = clients[cam].recv(timeout_ms=100) if cam else None
+        if cam is not None and buf is not None and clients[cam].frame_id != last_frame_id[cam]:
+          last_frame_id[cam] = clients[cam].frame_id
+          rgb = shrink[cam](buf)
+      if rgb is None:
+        mode = 'waiting for the usb front camera' if usb_live else 'waiting for the road cameras'
+      else:
         mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found = det.detect(shrink[cam](buf))
+          found = det.detect(rgb)
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
-          turns.result(cam, bool(found), stop, now)
+          if cam != 'usb':
+            turns.result(cam, bool(found), stop, now)
           msg = messaging.new_message(SERVICE)
           setattr(msg, SERVICE, payload(found if stop else []))
           pm.send(SERVICE, msg)

@@ -162,3 +162,18 @@ def test_turns_without_a_wide_camera():
   t = s.Turns()
   assert [t.pick(0.0, ['narrow']) for _ in range(3)] == ['narrow'] * 3
   assert t.pick(0.0, []) is None
+
+
+def test_usb_front_camera_is_live_while_its_frames_keep_coming(tmp_path):
+  import os
+  f = tmp_path / 'front.jpg'
+  jpeg, mtime, live = s.read_frame(f, 0, 1000.0)
+  assert jpeg is None and not live  # nothing plugged in: the road cameras
+  f.write_bytes(b'jpeg')
+  os.utime(f, ns=(1000 * 10**9, 1000 * 10**9))
+  jpeg, mtime, live = s.read_frame(f, 0, 1000.2)
+  assert jpeg == b'jpeg' and live
+  jpeg, mtime, live = s.read_frame(f, mtime, 1000.5)
+  assert jpeg is None and live  # no new frame yet, but still plugged in: the road cameras stay skipped
+  jpeg, _, live = s.read_frame(f, mtime, 1000.0 + s.FRAME_MAX_AGE + 0.5)
+  assert jpeg is None and not live  # unplugged / recorder off: back to the road cameras

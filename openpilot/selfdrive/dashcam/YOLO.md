@@ -40,6 +40,10 @@ sudo reboot
 - **Whoever sees a sign first keeps looking**: that camera is checked again until the sign is confirmed, or until
   2.5 s pass, then the two go back to taking turns.
 - Without a wide camera it checks the narrow one only.
+- **A USB front camera takes over.** When an external front camera is plugged in and the blind-spot camera recorder is
+  running, it alone is checked and the comma's narrow and wide cameras are skipped. Its frames come from the recorder
+  (blindspotd, 5 a second, the camera set as front or the only one plugged in). Unplug it, or turn the recorder off,
+  and within a second it goes back to the narrow and wide taking turns.
 
 ## Timing (changed after the first test drive)
 
@@ -59,8 +63,8 @@ During or right after a drive (the file is in memory, so it's gone after a reboo
 cat /dev/shm/stopsign_status.json
 ```
 
-- `mode`: `checking narrow + wide` when running; `chestnut (big model): off`, `waiting for the road cameras` or
-  `no detector: …` (setup not done) otherwise
+- `mode`: `checking narrow + wide` when running, `checking usb` with a USB front camera; `chestnut (big model): off`, `waiting for the road cameras`,
+  `waiting for the usb front camera` or `no detector: …` (setup not done) otherwise
 - `ms`: how long a check takes
 - `last_stop`: the last confirmed stop sign (time, camera, score, box)
 - `seen`: the last 10 sightings, confirmed or not (time, camera, score, box height in px, confirmed)
