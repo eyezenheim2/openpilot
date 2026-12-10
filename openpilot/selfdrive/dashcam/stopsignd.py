@@ -5,7 +5,10 @@ whose own Traffic Sign Recognition doesn't report stop signs (only speed limits)
 Experiment, branch front_camera_yolo. Only with the small model: while a chestnut is loading or running this checks
 nothing and sends nothing.
 
-- reads the narrow road camera's newest frame over VisionIPC (shared: the driving model loses nothing), shrunk to
+- reads the narrow and wide road cameras, taking turns (Turns: one frame a check, so no more work than one camera);
+  once either sees a stop sign it stays on that camera until the sign is confirmed (or HIT_WINDOW passes), then
+  goes back to taking turns. Without a wide camera it checks the narrow one only
+- reads each camera's newest frame over VisionIPC (shared: the driving model loses nothing), shrunk to
   DECODE_SIZE, and runs YOLOX-Nano on it (the pedestrian detector's model, pedestrians.py: COCO, class 11 is a stop
   sign) with onnxruntime, CHECK_HZ times a second on two CPU threads. The narrow lens makes signs look bigger, so
   they're seen further out than on the wide camera; a sign close by off to the side can leave its view, but by then
@@ -46,6 +49,7 @@ MIN_SCORE = 0.45
 MIN_BOX_FRAC = 0.025  # box height / picture height: close enough to be the sign we're stopping for
 HITS_NEEDED, HIT_WINDOW = 2, 2.5  # stop signs in this many checked frames within this many seconds (a check takes
                                  # ~0.45 s on the comma, so ~2 a second: 1.2 s left no room for one missed frame)
+CAMS = ('narrow', 'wide')
 SEEN_KEEP = 10  # the status file keeps this many recent sightings, confirmed or not
 CHECK_HZ = 4.0
 DECODE_SIZE = (640, 400)  # the camera's frame shrunk to fit this (YOLO's input is 416 anyway)
@@ -101,6 +105,33 @@ class Confirm:
     if seen:
       self.hits.append(now)
     return seen and len(self.hits) >= self.needed
+
+
+class Turns:
+  """Which camera to check next: they take turns, but once one sees a stop sign it keeps that camera until the sign
+  is confirmed or `hold` s pass (whoever finds it first gets the second look too), then turns again."""
+  def __init__(self, cams=CAMS, hold: float = HIT_WINDOW):
+    self.cams, self.hold = tuple(cams), hold
+    self.i = 0
+    self.locked: str | None = None
+    self.locked_until = 0.0
+
+  def pick(self, now: float, available=None) -> str | None:
+    cams = [c for c in self.cams if available is None or c in available]
+    if not cams:
+      return None
+    if self.locked in cams and now < self.locked_until:
+      return self.locked
+    self.locked = None
+    cam = cams[self.i % len(cams)]
+    self.i += 1
+    return cam
+
+  def result(self, cam: str, found: bool, confirmed: bool, now: float) -> None:
+    if confirmed:
+      self.locked = None  # done: back to taking turns
+    elif found and self.locked is None:
+      self.locked, self.locked_until = cam, now + self.hold
 
 
 class StopSignDetector:
@@ -164,13 +195,16 @@ def main() -> None:
   except Exception:
     pass
 
-  cam = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)  # conflate: the newest frame only
-  shrink = FrameShrinker()
+  streams = {'narrow': VisionStreamType.VISION_STREAM_NARROW_ROAD, 'wide': VisionStreamType.VISION_STREAM_WIDE_ROAD}
+  clients = {c: VisionIpcClient("camerad", st, True) for c, st in streams.items()}  # conflate: the newest frame only
+  shrink = {c: FrameShrinker() for c in streams}
+  last_frame_id = dict.fromkeys(streams, -1)
+  turns = Turns()
   det = None
   next_try = 0.0
   mode = 'starting'
   confirm = Confirm()
-  last_frame_id, next_params, small = -1, 0.0, False
+  next_params, small = 0.0, False
   ms_avg, last_stop = None, None
   seen: list[dict] = []
   cloudlog.info("stopsignd: started")
@@ -190,29 +224,31 @@ def main() -> None:
           mode = f'no detector: {e!r}'[:200]
           cloudlog.warning(f"stopsignd: {mode}")
           next_try = now + 60.0
-    elif not cam.is_connected() and not cam.connect(False):
-      mode = 'waiting for the narrow road camera'
     else:
-      buf = cam.recv(timeout_ms=100)
-      if buf is None or cam.frame_id == last_frame_id:
-        mode = 'waiting for the narrow road camera'
+      available = [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
+      cam = turns.pick(now, available)
+      buf = clients[cam].recv(timeout_ms=100) if cam else None
+      if cam is None or buf is None or clients[cam].frame_id == last_frame_id[cam]:
+        mode = 'waiting for the road cameras'
       else:
-        last_frame_id = cam.frame_id
-        mode = 'checking'
+        last_frame_id[cam] = clients[cam].frame_id
+        mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found = det.detect(shrink(buf))
+          found = det.detect(shrink[cam](buf))
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
+          turns.result(cam, bool(found), stop, now)
           msg = messaging.new_message(SERVICE)
           setattr(msg, SERVICE, payload(found if stop else []))
           pm.send(SERVICE, msg)
           if found:
-            seen = (seen + [{'t': round(time.time(), 1), 'score': round(found[0][0], 2),  # noqa: TID251
+            seen = (seen + [{'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
                              'h': found[0][1][3] - found[0][1][1], 'confirmed': stop}])[-SEEN_KEEP:]
           if stop:
-            last_stop = {'t': round(time.time(), 1), 'score': round(found[0][0], 2), 'box': found[0][1]}  # noqa: TID251
+            last_stop = {'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
+                         'box': found[0][1]}
         except Exception:
           cloudlog.exception("stopsignd: frame failed")
     write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop,

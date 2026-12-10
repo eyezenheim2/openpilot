@@ -138,3 +138,27 @@ def test_two_sightings_half_a_second_apart_with_one_missed_between():
   assert not c.update(True, 0.0)
   assert not c.update(False, 0.45)
   assert c.update(True, 0.9 + 0.45)  # ~2 checks a second, one missed: still a stop sign
+
+
+def test_cameras_take_turns_until_one_sees_a_sign():
+  t = s.Turns()
+  assert [t.pick(0.0) for _ in range(4)] == ['narrow', 'wide', 'narrow', 'wide']
+  cam = t.pick(1.0)  # narrow
+  t.result(cam, found=True, confirmed=False, now=1.0)
+  assert [t.pick(1.5), t.pick(2.0)] == ['narrow', 'narrow']  # it found it first: it keeps looking
+  t.result('narrow', found=True, confirmed=True, now=2.0)
+  assert [t.pick(2.5), t.pick(3.0)] == ['wide', 'narrow']  # confirmed: turns again
+
+
+def test_turns_give_up_the_hold_after_the_window():
+  t = s.Turns(hold=2.5)
+  t.pick(0.0)
+  t.result('wide', found=True, confirmed=False, now=0.0)
+  assert t.pick(1.0) == 'wide'
+  assert t.pick(3.0) != 'wide' or t.pick(3.5) != 'wide'
+
+
+def test_turns_without_a_wide_camera():
+  t = s.Turns()
+  assert [t.pick(0.0, ['narrow']) for _ in range(3)] == ['narrow'] * 3
+  assert t.pick(0.0, []) is None
