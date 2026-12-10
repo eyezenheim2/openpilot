@@ -200,6 +200,14 @@ class FrameShrinker:
     return yuv_to_rgb(*self.shrinker(buf.data))
 
 
+def build_message(messaging, raw: bytes):
+  """One customReservedRawData2 event carrying raw. It's a Data field: new_message(SERVICE) can't init it (capnp:
+  "init() without a size is only valid for struct and object fields"), so the event is made empty and the bytes set."""
+  msg = messaging.new_message(None, valid=True)
+  setattr(msg, SERVICE, raw)
+  return msg
+
+
 def write_status(status: dict, path: Path = STATUS_PATH) -> None:
   try:
     tmp = path.with_name(path.name + '.tmp')
@@ -238,6 +246,7 @@ def main() -> None:
   next_params, small = 0.0, False
   ms_avg, last_stop = None, None
   seen: list[dict] = []
+  errors, last_error, next_error_log = 0, None, 0.0
   cloudlog.info("stopsignd: started")
   while True:
     now = time.monotonic()
@@ -284,19 +293,21 @@ def main() -> None:
           stop = confirm.update(bool(found), now)
           if cam != 'usb':
             turns.result(cam, bool(found), stop, now)
-          msg = messaging.new_message(SERVICE)
-          setattr(msg, SERVICE, payload(found if stop else []))
-          pm.send(SERVICE, msg)
-          if found:
+          if found:  # noted before sending, so the status file keeps sightings even if sending fails
             seen = (seen + [{'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
                              'h': found[0][1][3] - found[0][1][1], 'confirmed': stop}])[-SEEN_KEEP:]
           if stop:
             last_stop = {'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
                          'box': found[0][1]}
-        except Exception:
-          cloudlog.exception("stopsignd: frame failed")
+          pm.send(SERVICE, build_message(messaging, payload(found if stop else [])))
+        except Exception as e:
+          errors += 1
+          last_error = repr(e)[:200]
+          if now >= next_error_log:  # once a minute, not on every frame (a drive log had 3600 of the same one)
+            cloudlog.exception(f"stopsignd: frame failed ({errors} so far)")
+            next_error_log = now + 60.0
     write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop,
-                  'seen': seen})
+                  'seen': seen, 'errors': errors, 'last_error': last_error})
     time.sleep(max(0.0, 1.0 / CHECK_HZ - (time.monotonic() - now)))
 
 

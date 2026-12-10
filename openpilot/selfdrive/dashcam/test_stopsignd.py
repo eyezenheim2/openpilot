@@ -177,3 +177,20 @@ def test_usb_front_camera_is_live_while_its_frames_keep_coming(tmp_path):
   assert jpeg is None and live  # no new frame yet, but still plugged in: the road cameras stay skipped
   jpeg, _, live = s.read_frame(f, mtime, 1000.0 + s.FRAME_MAX_AGE + 0.5)
   assert jpeg is None and not live  # unplugged / recorder off: back to the road cameras
+
+
+def test_message_builds_with_the_real_schema():
+  # a drive log had every check fail: new_message('customReservedRawData2') can't init a Data field
+  from openpilot.cereal import log
+
+  class _Messaging:
+    @staticmethod
+    def new_message(service, **kw):
+      assert service is None  # init(service) on a Data field throws
+      return log.Event.new_message(**kw)
+
+  raw = s.payload([(0.876, (10, 20, 50, 80))])
+  msg = s.build_message(_Messaging, raw)
+  assert msg.which() == s.SERVICE and bytes(getattr(msg, s.SERVICE)) == raw and msg.valid
+  with log.Event.from_bytes(msg.to_bytes()) as back:
+    assert s.parse(bytes(getattr(back, s.SERVICE)))

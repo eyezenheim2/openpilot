@@ -68,6 +68,7 @@ cat /dev/shm/stopsign_status.json
 - `ms`: how long a check takes
 - `last_stop`: the last confirmed stop sign (time, camera, score, box)
 - `seen`: the last 10 sightings, confirmed or not (time, camera, score, box height in px, confirmed)
+- `errors`, `last_error`: checks that failed since start, and why (should stay 0 / null)
 
 If a sign was missed: nothing in `seen` means YOLO never saw it; one unconfirmed entry means it saw it only once; a
 confirmed entry with no stop means the stop side (speed, lead car, model not slowing, timing) didn't line up.
@@ -77,6 +78,12 @@ Test on a recorded drive at home:
 ```
 python -m openpilot.selfdrive.dashcam.stopsignd scan /data/media/0/realdata/<segment>/fcamera.hevc
 ```
+
+## Second test drive (Dec 10)
+
+Every check failed: the message to stop-line assist couldn't be built (a capnp error on the raw-bytes field), so
+nothing was sent for the whole drive and the stops were all the model's own. Fixed; the status file now shows
+`errors` so this can't hide again.
 
 ## Ideas for later
 
