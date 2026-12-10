@@ -112,3 +112,29 @@ def test_with_yolo_on_the_cars_own_stop_signs_are_ignored():
   a.yolo_only, a.tsr_mono = False, 0
   a._update_sign(sm)
   assert a._sign_confirmed()
+
+
+def test_yolo_sign_is_remembered_longer():
+  from openpilot.selfdrive.controls.lib import stop_line_assist as sla
+
+  class SM(dict):
+    def __init__(self):
+      super().__init__()
+      self.logMonoTime = {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: 1}
+
+  a = sla.StopLineAssist.__new__(sla.StopLineAssist)
+  a.t, a.sign_seen_t, a.tsr_mono, a.yolo_mono, a.yolo_seen_t = 10.0, -1e9, 0, 0, -1e9
+  sm = SM()
+  sm[sla.YOLO_SERVICE] = s.payload([(0.9, (0, 0, 40, 40))])
+  a._update_sign(sm)
+  a.t += sla.SIGN_MEMORY + 1.0  # past the car's own memory: YOLO's still counts
+  assert a._sign_confirmed()
+  a.t += sla.YOLO_SIGN_MEMORY
+  assert not a._sign_confirmed()
+
+
+def test_two_sightings_half_a_second_apart_with_one_missed_between():
+  c = s.Confirm()
+  assert not c.update(True, 0.0)
+  assert not c.update(False, 0.45)
+  assert c.update(True, 0.9 + 0.45)  # ~2 checks a second, one missed: still a stop sign

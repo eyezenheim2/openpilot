@@ -70,6 +70,8 @@ TSR_VERSION, TSR_STOP = 2, 121  # car's Traffic Sign Recognition code for a stop
 YOLO_VERSION = 1  # stopsignd.py's message: (version, stop 0/1, score %, box height / 4)
 YOLO_SERVICE = 'customReservedRawData2'  # stopsignd: the narrow road camera's stop signs (YOLO), small model only
 SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling stop as a stop sign
+YOLO_SIGN_MEMORY = 6.0  # s: the same for YOLO: the narrow camera sees the sign from further out (and ~2 checks a
+                        # second on the comma), often well before the model starts slowing for it
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -140,6 +142,7 @@ class StopLineAssist:
     self.sign_seen_t = -1e9
     self.tsr_mono = 0
     self.yolo_mono = 0
+    self.yolo_seen_t = -1e9
     self.ref_watch = ReferenceWatch()
     self.ref = None
     self.model_name = ''
@@ -232,10 +235,11 @@ class StopLineAssist:
       self.yolo_mono = mono
       raw = bytes(sm[YOLO_SERVICE])
       if len(raw) >= 2 and raw[0] == YOLO_VERSION and raw[1] == 1:
-        self.sign_seen_t = self.t
+        self.yolo_seen_t = self.t
 
   def _sign_confirmed(self) -> bool:
-    return self.t - self.sign_seen_t < SIGN_MEMORY
+    return (self.t - self.sign_seen_t < SIGN_MEMORY or
+            self.t - getattr(self, 'yolo_seen_t', -1e9) < YOLO_SIGN_MEMORY)
 
   # ------------------------------------------------------------ update
   def _target(self, sm, v_ego: float) -> float | None:

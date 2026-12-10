@@ -9,7 +9,7 @@ nothing and sends nothing.
   DECODE_SIZE, and runs YOLOX-Nano on it (the pedestrian detector's model, pedestrians.py: COCO, class 11 is a stop
   sign) with onnxruntime, CHECK_HZ times a second on two CPU threads. The narrow lens makes signs look bigger, so
   they're seen further out than on the wide camera; a sign close by off to the side can leave its view, but by then
-  it was already seen (stop_line_assist remembers it for SIGN_MEMORY s)
+  it was already seen (stop_line_assist remembers it for YOLO_SIGN_MEMORY s)
 - each checked frame is one message on customReservedRawData2: bytes (YOLO_VERSION, stop 0/1, score %, box height px / 4)
 - stop_line_assist.py takes a stop there like the car's own sign recognition (and with YoloStopSign on, only from
   here): it only *confirms* a rolling stop the driving model already plans (slowing below ~2.6 m/s within 35 m).
@@ -23,7 +23,8 @@ On the comma, once (the same model as the pedestrian test):
   python -m openpilot.selfdrive.dashcam.stopsignd setup
 Test on a recorded drive's narrow camera video at home (fcamera.hevc in a route's segment folder):
   python -m openpilot.selfdrive.dashcam.stopsignd scan /data/media/0/realdata/<segment>/fcamera.hevc
-Live: /dev/shm/stopsign_status.json has the mode, ms a frame and the last stop sign.
+Live: /dev/shm/stopsign_status.json has the mode, ms a frame, the last confirmed stop sign and the last SEEN_KEEP
+sightings (each frame with a stop sign in it, confirmed or not: time, score, box height, confirmed).
 """
 import argparse
 import json
@@ -43,7 +44,9 @@ YOLO_VERSION = 1
 STOP_CLASS = 11  # COCO 'stop sign'
 MIN_SCORE = 0.45
 MIN_BOX_FRAC = 0.025  # box height / picture height: close enough to be the sign we're stopping for
-HITS_NEEDED, HIT_WINDOW = 2, 1.2  # stop signs in this many checked frames within this many seconds
+HITS_NEEDED, HIT_WINDOW = 2, 2.5  # stop signs in this many checked frames within this many seconds (a check takes
+                                 # ~0.45 s on the comma, so ~2 a second: 1.2 s left no room for one missed frame)
+SEEN_KEEP = 10  # the status file keeps this many recent sightings, confirmed or not
 CHECK_HZ = 4.0
 DECODE_SIZE = (640, 400)  # the camera's frame shrunk to fit this (YOLO's input is 416 anyway)
 PARAMS_EVERY = 2.0
@@ -169,6 +172,7 @@ def main() -> None:
   confirm = Confirm()
   last_frame_id, next_params, small = -1, 0.0, False
   ms_avg, last_stop = None, None
+  seen: list[dict] = []
   cloudlog.info("stopsignd: started")
   while True:
     now = time.monotonic()
@@ -204,11 +208,15 @@ def main() -> None:
           msg = messaging.new_message(SERVICE)
           setattr(msg, SERVICE, payload(found if stop else []))
           pm.send(SERVICE, msg)
+          if found:
+            seen = (seen + [{'t': round(time.time(), 1), 'score': round(found[0][0], 2),  # noqa: TID251
+                             'h': found[0][1][3] - found[0][1][1], 'confirmed': stop}])[-SEEN_KEEP:]
           if stop:
             last_stop = {'t': round(time.time(), 1), 'score': round(found[0][0], 2), 'box': found[0][1]}  # noqa: TID251
         except Exception:
           cloudlog.exception("stopsignd: frame failed")
-    write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop})
+    write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop,
+                  'seen': seen})
     time.sleep(max(0.0, 1.0 / CHECK_HZ - (time.monotonic() - now)))
 
 
