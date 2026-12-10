@@ -351,7 +351,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AlertVolumeFloor", {PERSISTENT | BACKUP, INT, "30"}},  // %, quietest openpilot alerts get in a quiet cabin (stock ~7)
     {"UsbAudioOutput", {PERSISTENT | BACKUP, BOOL, "1"}},  // play all sounds on a USB speaker when one is plugged in
     {"UsbAudioAlarmBackup", {PERSISTENT | BACKUP, BOOL, "1"}},  // urgent alarms also on the built-in speaker while on USB
-    {"OnroadStyle", {PERSISTENT | BACKUP, INT, "2"}},  // 0 normal, 1 gta, 2 top view
+    {"OnroadStyle", {PERSISTENT | BACKUP, INT, "0"}},  // 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "1"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)

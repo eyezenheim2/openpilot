@@ -65,7 +65,7 @@ class UIStateSP:
     self.onroad_brightness_timer: int = 0
     self.onroad_brightness_timer_param: int = 0
     self.rainbow_path: bool = False
-    self.onroad_style: int = 2  # 0 normal, 1 gta, 2 top view
+    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
     self.road_name_toggle: bool = False
     self.rocket_fuel: bool = False
     self.speed_limit_mode = None
