@@ -301,7 +301,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // --- sunnypilot params --- //
     {"CommaAccelBoost", {PERSISTENT | BACKUP, BOOL, "0"}},  // commaai's per-personality accel boost instead of the pre-comma one
-    {"AccelBoostLearn", {PERSISTENT | BACKUP, BOOL, "1"}},  // the pre-comma boost learns extra accel from gas presses; off: no boost
+    {"AccelBoostLearn", {PERSISTENT | BACKUP, BOOL, "0"}},  // the pre-comma boost learns extra accel from gas presses; off: no boost
     {"ApiCache_DriveStats", {PERSISTENT, JSON}},
     {"AutoLaneChangeBsmDelay", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AutoLaneChangeTimer", {PERSISTENT | BACKUP, INT, "0"}},
@@ -332,9 +332,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"LaneCentering", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"PlantedSteering", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"ConnectOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},  // comma connect plays qcamera.ts with the overlay drawn on (selfdrive/dashcam/connect_overlay.py)
-    {"ShowBatteryBadge", {PERSISTENT | BACKUP, BOOL, "1"}},  // car battery icon at the top right of the driving view (battery_badge.py)
-    {"DriveNarration", {PERSISTENT | BACKUP, BOOL, "1"}},  // onroad captions: "car ahead slowing / I'm slowing down", cut-ins, merges
+    {"ConnectOverlay", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma connect plays qcamera.ts with the overlay drawn on (selfdrive/dashcam/connect_overlay.py)
+    {"ShowBatteryBadge", {PERSISTENT | BACKUP, BOOL, "0"}},  // car battery icon at the top right of the driving view (battery_badge.py)
+    {"DriveNarration", {PERSISTENT | BACKUP, BOOL, "0"}},  // onroad captions: "car ahead slowing / I'm slowing down", cut-ins, merges
     {"DriveNarrationVoice", {PERSISTENT | BACKUP, BOOL, "1"}},  // speak the captions (clips in assets/sounds/narration)
     {"DriveNarrationVoiceId", {PERSISTENT | BACKUP, INT, "1"}},  // index into narration_text.VOICES (1 = Voice B, the default)
     {"DriveNarrationVolume", {PERSISTENT | BACKUP, INT, "80"}},  // %, narration level relative to the alert sounds
@@ -348,14 +348,14 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DriveNarrationLive", {PERSISTENT | BACKUP, BOOL, "1"}},  // live road info while driving: rain soon, quakes, 511 incidents and tolls
     {"Narration511Token", {PERSISTENT | BACKUP, STRING, ""}},  // 511 SF Bay open data token for incidents and tolls (typed on device)
     {"DriveNarrationSay", {CLEAR_ON_MANAGER_START, JSON}},  // UI -> soundd: {"id", "time", "voice", "volume", "parts"}
-    {"AlertVolumeFloor", {PERSISTENT | BACKUP, INT, "30"}},  // %, quietest openpilot alerts get in a quiet cabin (stock ~7)
-    {"UsbAudioOutput", {PERSISTENT | BACKUP, BOOL, "1"}},  // play all sounds on a USB speaker when one is plugged in
+    {"AlertVolumeFloor", {PERSISTENT | BACKUP, INT, "0"}},  // %, quietest openpilot alerts get in a quiet cabin (stock ~7)
+    {"UsbAudioOutput", {PERSISTENT | BACKUP, BOOL, "0"}},  // play all sounds on a USB speaker when one is plugged in
     {"UsbAudioAlarmBackup", {PERSISTENT | BACKUP, BOOL, "1"}},  // urgent alarms also on the built-in speaker while on USB
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "0"}},  // 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
-    {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "1"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
+    {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
     {"SharePotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // swap pothole spots (never near where you park) with other commas via a shared Google Drive folder (potholes/share.py)
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
     {"BlindspotCamPorts", {PERSISTENT | BACKUP, STRING}},  // {"left": "3-1.2", ...}: which USB port is which camera (blindspot/cameras.py)
@@ -367,10 +367,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"YouTubeStreamKey", {PERSISTENT | DONT_LOG, STRING}},  // go_live.py: YouTube Studio's stream key
     {"BlindspotCamSentry", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // sentry mode: keep recording in park and after the car turns off; off again after a reboot
     {"SentryConnectUpload", {PERSISTENT | BACKUP, BOOL, "0"}},  // sentry_rec.py: off (default): sentry minutes stay on the comma / SD card, nothing goes up to comma connect
-    {"BlindspotSmall", {PERSISTENT | BACKUP, BOOL, "1"}},  // small 480p copies every 5 min, uploaded whenever online (blindspot/small.py)
-    {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BlindspotSmall", {PERSISTENT | BACKUP, BOOL, "0"}},  // small 480p copies every 5 min, uploaded whenever online (blindspot/small.py)
+    {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"DashcamQcamRedo", {PERSISTENT, STRING, ""}},
-    {"VoiceEnabled", {PERSISTENT | BACKUP, BOOL, "1"}},  // voiced: "Hey comma, …" voice commands (selfdrive/voice/VOICE_DESIGN.md)
+    {"VoiceEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},  // voiced: "Hey comma, …" voice commands (selfdrive/voice/VOICE_DESIGN.md)
     {"VoiceWakeWords", {PERSISTENT | BACKUP, STRING, ""}},  // voiced: the trigger words typed in Settings -> Device ("" = "hey comma")
     {"VoiceMicBoost", {PERSISTENT | BACKUP, INT, "3"}},  // voiced: the USB-C mic turned up this many times for the recognizer (1-8)
     {"VoiceWakeTrain", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // voiced: recording your own trigger words (Settings -> Device; selfdrive/voice/wake_train.py), off when done
