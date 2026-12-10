@@ -1,0 +1,81 @@
+# YOLO stop signs (branch planted_steering2_yolo)
+
+The comma's road cameras spot stop signs with YOLO (YOLOX-Nano, the pedestrian test's model; COCO class 11 is a stop
+sign), so stop-line assist can make a full stop at stop signs on a car whose own Traffic Sign Recognition only reads
+speed limits. Code: `stopsignd.py` (the detector) and `selfdrive/controls/lib/stop_line_assist.py` (the stop).
+
+## Setup (once)
+
+Over SSH on the comma:
+
+```
+cd /data/openpilot && git checkout planted_steering2_yolo && git pull
+pip install onnxruntime
+python -m openpilot.selfdrive.dashcam.stopsignd setup     # model -> /data/dashcam/yolox_nano.onnx
+echo -n 1 > /data/params/d/YoloStopSign                    # or the switch, see below
+sudo reboot
+```
+
+- The switch is **yolo stop signs**: on the comma in Settings → Developer, just below "california stop", and in
+  SunnyLink on the Developer page as **YOLO Stop Signs**, below California Stop.
+- onnxruntime is installed outside `/data`, so an AGNOS update can remove it. If stop signs stop being seen after an
+  update, run `pip install onnxruntime` again.
+
+## When it stops
+
+- **Small model only.** While the chestnut (Fairy Tale) is loading or running, stopsignd checks nothing.
+- With the switch on, **only YOLO** counts: the car's own stop sign recognition is ignored, so the test is clean.
+- YOLO never starts a stop by itself. It only confirms a rolling stop the driving model already plans. All of these
+  have to be true while the sighting still counts:
+  - the model plans to slow below ~2.6 m/s (about 6 mph) with the slow point 2–35 m ahead
+  - you're doing about 7–27 mph (3–12 m/s)
+  - no lead car before the stop
+  - Experimental mode on and openpilot engaged
+- A sign counts when it's at least 45% sure and big enough to be close (2.5% of the picture's height).
+- After a stop-sign stop, the car has to drive 15 m before another can trigger.
+
+## How the cameras are used
+
+- The **narrow and wide road cameras take turns**: one frame per check, so it costs no more than one camera.
+- **Whoever sees a sign first keeps looking**: that camera is checked again until the sign is confirmed, or until
+  2.5 s pass, then the two go back to taking turns.
+- Without a wide camera it checks the narrow one only.
+
+## Timing (changed after the first test drive)
+
+The first drive stopped at one stop sign but not the next three. The status file showed `"ms": 449` (a check takes
+~0.45 s, so ~2 checks a second, not the planned 4) and `"last_stop": null` (YOLO never confirmed a sign: that first
+stop was the model's own). Fixes:
+
+- Two sightings needed within **2.5 s** (was 1.2 s): at ~2 checks a second, one missed frame no longer drops the sign.
+- A YOLO sighting counts for **6 s** (was 3 s): the narrow camera sees the sign well before the model starts slowing
+  for it. The car's own sign recognition still uses 3 s.
+
+## Checking it
+
+During or right after a drive (the file is in memory, so it's gone after a reboot):
+
+```
+cat /dev/shm/stopsign_status.json
+```
+
+- `mode`: `checking narrow + wide` when running; `chestnut (big model): off`, `waiting for the road cameras` or
+  `no detector: …` (setup not done) otherwise
+- `ms`: how long a check takes
+- `last_stop`: the last confirmed stop sign (time, camera, score, box)
+- `seen`: the last 10 sightings, confirmed or not (time, camera, score, box height in px, confirmed)
+
+If a sign was missed: nothing in `seen` means YOLO never saw it; one unconfirmed entry means it saw it only once; a
+confirmed entry with no stop means the stop side (speed, lead car, model not slowing, timing) didn't line up.
+
+Test on a recorded drive at home:
+
+```
+python -m openpilot.selfdrive.dashcam.stopsignd scan /data/media/0/realdata/<segment>/fcamera.hevc
+```
+
+## Ideas for later
+
+- **Red lights**: YOLO finds traffic lights (COCO class 9) but not their color. Reading red would need cropping each
+  light and checking the lit part. The driving model already stops for red lights by itself.
+- **A "why didn't it stop" check**: read a drive's log and say, for each sign YOLO saw, which condition blocked the stop.
