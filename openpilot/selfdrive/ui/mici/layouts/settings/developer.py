@@ -174,7 +174,8 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "and stop lines, braking firmer if needed. Only adds braking.")
     self._stop_sign_toggle = BigParamControl("california stop", "CaliforniaStop",
                                              description="On: the model's rolling stop at stop signs. Off (default): a full stop " +
-                                                         "a few metres before the line when the car's camera recognises the sign.")
+                                                         "a few metres before the line when the sign is recognised; " +
+                                                         "the car waits there until you press the gas.")
     self._yolo_stop_toggle = BigParamControl("yolo stop signs", "YoloStopSign",
                                              description="Experiment, small model only: the narrow road camera spots stop signs " +
                                                          "(YOLO) for the full stop, for cars whose camera only reads speed signs. " +

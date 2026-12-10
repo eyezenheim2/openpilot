@@ -23,6 +23,8 @@ sudo reboot
 
 ## When it stops
 
+- **It waits for you.** After a stop-sign stop the car stays stopped until you press the gas (or disengage). It never
+  drives on by itself: not after a timer, not when a car pulls up ahead.
 - **Small model only.** While the chestnut (Fairy Tale) is loading or running, stopsignd checks nothing.
 - With the switch on, **only YOLO** counts: the car's own stop sign recognition is ignored, so the test is clean.
 - YOLO never starts a stop by itself. It only confirms a rolling stop the driving model already plans. All of these
