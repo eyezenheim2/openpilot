@@ -569,9 +569,12 @@ class DriveNarrator(Widget):
       green = bool(sp.e2eAlerts.greenLightAlert)
 
     stop_sign = False
-    if sm.updated.get('customReservedRawData1', False):
+    if sm.updated.get('customReservedRawData1', False) and not getattr(self, '_yolo_only', False):
       raw = bytes(sm['customReservedRawData1'])
       stop_sign = len(raw) >= 2 and raw[0] == 2 and raw[1] == 121  # honda_objectd v2, TSR code for a stop sign
+    if sm.updated.get('customReservedRawData2', False):
+      raw = bytes(sm['customReservedRawData2'])
+      stop_sign = stop_sign or (len(raw) >= 2 and raw[0] == 1 and raw[1] == 1)  # stopsignd v1: YOLO saw a stop sign
 
     dm = sm['driverMonitoringState']
     vision_dm = dm.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision
@@ -963,6 +966,7 @@ class DriveNarrator(Widget):
       self._greeting = params.get_bool("DriveNarrationGreeting")
       self._time_on = params.get_bool("DriveNarrationTime")
       self._weather_on = params.get_bool("DriveNarrationWeather")
+      self._yolo_only = params.get_bool("YoloStopSign")  # testing YOLO: the car's own stop signs are left out
       self._live_on = params.get_bool("DriveNarrationLive")
       self._live_token = params.get(TOKEN_PARAM) or ""
       self._lane_nudge_mode = int(params.get("AutoLaneChangeTimer", return_default=True) or 0) == 0

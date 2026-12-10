@@ -73,6 +73,8 @@ RADAR_TO_CAMERA = 0.0  # m: honda_objectd's distance is fitted directly against 
 OBJ_DTYPE = np.dtype([('id', 'u1'), ('dist', '<f4'), ('lat', '<f4'), ('vrel', '<f4')])  # honda_objectd record
 PAYLOAD_VERSION = 2  # honda_objectd header: (version, tsr_code)
 TSR_STOP = 121  # car's Traffic Sign Recognition code for a stop sign
+YOLO_VERSION = 1  # stopsignd (narrow road camera YOLO): (version, stop 0/1, ...)
+YOLO_SIGN_HOLD = 3.0  # s the sign stays up after YOLO last saw it (the narrow lens loses it close by, off to the side)
 # stop sign post: placed at the estimated stop line on the right curb (the car's camera says a sign is there, not where)
 SIGN_ROLL_V, SIGN_STOP_V = 2.6, 0.3  # m/s: model plan speeds that mark where it stops / rolls (same as the planner)
 SIGN_DEFAULT_DIST = 20.0  # m: where to show it if the model's plan doesn't say
@@ -186,6 +188,8 @@ class TopView:
     self._counter = 0
     self._objects: dict[int, dict] = {}  # id -> {'x', 'y' filters, 'alpha' filter, 'seen' time}
     self._tsr_code = 0
+    self._yolo_sign_until = -1e9
+    self._yolo_only = False
     self._plan_v = np.zeros(0, dtype=np.float32)
     self._sign_x = FirstOrderFilter(SIGN_DEFAULT_DIST, 0.3, dt)
     self._stop_sign_alpha = FirstOrderFilter(0.0, 0.15, dt)
@@ -195,6 +199,7 @@ class TopView:
     sm = ui_state.sm
     if self._counter % 180 == 0:
       self._camera_offset = float(ui_state.params.get("CameraOffset", return_default=True)) if ui_state.active_bundle else 0.0
+      self._yolo_only = ui_state.params.get_bool("YoloStopSign")  # testing YOLO: the car's own stop signs are left out
     self._counter += 1
 
     v_ego = max(0.0, sm['carState'].vEgo)
@@ -254,7 +259,12 @@ class TopView:
         o['x'].update(x)
         o['y'].update(y)
         o['seen'] = now
-    self._stop_sign_alpha.update(1.0 if self._tsr_code == TSR_STOP else 0.0)
+    if sm.updated['customReservedRawData2'] and sm.recv_frame['customReservedRawData2'] >= ui_state.started_frame:
+      raw = bytes(sm['customReservedRawData2'])
+      if len(raw) >= 2 and raw[0] == YOLO_VERSION and raw[1] == 1:
+        self._yolo_sign_until = now + YOLO_SIGN_HOLD
+    car_sign = self._tsr_code == TSR_STOP and not self._yolo_only
+    self._stop_sign_alpha.update(1.0 if car_sign or now < self._yolo_sign_until else 0.0)
     path = self._path
     for oid in list(self._objects):
       o = self._objects[oid]
@@ -573,7 +583,7 @@ class TopView:
     self._draw_stop_sign_badge(rect)
 
   def _draw_stop_sign_badge(self, rect: rl.Rectangle):
-    """Red octagon while the car's own camera (Traffic Sign Recognition) sees a stop sign."""
+    """Red octagon while the car's own camera (Traffic Sign Recognition) or YOLO on the narrow camera sees a stop sign."""
     a = self._stop_sign_alpha.x
     if a < 0.02:
       return

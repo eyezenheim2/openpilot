@@ -81,6 +81,7 @@ class UIState(UIStateSP):
         "carOutput",
         "carControl",
         "customReservedRawData1",
+        "customReservedRawData2",  # stopsignd: narrow road camera stop signs (YOLO)
         "vehicleParameters",
         "testJoystick",
         "rawAudioData",
