@@ -12,7 +12,7 @@ those cars. openpilot's driving model already slows down for stop signs on its o
 
 ## The idea: give the comma its own eyes
 
-The comma runs **YOLO**, a small object detector (YOLOX-Nano), right on the device, on its own road cameras, a few
+The comma runs **YOLO**, a small object detector (YOLOX-Nano), right on the device, on its two road cameras, a few
 times every second. When YOLO sees a stop sign that's close and clear enough, in more than one look, it counts it as
 confirmed.
 
@@ -21,14 +21,13 @@ confirmed.
 - The comma's **narrow** and **wide** road cameras take turns, one look at a time, so it costs no more than watching
   one camera.
 - Whichever camera spots a sign first keeps watching until it's sure, then they go back to taking turns.
-- An external **USB front camera** can take over the looking when one is plugged in.
 
 ## The stop
 
 1. openpilot's driving model starts slowing down for the sign.
 2. YOLO confirms it's a stop sign.
-3. Stop-line assist turns the rolling stop into a **full stop** a few metres before the line, holds for a moment,
-   then lets the model drive on.
+3. Stop-line assist turns the rolling stop into a **full stop** a few metres before the line, and the car waits.
+4. **You press the gas** when you're ready to go. The car never drives on from the stop by itself.
 
 YOLO never starts a stop on its own. It only confirms a stop the driving model already plans, and it only ever adds
 braking. Pressing the gas or disengaging cancels it.
