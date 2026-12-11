@@ -32,6 +32,8 @@ class MiciMainLayout(Scroller):
     self._onroad_time_delay: float | None = None
     self._prev_ignition = False
     self._ignition_off_time = time.monotonic()  # home already greets on boot
+    self._video_player = None  # the last drive's video (video_player.py), opened from SSH
+    self._video_request = None
 
     # Initialize widgets
     self._home_layout = MiciHomeLayout()
@@ -104,7 +106,26 @@ class MiciMainLayout(Scroller):
     layout_x = int(layout.rect.x)
     self._scroller.scroll_to(layout_x, smooth=True)
 
+  def _check_video_request(self):
+    """`touch /dev/shm/dashcam_play` over SSH: the last drive's video on the screen (not while moving)."""
+    try:
+      from openpilot.selfdrive.ui.mici.layouts.video_player import OpenRequest, VideoPlayerDialog
+      if self._video_request is None:
+        self._video_request = OpenRequest()
+      if not self._video_request.check():
+        return
+      if ui_state.started and not ui_state.sm["carState"].standstill:
+        return
+      if self._video_player is None:
+        self._video_player = VideoPlayerDialog()
+      if not gui_app.widget_in_stack(self._video_player):
+        gui_app.push_widget(self._video_player)
+    except Exception:
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.exception("ui: opening the dashcam player")
+
   def _handle_transitions(self):
+    self._check_video_request()
     # the stock view has no narrator: keep ours talking (no captions) while it's hidden
     if ui_state.started and not ui_state.is_body and self._stock_view():
       self._car_onroad_layout.update_hidden()

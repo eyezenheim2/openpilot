@@ -1,4 +1,4 @@
-"""The last drive's video on the comma's screen, GoPro style: swipe right on the home screen while parked.
+"""The last drive's video on the comma's screen, GoPro style, while parked: over SSH, `touch /dev/shm/dashcam_play`.
 
 selfdrive/dashcam/player.py does the work in its own process (started when this opens, stopped when it closes): it
 finds the newest drive on the USB card (or the comma), mounting the card again if it was put away, and writes the
@@ -17,14 +17,18 @@ import sys
 import threading
 import time
 
+import numpy as np
 import raylib_nb as rl
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.selfdrive.dashcam import player as video
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.system.ui.lib.application import FontWeight, MouseEvent, gui_app
+from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
+OPEN_PATH = '/dev/shm/dashcam_play'  # `touch /dev/shm/dashcam_play` over SSH opens the player (main.py looks for it)
+OPEN_CHECK_S = 0.5
 HEARTBEAT_S = 0.5
 STATUS_EVERY = 0.2
 FRAME_EVERY = 1 / 30
@@ -38,6 +42,11 @@ AMBER = rl.Color(255, 176, 0, 255)
 SHADE = rl.Color(0, 0, 0, 150)
 
 
+def _triangle(points: list[tuple[float, float]]) -> None:
+  """A white play sign. raylib_nb has no draw_triangle (calling it crashes the whole UI): a filled polygon instead."""
+  draw_polygon(rl.Rectangle(0, 0, gui_app.width, gui_app.height), np.array(points, dtype=np.float32), color=rl.WHITE)
+
+
 def fmt_pos(s: float) -> str:
   s = max(0, int(s))
   h, m, sec = s // 3600, (s // 60) % 60, s % 60
@@ -48,6 +57,25 @@ def fmt_clock(wall: float) -> str:
   t = time.localtime(wall)
   hour = t.tm_hour % 12 or 12
   return f"{time.strftime('%b', t)} {t.tm_mday}  {hour}:{t.tm_min:02d}:{t.tm_sec:02d} {'PM' if t.tm_hour >= 12 else 'AM'}"
+
+
+class OpenRequest:
+  """Opening the player from SSH: `touch /dev/shm/dashcam_play`. True once per touch (the file is removed)."""
+
+  def __init__(self, path: str = OPEN_PATH):
+    self._path = path
+    self._next = 0.0
+
+  def check(self) -> bool:
+    now = time.monotonic()
+    if now < self._next:
+      return False
+    self._next = now + OPEN_CHECK_S
+    try:
+      os.remove(self._path)
+      return True
+    except OSError:
+      return False
 
 
 class VideoPlayerDialog(BigDialogBase):
@@ -288,7 +316,7 @@ class VideoPlayerDialog(BigDialogBase):
     if not self._playing and not self._scrubbing:
       cx, cy = r.x + r.width / 2, r.y + r.height / 2 - 6
       rl.draw_circle(int(cx), int(cy), 40, SHADE)
-      rl.draw_triangle(rl.Vector2(cx - 13, cy - 22), rl.Vector2(cx - 13, cy + 22), rl.Vector2(cx + 23, cy), rl.WHITE)
+      _triangle([(cx - 13, cy - 22), (cx - 13, cy + 22), (cx + 23, cy)])
 
     # the slider, along the bottom
     rl.draw_rectangle_rec(rl.Rectangle(r.x, r.y + r.height - 62, r.width, 62), rl.Color(0, 0, 0, 120))
@@ -297,7 +325,7 @@ class VideoPlayerDialog(BigDialogBase):
       rl.draw_rectangle_rec(rl.Rectangle(r.x + 32, r.y + r.height - 42, 8, 28), rl.WHITE)
     else:
       bx, by = r.x + 18, r.y + r.height - 42
-      rl.draw_triangle(rl.Vector2(bx, by), rl.Vector2(bx, by + 28), rl.Vector2(bx + 24, by + 14), rl.WHITE)
+      _triangle([(bx, by), (bx, by + 28), (bx + 24, by + 14)])
     bar = self._bar()
     frac = min(max(pos / duration, 0.0), 1.0) if duration > 0 else 0.0
     rl.draw_rectangle_rounded(bar, 1.0, 6, rl.Color(255, 255, 255, 70))
