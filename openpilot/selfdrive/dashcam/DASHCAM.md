@@ -36,6 +36,24 @@ being recorded is a hidden working file in its HD folder, named once the time is
 An Upload video is five minutes in a row; a stop longer than 90 s, or the end of the drive, ends one early. When the
 card is 90% full (the comma: 10 GB free), the oldest minutes are deleted first.
 
+## Watching it on the comma
+
+Parked (in park with the car on, or offroad), **swipe down on the home screen**: the last drive plays on the comma's
+screen, GoPro style. From the driving screen, tap it to get home first.
+
+- **tap the picture**: pause / play (at the end, play starts over)
+- **drag the bar along the bottom**: anywhere in the drive. The whole drive is one bar, minute after minute (minutes
+  less than 90 s apart are the same drive), with how far in / how long at its right
+- **F L R B** at the top right (with more than one camera): front, left, right, back
+- **the time at the top left**: when that moment was filmed
+- **swipe down from the top**: close. Driving off closes it too.
+
+It plays the HD minutes from the card (the comma's own storage without a card). The card is put away after a drive;
+the player mounts it again and puts it away when it closes ("Card safe to pull" on the home screen), unless the
+dashcam is recording to it. If the drive's last minutes are still being saved, it says so and waits for that first.
+The screen stays on while it's open (10 minutes). player.py does the decoding in its own process (the JPEGs at 1/4 or
+1/2 size, 20 pictures a second); `selfdrive/ui/mici/layouts/video_player.py` draws it.
+
 ## In Google Drive
 
 Only the qcamera videos, nothing else (the Front / Left / Right 5-minute videos stay on the card):
@@ -56,6 +74,7 @@ Google Drive plays them in the browser. About 2 MB a minute per camera at most: 
 | `selfdrive/dashcam/dashcam.py` | the folders: names the minutes, HD .mp4, LowRes, Upload videos, uploads, deletes the oldest |
 | `selfdrive/dashcam/smalld.py` | runs dashcam.py every 15 s, onroad and off; works out the time (GPS, internet) |
 | `selfdrive/dashcam/small.py` | the low-res encoding |
+| `selfdrive/dashcam/player.py` | plays the last drive on the comma's screen (swipe down on the home screen) |
 
 At park, `python -m openpilot.selfdrive.dashcam.dashcam finish <folder> [--unmount]` does the drive's last
 minutes, uploads them if online, and puts the card away. Made at low priority on one core; no new LowRes while the

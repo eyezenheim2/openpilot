@@ -22,6 +22,9 @@ ALERTS_ZONE_WIDTH = 180
 TITLE_ZONE_H = 170  # the title ("sunnypilot") and the version lines: a long press there pulls the newest code
 WIFI_TAP_PAD = 14  # px around the Wi-Fi icon that still count as tapping it (it's small)
 PULL_HOLD_S = 1.5  # held this long on the title: git pull (elsewhere, 0.5 s still toggles experimental mode)
+SWIPE_DOWN_PX = 70  # a swipe down this far (and mostly straight down) opens the last drive's video (video_player.py)
+SWIPE_SIDEWAYS_PX = 60
+HOLD_MOVE_PX = 24  # a finger that moved more than this isn't a long press (a swipe down isn't experimental mode)
 
 # wake animation: (start, duration, slide distance) in seconds and px
 # messages that scroll sideways in bright yellow along the bottom bar, next to the status icons (USB, chestnut...),
@@ -150,6 +153,8 @@ class MiciHomeLayout(Widget):
     self._did_long_press = False
     self._is_pressed_prev = False
     self._press_on_title = False
+    self._press_pos: tuple[float, float] | None = None
+    self._video_player = None
 
     self._version_text = self._get_version_text()
 
@@ -237,6 +242,11 @@ class MiciHomeLayout(Widget):
       self._did_long_press = False
     self._is_pressed_prev = self.is_pressed
 
+    if self._mouse_down_t is not None and self._press_pos is not None:
+      pos = gui_app.last_mouse_event.pos
+      if abs(pos.x - self._press_pos[0]) > HOLD_MOVE_PX or abs(pos.y - self._press_pos[1]) > HOLD_MOVE_PX:
+        self._mouse_down_t = None  # moving: a swipe (down: the last video), not a long press
+
     if self._mouse_down_t is not None and self._press_on_title:
       if time.monotonic() - self._mouse_down_t > PULL_HOLD_S:  # long press on the title: pull, then ask to reboot
         from openpilot.selfdrive.ui.mici.layouts.git_pull import GitPullDialog
@@ -278,8 +288,26 @@ class MiciHomeLayout(Widget):
   def _handle_mouse_press(self, mouse_pos: MousePos):
     super()._handle_mouse_press(mouse_pos)
     self._press_on_title = mouse_pos.y - self.rect.y < TITLE_ZONE_H
+    self._press_pos = (mouse_pos.x, mouse_pos.y)
+
+  def _open_video(self):
+    """The last drive's video, GoPro style (selfdrive/dashcam/player.py): not while driving."""
+    if ui_state.started and not ui_state.sm["carState"].standstill:
+      return
+    from openpilot.selfdrive.ui.mici.layouts.video_player import VideoPlayerDialog
+    if self._video_player is None:
+      self._video_player = VideoPlayerDialog()
+    gui_app.push_widget(self._video_player)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
+    press, self._press_pos = self._press_pos, None
+    if press is not None and not self._did_long_press and mouse_pos.y - press[1] >= SWIPE_DOWN_PX and \
+       abs(mouse_pos.x - press[0]) < SWIPE_SIDEWAYS_PX:
+      self._open_video()  # swiped down: the last video
+      return
+    if press is not None and (abs(mouse_pos.x - press[0]) > HOLD_MOVE_PX or abs(mouse_pos.y - press[1]) > HOLD_MOVE_PX):
+      self._did_long_press = False
+      return  # a swipe that wasn't one of ours: not a tap
     if not self._did_long_press:  # a long press toggled experimental mode
       net = self._network_icon.rect
       if self._on_wifi_click and self._network_icon.is_visible and \
