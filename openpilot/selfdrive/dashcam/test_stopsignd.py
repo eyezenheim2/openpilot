@@ -389,3 +389,13 @@ def test_stop_snaps_not_behind_a_car_or_more_than_the_limit(tmp_path):
   assert p is not None and p.exists() and (tmp_path / 'snaps.jsonl').read_text().count('"stop"') == 1
   from PIL import Image
   assert Image.open(p).size == (1280, 440)
+
+
+def test_taillight_pairs_and_the_horizon_are_ignored():
+  night = (8, 8, 10)
+  rgb = _scene([(480, 110, 4, (255, 40, 30)), (520, 110, 4, (255, 40, 30))], bg=night)  # a level pair: taillights
+  assert s.find_lamps(rgb) == []
+  rgb = _scene([(500, 165, 4, (255, 40, 30))], bg=night)  # just above the horizon (0.46): a taillight's height
+  assert s.find_lamps(rgb) == []
+  rgb = _scene([(500, 110, 4, (255, 40, 30))], bg=night)  # one red lamp up high: a traffic light
+  assert s.light_state(s.find_lamps(rgb), rgb)[0] == 'red'

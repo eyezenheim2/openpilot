@@ -74,6 +74,9 @@ LAMP_MIN_FILL = 0.25  # and fills at least this share of its box (a night lamp c
 LAMP_RING = 2  # px round the lamp: its housing (wider reaches past a small far housing into the sky) ...
 LAMP_RING_DARK = 0.6  # ... must be this much darker than the lamp (a traffic light's housing is black; a sign isn't)
 GREEN_HUE, GREEN_V = (140, 205), 235  # a lit green lamp (blue-green): only this bright, or the sky counts (Dec 11 video)
+LAMP_TOP = 0.43  # lamps only above this (share of the picture's height): the wide camera's horizon is ~0.47, and at
+                 # night distant taillights sit at 0.43-0.50; a far-side red light read 0.40 (Dec 11 videos)
+LAMP_PAIR_DY, LAMP_PAIR_DX = 0.012, 0.08  # a red lamp with a twin this level and this close beside it: taillights
 LAMP_MAX_MASK = 6000  # more candidate pixels than this in our box (a sunset, a lit billboard): skip the frame
 LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
 AMBER_HOLD = float('inf')  # off (was 4 s): with the lamps at full size a red reads red (hue ~345, Dec 11 video),
@@ -233,7 +236,7 @@ def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]
   everything after (colour, light_state, the red light tracker, the lights log) works the same. The colour is read
   from the box later (red_yellow_green); a white blob with no colour round it (a street light) reads None."""
   h, w = rgb.shape[:2]
-  bx0, bx1, by1 = int(LIGHT_MID[0] * w), int(LIGHT_MID[1] * w), int(LIGHT_TOP * h)
+  bx0, bx1, by1 = int(LIGHT_MID[0] * w), int(LIGHT_MID[1] * w), int(min(LIGHT_TOP, LAMP_TOP) * h)
   roi = rgb[:by1, bx0:bx1].astype(np.int32)
   mx, mn = roi.max(2), roi.min(2)
   sat = (mx - mn) * 255 // np.maximum(mx, 1)
@@ -266,7 +269,17 @@ def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]
     if ring_v > LAMP_RING_DARK * lamp_v:
       continue
     lamps.append((round(1.0 - ring_v / max(lamp_v, 1.0), 2), (x0, y0, x1, y1)))  # score: how much the lamp stands out
-  return lamps
+  return drop_pairs(lamps, rgb)
+
+
+def drop_pairs(lamps, rgb: np.ndarray):
+  """Red lamps that come in level pairs side by side are a car's taillights, not a traffic light: both go."""
+  h, w = rgb.shape[:2]
+  warm = [i for i, (_, box) in enumerate(lamps) if red_yellow_green(rgb, box) in ('red', 'yellow')]
+  mid = {i: ((lamps[i][1][0] + lamps[i][1][2]) / 2 / w, (lamps[i][1][1] + lamps[i][1][3]) / 2 / h) for i in warm}
+  paired = {i for i in warm for j in warm if i != j and abs(mid[i][1] - mid[j][1]) <= LAMP_PAIR_DY
+            and 0.005 < abs(mid[i][0] - mid[j][0]) <= LAMP_PAIR_DX}
+  return [lamp for i, lamp in enumerate(lamps) if i not in paired]
 
 
 def in_our_box(box, w: int, h: int) -> bool:
