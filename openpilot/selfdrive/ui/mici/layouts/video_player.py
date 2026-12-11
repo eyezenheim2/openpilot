@@ -1,4 +1,4 @@
-"""The last drive's video on the comma's screen, GoPro style: swipe down on the home screen while parked.
+"""The last drive's video on the comma's screen, GoPro style: swipe right on the home screen while parked.
 
 selfdrive/dashcam/player.py does the work in its own process (started when this opens, stopped when it closes): it
 finds the newest drive on the USB card (or the comma), mounting the card again if it was put away, and writes the
