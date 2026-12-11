@@ -110,6 +110,9 @@ later, from about 30 m. YOLO doesn't know the colour, so the light's own lit pix
 - Small model only, like stop signs. Stop signs and red lights are separate switches; with both on, the wide camera
   takes turns with the narrow one (or the USB front camera).
 - Status: `last_red` in /dev/shm/stopsign_status.json.
+- Stop snapshots, for tuning the red light detector: at every stop with no car within 25 m (openpilot engaged or not),
+  the top of the wide camera at 1280 px, 2 s in, then every 8 s (4 at most), and once as the car moves off. Kept on the
+  comma in /data/media/0/yolo_lights/snaps (snaps.jsonl says when, speed, engaged, lead), the newest 600.
 - Red lights don't use YOLO (it hardly ever found a red signal on the Dec 11 drives): `find_lamps` looks for the lit
   lamp itself, a small round bright red/amber/green blob in a dark housing, in our box.
 - Red or yellow (never green) in our box for 4 s counts as red: the wide camera sees red LEDs as orange, which reads

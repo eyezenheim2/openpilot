@@ -362,3 +362,30 @@ def test_lamp_finder_night_blown_out_middle():
   rgb[(yy - 80) ** 2 + (xx - 320) ** 2 <= 6] = (255, 250, 245)  # white middle, red halo
   lamps = s.find_lamps(rgb)
   assert len(lamps) == 1 and s.light_state(lamps, rgb)[0] in ('red', 'yellow')
+
+
+def test_stop_snaps_at_a_red_light_and_as_it_goes():
+  sn = s.StopSnaps()
+  assert sn.update(10.0, False, 0.0) is None
+  assert sn.update(0.0, False, 10.0) is None  # just stopped
+  assert sn.update(0.0, False, 12.0) == 'stop'  # 2 s in
+  assert sn.update(0.0, False, 15.0) is None
+  assert sn.update(0.0, False, 20.0) == 'stop'  # 8 s later
+  assert sn.update(0.5, False, 21.0) is None  # creeping
+  assert sn.update(3.0, False, 22.0) == 'go'  # moving off: the light's green
+  assert sn.update(3.0, False, 23.0) is None
+
+
+def test_stop_snaps_not_behind_a_car_or_more_than_the_limit(tmp_path):
+  sn = s.StopSnaps()
+  sn.update(0.0, True, 0.0)
+  assert sn.update(0.0, True, 5.0) is None  # a car close ahead: not at the light's line
+  assert sn.update(4.0, True, 6.0) is None  # nothing taken, so no 'go' either
+  sn = s.StopSnaps()
+  got = [sn.update(0.0, False, t) for t in range(0, 100)]
+  assert got.count('stop') == s.SNAP_PER_STOP
+  rgb = np.zeros((800, 1280, 3), np.uint8)
+  p = s.save_snap(rgb, 'stop', {'t': 1.0}, tmp_path)
+  assert p is not None and p.exists() and (tmp_path / 'snaps.jsonl').read_text().count('"stop"') == 1
+  from PIL import Image
+  assert Image.open(p).size == (1280, 440)

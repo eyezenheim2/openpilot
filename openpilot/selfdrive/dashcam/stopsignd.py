@@ -90,6 +90,14 @@ SEEN_KEEP = 10  # the status file keeps this many recent sightings, confirmed or
 CHECK_HZ = 4.0
 FRAME_MAX_AGE = 1.0  # s: an older USB frame (camera unplugged, recorder off) isn't used: back to the road cameras
 DECODE_SIZE = (640, 400)  # the camera's frame shrunk to fit this (YOLO's input is 416 anyway)
+SNAP_SIZE = (1280, 800)  # stop snapshots: the wide camera at this size (lamps are only a few px at DECODE_SIZE)
+SNAP_TOP = 0.55  # and only the top of it, where the lights hang
+SNAP_DIR = Path('/data/media/0/yolo_lights/snaps')  # kept on the comma, never uploaded
+SNAP_AFTER = 2.0  # s stopped (no car ahead) before the first snapshot
+SNAP_EVERY = 8.0  # s between snapshots while still stopped
+SNAP_PER_STOP = 4  # at most this many while stopped, plus one as the car moves off (the light gone green)
+SNAP_KEEP = 600  # files: the oldest go first (~60-120 KB each)
+SNAP_LEAD_M = 25.0  # a car ahead closer than this: not a stop at the light's line, no snapshot
 PARAMS_EVERY = 2.0
 THREADS = 2
 
@@ -362,6 +370,51 @@ class RedTracker:
     return False
 
 
+class StopSnaps:
+  """When to save a snapshot of the wide camera: stopped (driver or openpilot) with no car close ahead, SNAP_AFTER s
+  in, then every SNAP_EVERY s up to SNAP_PER_STOP, and once more as the car moves off. Mostly red lights: the
+  pictures the red light detector is tuned on."""
+  def __init__(self):
+    self.stopped_at, self.taken, self.next_at = None, 0, 0.0
+
+  def update(self, v_ego: float, lead_close: bool, now: float) -> str | None:
+    """'stop' or 'go' when a snapshot is due, else None."""
+    if v_ego < 0.3:
+      if self.stopped_at is None:
+        self.stopped_at, self.taken, self.next_at = now, 0, now + SNAP_AFTER
+      if not lead_close and self.taken < SNAP_PER_STOP and now >= self.next_at:
+        self.taken += 1
+        self.next_at = now + SNAP_EVERY
+        return 'stop'
+      return None
+    if self.stopped_at is not None and v_ego > 1.0:
+      took = self.taken
+      self.stopped_at, self.taken = None, 0
+      if took:
+        return 'go'
+    return None
+
+
+def save_snap(rgb: np.ndarray, kind: str, meta: dict, snap_dir: Path | None = None) -> Path | None:
+  """The top SNAP_TOP of a wide-camera picture as a JPEG (time_kind.jpg) and a line in snaps.jsonl; the oldest past
+  SNAP_KEEP are deleted."""
+  from PIL import Image
+  snap_dir = SNAP_DIR if snap_dir is None else snap_dir
+  try:
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    name = time.strftime('%Y%m%d_%H%M%S') + f'_{kind}.jpg'
+    top = rgb[:int(SNAP_TOP * rgb.shape[0])]
+    Image.fromarray(np.ascontiguousarray(top)).save(snap_dir / name, quality=85)
+    with open(snap_dir / 'snaps.jsonl', 'a') as f:
+      f.write(json.dumps({'file': name, 'kind': kind, **meta}) + '\n')
+    files = sorted(snap_dir.glob('*.jpg'))
+    for old in files[:max(0, len(files) - SNAP_KEEP)]:
+      old.unlink(missing_ok=True)
+    return snap_dir / name
+  except Exception:
+    return None  # a full disk: the detector keeps going
+
+
 class Turns:
   """Which camera to check next: they take turns, but once one sees a stop sign it keeps that camera until the sign
   is confirmed or `hold` s pass (whoever finds it first gets the second look too), then turns again."""
@@ -510,6 +563,8 @@ def main() -> None:
   streams = {'narrow': VisionStreamType.VISION_STREAM_NARROW_ROAD, 'wide': VisionStreamType.VISION_STREAM_WIDE_ROAD}
   clients = {c: VisionIpcClient("camerad", st, True) for c, st in streams.items()}  # conflate: the newest frame only
   shrink = {c: FrameShrinker() for c in streams}
+  snap_shrink, snaps, snap_due = FrameShrinker(SNAP_SIZE), StopSnaps(), None
+  sm = messaging.SubMaster(['carState', 'radarState', 'selfdriveState'])
   last_frame_id = dict.fromkeys(streams, -1)
   turns = Turns()
   usb_mtime = 0
@@ -527,6 +582,10 @@ def main() -> None:
   cloudlog.info("stopsignd: started")
   while True:
     now = time.monotonic()
+    sm.update(0)
+    lead = sm['radarState'].leadOne
+    due = snaps.update(sm['carState'].vEgo, bool(lead.present) and lead.dRel < SNAP_LEAD_M, now)
+    snap_due = due or snap_due  # taken on the next wide-camera frame
     if now >= next_params:
       small = small_model(params)
       want_signs, want_red = params.get_bool(PARAM), params.get_bool(RED_PARAM)
@@ -561,6 +620,11 @@ def main() -> None:
         if buf is not None and clients[cam].frame_id != last_frame_id[cam]:
           last_frame_id[cam] = clients[cam].frame_id
           rgb = shrink[cam](buf)
+          if cam == 'wide' and snap_due:  # stop snapshots, for tuning the red light detector (kept on the comma)
+            save_snap(snap_shrink(buf), snap_due, {'t': round(time.time(), 1),  # noqa: TID251
+                      'v': round(sm['carState'].vEgo, 1), 'engaged': sm['selfdriveState'].enabled,
+                      'lead_m': round(lead.dRel, 1) if lead.present else None})
+            snap_due = None
       if rgb is None:
         mode = 'waiting for the usb front camera' if usb_live else 'waiting for the road cameras'
       else:
