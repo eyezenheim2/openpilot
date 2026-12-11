@@ -157,6 +157,7 @@ class MiciHomeLayout(Widget):
     self._press_on_title = False
     self._press_pos: tuple[float, float] | None = None
     self._swipe_start: tuple[float, float] | None = None
+    self._swipe_last: tuple[float, float] | None = None
     self._video_player = None
 
     self._version_text = self._get_version_text()
@@ -243,16 +244,22 @@ class MiciHomeLayout(Widget):
     for ev in gui_app.mouse_events:
       if ev.slot != 0:
         continue
-      if ev.left_pressed:
-        on_home = abs(self.rect.x) < self.rect.width / 2
-        self._swipe_start = (ev.pos.x, ev.pos.y) if on_home else None
-      elif ev.left_released and self._swipe_start is not None:
-        start, self._swipe_start = self._swipe_start, None
-        dx, dy = ev.pos.x - start[0], ev.pos.y - start[1]
+      if ev.left_released:
+        start, last = self._swipe_start, self._swipe_last
+        self._swipe_start = self._swipe_last = None
+        if start is None or last is None:
+          continue
+        # where the finger last was while down: a touch screen's lift can report a stale or (0, 0) position
+        dx, dy = last[0] - start[0], last[1] - start[1]
         if abs(dx) >= SWIPE_SIDEWAYS_MIN_PX:
           cloudlog.info(f"home: swipe dx={dx:.0f} dy={dy:.0f} started={ui_state.started}")
         if abs(dy) < SWIPE_UPDOWN_PX and (dx >= SWIPE_RIGHT_PX or (dx <= -SWIPE_RIGHT_PX and not ui_state.started)):
           self._open_video()
+      elif ev.left_pressed or ev.left_down:
+        if self._swipe_start is None:  # the press (or the first sign of a finger down, if the press was missed)
+          if abs(self.rect.x) < self.rect.width / 2:  # home is the page on screen
+            self._swipe_start = (ev.pos.x, ev.pos.y)
+        self._swipe_last = (ev.pos.x, ev.pos.y)
 
   def _update_state(self):
     self._update_cards()
