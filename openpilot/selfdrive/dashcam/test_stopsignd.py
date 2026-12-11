@@ -1,3 +1,4 @@
+import json
 import numpy as np
 
 from openpilot.selfdrive.dashcam import stopsignd as s
@@ -28,7 +29,7 @@ def test_ignores_far_signs_other_classes_and_unsure_ones():
 def test_payload_round_trip():
   assert not s.parse(s.payload([]))
   raw = s.payload([(0.876, (10, 20, 50, 80))])
-  assert s.parse(raw) and raw == bytes((s.YOLO_VERSION, 1, 88, 15))
+  assert s.parse(raw) and raw[:4] == bytes((s.YOLO_VERSION, 1, 88, 15))  # the first four as before
   assert not s.parse(bytes((2, 1)))  # another version
 
 
@@ -194,3 +195,133 @@ def test_message_builds_with_the_real_schema():
   assert msg.which() == s.SERVICE and bytes(getattr(msg, s.SERVICE)) == raw and msg.valid
   with log.Event.from_bytes(msg.to_bytes()) as back:
     assert s.parse(bytes(getattr(back, s.SERVICE)))
+
+
+# ---- red lights (wide camera)
+
+def _light(colour: str, night: bool = False) -> np.ndarray:
+  """A 400x640 dark picture with a traffic light in the middle: three lamps, one lit."""
+  rgb = np.full((400, 640, 3), 20, np.uint8)
+  rgb[100:160, 310:330] = 35  # the housing
+  lamp = {'red': (0, (255, 40, 30)), 'yellow': (1, (255, 190, 20)), 'green': (2, (40, 255, 170))}[colour]
+  y = 102 + 19 * lamp[0]
+  rgb[y:y + 16, 312:328] = lamp[1]
+  if night:  # blown out to white in the middle, the colour only in the ring
+    rgb[y + 4:y + 12, 316:324] = 255
+  return rgb
+
+
+BOX = (310, 100, 330, 160)
+
+
+def test_light_colours():
+  for c in ('red', 'yellow', 'green'):
+    assert s.red_yellow_green(_light(c), BOX) == c
+    assert s.red_yellow_green(_light(c, night=True), BOX) == c
+  dark = np.full((400, 640, 3), 20, np.uint8)
+  assert s.red_yellow_green(dark, BOX) is None  # nothing lit: not sure
+
+
+def test_red_light_only_ours_and_green_cancels():
+  rgb = _light('red')
+  assert s.find_red_light([(0.6, BOX)], rgb) == 0.6
+  assert s.find_red_light([(0.6, (10, 100, 30, 160))], rgb) is None  # off to the side: a cross street's
+  both = rgb.copy()
+  both[:, 60:] = np.maximum(rgb[:, 60:], _light('green')[:, :-60])  # a green light 60 px to its right (a red arrow beside our green)
+  green_box = (370, 100, 390, 160)
+  assert s.find_red_light([(0.6, BOX), (0.5, green_box)], both) is None
+
+
+def test_payload_red_light():
+  raw = s.payload([], 0.71)
+  assert not s.parse(raw) and s.parse_red(raw) and raw[5] == 71
+  assert not s.parse_red(s.payload([]))
+  assert not s.parse_red(bytes((s.YOLO_VERSION, 0, 0, 0)))  # an old 4-byte message
+
+
+def test_red_lights_use_the_wide_camera():
+  t = s.Turns()
+  assert s.pick_cam(False, True, False, ['narrow', 'wide'], t, 0.0, 1) == 'wide'
+  assert s.pick_cam(False, True, True, ['narrow', 'wide'], t, 0.0, 1) == 'wide'  # the USB camera isn't needed
+  assert s.pick_cam(False, True, False, ['narrow'], t, 0.0, 1) is None  # no wide camera: no red lights
+  assert {s.pick_cam(True, True, True, ['narrow', 'wide'], t, 0.0, n) for n in (1, 2)} == {'usb', 'wide'}
+  assert s.pick_cam(True, False, True, ['narrow', 'wide'], t, 0.0, 1) == 'usb'  # stop signs only: as before
+
+
+def test_red_light_needs_checks_in_a_row():
+  c = s.InARow(2)
+  assert not c.update(True)
+  assert not c.update(False)  # a gap: start over
+  assert not c.update(True)
+  assert c.update(True) and c.update(True)
+
+
+def test_lights_log_describes_every_light(tmp_path):
+  rgb = _light('red')
+  side = (10, 100, 30, 160)
+  out = s.describe_lights([(0.6, BOX), (0.4, side)], rgb)
+  assert out[0]['colour'] == 'red' and out[0]['ours'] and out[0]['lit']['red'] > 0 and out[0]['px'] == 20 * 60
+  assert not out[1]['ours'] and out[1]['colour'] is None and out[1]['lit'] == {'red': 0, 'yellow': 0, 'green': 0}
+  s.log_lights({'lights': out}, tmp_path)
+  s.log_lights({'lights': []}, tmp_path)
+  (f,) = tmp_path.iterdir()
+  lines = f.read_text().splitlines()
+  assert len(lines) == 2 and json.loads(lines[0])['lights'][0]['colour'] == 'red'
+
+
+def test_colour_from_counts_matches_red_yellow_green():
+  for c in ('red', 'yellow', 'green'):
+    assert s.colour_from_counts(*s.colour_counts(_light(c), BOX)) == c
+  assert s.colour_from_counts({'red': 0, 'yellow': 0, 'green': 0}, 0) is None
+
+
+def test_red_light_only_in_the_top_half():
+  rgb = np.full((400, 640, 3), 20, np.uint8)
+  rgb[262:278, 312:328] = (255, 40, 30)  # a red lamp low in the picture: a brake light, not a traffic light
+  low = (310, 260, 330, 280)
+  assert s.red_yellow_green(rgb, low) == 'red'
+  assert s.find_red_light([(0.6, low)], rgb) is None
+  assert not s.describe_lights([(0.6, low)], rgb)[0]['ours']
+  assert s.find_red_light([(0.6, BOX)], _light('red')) == 0.6  # the same lamp up top counts
+
+
+def test_light_box_wider_to_the_right_but_not_the_edge_thing():
+  w, h = 640, 360
+  assert s.in_our_box((518, 71, 532, 105), w, h)  # a light on a far-right pole (0.82 across)
+  assert not s.in_our_box((567, 57, 639, 245), w, h)  # the tall thing at the right edge, there all drive
+  assert not s.in_our_box((300, 40, 330, 200), w, h)  # too tall to be a traffic light, even in the middle
+
+
+def test_light_state_green_wins_then_red_then_yellow():
+  rgb = np.full((400, 640, 3), 20, np.uint8)
+  for x, col in ((200, (255, 40, 30)), (300, (255, 190, 20)), (400, (40, 255, 170))):
+    rgb[102:118, x + 2:x + 18] = col
+  red, yellow, green = (200, 100, 220, 160), (300, 100, 320, 160), (400, 100, 420, 160)
+  assert s.light_state([(0.5, red), (0.6, yellow), (0.7, green)], rgb) == ('green', 0.7)
+  assert s.light_state([(0.5, red), (0.6, yellow)], rgb) == ('red', 0.5)
+  assert s.light_state([(0.6, yellow)], rgb) == ('yellow', 0.6)
+  assert s.light_state([], rgb) == (None, None)
+
+
+def test_red_tracker_long_yellow_is_red():
+  t = s.RedTracker(needed=2, hold=4.0, gap=1.6)
+  assert not t.update('yellow', 0.0)
+  assert not t.update('yellow', 0.7)
+  assert not t.update(None, 1.4)  # missed once: a short gap keeps the count
+  assert not t.update('yellow', 2.1)
+  assert not t.update('yellow', 3.5)
+  assert t.update('yellow', 4.2)  # 4 s of red-or-yellow: a red that reads orange
+  assert not t.update('green', 4.9)  # green starts over
+  assert not t.update('yellow', 5.6)
+
+
+def test_red_tracker_gap_starts_over_and_red_in_a_row_is_quick():
+  t = s.RedTracker(needed=2, hold=4.0, gap=1.6)
+  t.update('yellow', 0.0)
+  t.update('yellow', 1.0)
+  t.update(None, 3.0)  # lost it for 2 s
+  assert not t.update('yellow', 3.7)
+  assert not t.update('yellow', 6.0)  # 2.3 s gap again
+  assert not t.update('red', 6.7)
+  assert t.update('red', 7.4)  # red twice in a row: right away
+  assert not t.update(None, 8.1)

@@ -118,7 +118,8 @@ def blindspot_small(started, params, CP) -> bool:
 def yolo_stop_sign(started, params, CP) -> bool:
   # narrow road camera stop signs (selfdrive/dashcam/stopsignd.py): only confirms a stop the model already plans.
   # Idles by itself while the chestnut (big model) is on the port.
-  return started and params.get_bool("YoloStopSign")
+  # Also for YOLO red lights (YoloRedLight): the same YOLO pass.
+  return started and (params.get_bool("YoloStopSign") or params.get_bool("YoloRedLight"))
 
 def passenger_car_warning(started, params, CP) -> bool:
   # a car camping in the passenger-side blind spot, from the driver camera (selfdrive/dashcam/passengerd.py): warns only

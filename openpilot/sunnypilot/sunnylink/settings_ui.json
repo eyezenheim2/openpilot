@@ -2268,6 +2268,12 @@
               "description": "Experiment, small model only: the narrow road camera spots stop signs (YOLO) for the full stop, for cars whose camera only reads speed signs. Off while the chestnut is on the port. While on, the car's own stop signs are ignored. Needs onnxruntime and the model, once: python -m openpilot.selfdrive.dashcam.stopsignd setup."
             },
             {
+              "key": "YoloRedLight",
+              "widget": "toggle",
+              "title": "YOLO Red Lights",
+              "description": "Experiment, small model only, city streets only (never on a freeway): the narrow road camera spots red lights (YOLO). Works with the model: only when Experimental Mode is already slowing down for the light, the slowdown becomes a full stop before the line, and the car waits there until you press the gas, also after the light turns green. A green light in front of you cancels it. Needs Stop-Line Assist; the same setup as YOLO Stop Signs."
+            },
+            {
               "key": "PassengerCarWarning",
               "widget": "toggle",
               "title": "Car On Your Right",

@@ -38,7 +38,7 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
                                                                SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S,
-                                                               FingerprintSpeech, chime_for_missing, CAR_ON_RIGHT, CAR_ON_RIGHT_CAPTION,
+                                                               FingerprintSpeech, chime_for_missing, CAR_ON_RIGHT, CAR_ON_RIGHT_CAPTION, CHIME, RED_LIGHT_CAPTION, RED_LIGHT_STOPPING,
                                                                GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -82,8 +82,12 @@ UNKNOWN_GEAR = car.CarState.GearShifter.unknown
 WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255), (0, 230, 90), (255, 190, 40),
                                                 (255, 150, 30), (255, 90, 70), (60, 220, 200))
 TIME_ACCENT = (200, 210, 225)
+RED_LIGHT_ACCENT = (235, 50, 40)  # the red light caption's red, with a small traffic light drawn before it
+RED_LIGHT_CAPTION_S = 4.0  # s the "Red light · Stopping" caption stays up
+RED_NOTE_FRESH_S = 3.0  # s: stop_line_assist's note counts this long after it's written
 POTHOLE_ACCENT = (255, 205, 0)  # the pothole sign's road-sign yellow (not openpilot's orange/red alert colors)
-ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE, CAR_ON_RIGHT_CAPTION[0])
+ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE, CAR_ON_RIGHT_CAPTION[0],
+                       RED_LIGHT_CAPTION[0])
 ACCENT = {
   Msg.PLANTED: TEAL, Msg.LANES_FADED: AMBER, Msg.WAITING: WHITE, Msg.PULLING_AWAY: GREEN, Msg.GOING: GREEN,
   Msg.SIGN_GO: GREEN, Msg.GREEN_LIGHT: GREEN, Msg.ROAD_CLEAR: GREEN, Msg.SET_SPEED_UP: GREEN, Msg.SET_SPEED_DOWN: BLUE,
@@ -490,6 +494,7 @@ class DriveNarrator(Widget):
     self._lane_nudge = LaneNudgePrompt()
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
     self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
+    self._red_said: int | None = None  # id of the last red-light stop handled (stop_line_assist's note)
     self._camper_said: str | None = None  # id of the last passenger-side car warning handled (passengerd)
     self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
@@ -782,6 +787,30 @@ class DriveNarrator(Widget):
     self._time_caption, self._time_caption_until = CAR_ON_RIGHT_CAPTION, now + CAR_ON_RIGHT_CAPTION_S
     cloudlog.info(f"narrator: {w['kind']} camping on the right")
 
+  def _update_red_light(self, now: float) -> None:
+    """Stop-line assist committed to a red-light stop (YOLO, wide camera): a chime, "Red light, stopping." and "Red light · Stopping" with a
+    small traffic light, so it's clear the stop is the red light detector's, not the model's. With narration off too;
+    no chime while a tap has the voice muted."""
+    if not ui_state.started:
+      return
+    try:
+      import json
+      from openpilot.selfdrive.controls.lib.stop_line_assist import RED_NOTE_PATH
+      with open(RED_NOTE_PATH) as f:
+        note = json.load(f)
+      n, t = int(note['id']), float(note['time'])
+    except (OSError, ValueError, KeyError, TypeError):
+      return
+    if n == self._red_said or not 0.0 <= time.monotonic() - t <= RED_NOTE_FRESH_S:
+      return
+    self._red_said = n
+    self._saying_curve = False
+    if self._voice:  # the chime, then "Red light, stopping." (just the chime until make_clips.py has made the words)
+      said = part_path(RED_LIGHT_STOPPING, self._voice_dir, NARRATION_DIR).exists()
+      self._say([CHIME, RED_LIGHT_STOPPING] if said else [CHIME])
+    self._time_caption, self._time_caption_until = RED_LIGHT_CAPTION, now + RED_LIGHT_CAPTION_S
+    cloudlog.info("narrator: red light stop")
+
   @staticmethod
   def _experimental() -> bool:
     sm = ui_state.sm
@@ -1002,6 +1031,7 @@ class DriveNarrator(Widget):
     self._update_park(now)
     self._update_pothole(now)
     self._update_camper(now)
+    self._update_red_light(now)
 
     sm = ui_state.sm
     if not self._enabled or not ui_state.started or sm.recv_frame['carControl'] < ui_state.started_frame:
@@ -1035,7 +1065,7 @@ class DriveNarrator(Widget):
     visible = msg != Msg.NONE
     # the time (said while waiting in traffic) shows over "Waiting for"; a road warning over those too
     if time_up and msg in (Msg.NONE, Msg.WAITING):
-      accent = POTHOLE_ACCENT if road_warning else TIME_ACCENT
+      accent = (RED_LIGHT_ACCENT if self._time_caption[0] == RED_LIGHT_CAPTION[0] else POTHOLE_ACCENT) if road_warning else TIME_ACCENT
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
@@ -1095,7 +1125,9 @@ class DriveNarrator(Widget):
       t_ext, sep_ext, s_ext = widths(size)
       total = t_ext.x + sep_ext.x + s_ext.x
 
-    w, h = total + pad_x * 2, t_ext.y + pad_y * 2
+    icon = title == RED_LIGHT_CAPTION[0]  # a small traffic light, the top lamp lit, before "Red light"
+    icon_w = t_ext.y * 0.45 + 10 if icon else 0
+    w, h = total + icon_w + pad_x * 2, t_ext.y + pad_y * 2
     cx = rect.x + rect.width / 2
     box = rl.Rectangle(cx - w / 2, rect.y + 110, w, h)
 
@@ -1103,6 +1135,13 @@ class DriveNarrator(Widget):
     rl.draw_rectangle_rounded(box, 0.5, 8, rl.Color(0, 0, 0, a(0.8)))
     rl.draw_rectangle_rounded_lines_ex(box, 0.5, 8, 2.0, rl.Color(*accent, a(0.9)))
     x, y = box.x + pad_x, box.y + pad_y
+    if icon:
+      bw, bh = t_ext.y * 0.45, t_ext.y
+      rl.draw_rectangle_rounded(rl.Rectangle(x, y, bw, bh), 0.4, 6, rl.Color(40, 40, 40, a(1.0)))
+      r = bw * 0.32
+      for i, col in enumerate(((235, 50, 40), (70, 60, 20), (20, 60, 40))):  # red lit, yellow and green dark
+        rl.draw_circle(int(x + bw / 2), int(y + bh * (i + 0.5) / 3), r, rl.Color(*col, a(1.0)))
+      x += icon_w
     rl.draw_text_ex(font, title, rl.Vector2(x, y), size, 0, rl.Color(255, 255, 255, a(1.0)))
     x += t_ext.x
     rl.draw_text_ex(font_sub, sep, rl.Vector2(x, y), size, 0, rl.Color(160, 165, 170, a(1.0)))

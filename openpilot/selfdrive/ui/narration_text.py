@@ -222,7 +222,9 @@ CAR_RECOGNIZED = "Car recognized."
 # a car camping in the passenger-side blind spot (selfdrive/dashcam/passengerd.py, from the driver camera)
 CAR_ON_RIGHT = "Car on your right."
 CAR_ON_RIGHT_CAPTION = ("Car on your right", "Blind spot")
-ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT]
+RED_LIGHT_CAPTION = ("Red light", "Stopping")  # YOLO red light: stop-line assist is the one stopping (with a chime)
+RED_LIGHT_STOPPING = "Red light, stopping."  # said after the chime (made on the comma: ON_DEVICE_CLIPS)
+ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT, RED_LIGHT_STOPPING]
 FINGERPRINT_CAPTION_S = 8.0  # s the "Car recognized · Honda Accord" caption stays up (the popup covers the first ~4 s)
 
 

@@ -14,6 +14,12 @@ Two triggers, both only with no lead car at or before the stop:
     otherwise pull the car along. Once stopped, the car stays stopped until the driver presses the gas (or
     disengages): it never drives on from a stop sign by itself. The braking tapers off over the last
     ~7 mph (TAIL_V) so the stop settles gently instead of ending with a dip-and-rebound.
+Red lights with YOLO (YoloRedLight, stopsignd.py): works hand in hand with the model, it never starts a stop by itself.
+Only when YOLO has confirmed a red light of ours AND the model is already slowing down for it (planned speed below
+RED_SLOW_V within RED_MAX_DIST) but isn't planning a full stop (that case is the plain full-stop trigger above), the
+slowdown becomes a full stop short of the model's slow point, like a stop sign, and the car waits there until the
+driver presses the gas: it never drives on when the light turns green. City streets only: never on a freeway (by the
+map's speed limit or road name, or without the map by speed, as the drive narrator does).
 Full stops (lights) use the same tapered profile, aiming STOP_MARGIN short of the model's stop only up to a comfortable
 decel (see LIGHT_COMFORT_DECEL) and never letting the car reach the model's own stop point.
 
@@ -27,6 +33,11 @@ Otherwise only ever adds braking, never throttle: the output is min(model accel,
 (speed-dependent, -3.0 m/s2 at speed easing to -1.8 near standstill) and jerk-limited. Gas, a lead appearing before the
 stop, leaving Experimental Mode or disengaging cancels it. Any internal error disables it for the drive.
 """
+import json
+import os
+import re
+import time
+
 import numpy as np
 
 from openpilot.common.params import Params
@@ -72,6 +83,28 @@ YOLO_SERVICE = 'customReservedRawData2'  # stopsignd: the narrow road camera's s
 SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling stop as a stop sign
 YOLO_SIGN_MEMORY = 6.0  # s: the same for YOLO: the narrow camera sees the sign from further out (and ~2 checks a
                         # second on the comma), often well before the model starts slowing for it
+RED_MEMORY = 2.5  # s: a red light confirmed this recently (the wide camera is checked about once a second when it
+                  # takes turns with the narrow one for stop signs)
+RED_SLOW_V = 4.5  # m/s (~10 mph): the model has to be planning to slow below this ...
+RED_MAX_DIST = 60.0  # m: ... with the slow point this close
+RED_SPEED = (2.0, 20.0)  # m/s: our speed range (up to ~45 mph)
+FREEWAY_LIMIT = 50.0 / 2.23694  # m/s: with the map, a speed limit this high or more is a freeway (drive narrator's rule)
+FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)
+FREEWAY_NO_MAP_V = 45.0 / 2.23694  # m/s: without the map (no GPS fix, no map data), this fast counts as a freeway
+RED_NOTE_PATH = '/dev/shm/red_light_stop.json'  # {'id', 'time' (monotonic)}: the drive narrator's icon and chime
+
+
+def write_red_note(n: int, path: str = RED_NOTE_PATH) -> None:
+  """Tell the screen a red-light stop was committed (red light icon + chime). Never fails the planner."""
+  try:
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+      json.dump({'id': n, 'time': time.monotonic()}, f)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -144,6 +177,8 @@ class StopLineAssist:
     self.tsr_mono = 0
     self.yolo_mono = 0
     self.yolo_seen_t = -1e9
+    self.red_enabled = self.params.get_bool("YoloRedLight")
+    self.red_seen_t = -1e9
     self.ref_watch = ReferenceWatch()
     self.ref = None
     self.model_name = ''
@@ -237,10 +272,46 @@ class StopLineAssist:
       raw = bytes(sm[YOLO_SERVICE])
       if len(raw) >= 2 and raw[0] == YOLO_VERSION and raw[1] == 1:
         self.yolo_seen_t = self.t
+      if len(raw) >= 5 and raw[0] == YOLO_VERSION and raw[4] == 1:
+        self.red_seen_t = self.t
 
   def _sign_confirmed(self) -> bool:
     return (self.t - self.sign_seen_t < SIGN_MEMORY or
             self.t - getattr(self, 'yolo_seen_t', -1e9) < YOLO_SIGN_MEMORY)
+
+  def _red_confirmed(self) -> bool:
+    return getattr(self, 'red_enabled', False) and self.t - getattr(self, 'red_seen_t', -1e9) < RED_MEMORY
+
+  @staticmethod
+  def _on_freeway(sm, v_ego: float) -> bool:
+    """By the map where it knows the road (a high speed limit, or a freeway's name), else by speed."""
+    try:
+      if sm.alive['liveMapDataSP'] and sm.valid['liveMapDataSP']:
+        lmd = sm['liveMapDataSP']
+        name = str(lmd.roadName)
+        if lmd.speedLimitValid or name:
+          return bool((lmd.speedLimitValid and lmd.speedLimit >= FREEWAY_LIMIT) or FREEWAY_NAME.search(name))
+    except (AttributeError, KeyError, TypeError):
+      pass
+    return v_ego >= FREEWAY_NO_MAP_V
+
+  def _red_light_dist(self, sm, v_ego: float, v, x) -> float | None:
+    """Distance to stop at if YOLO's red light is ours and the model is already slowing for it, else None."""
+    if not (RED_SPEED[0] < v_ego < RED_SPEED[1]) or self.odo < self.cooldown_until:
+      return None
+    i = int(np.argmin(v))
+    if v[i] >= RED_SLOW_V or v[i] < STOP_V or v[i] > v_ego - 0.5:  # not slowing (or a full stop: handled above)
+      return None
+    slow_x = float(x[i])
+    if not (ROLL_MIN_DIST < slow_x < RED_MAX_DIST):
+      return None
+    if sm['radarState'].leadOne.present:  # any lead car, however far: the model follows it, a red light never starts a stop
+      return None
+    if self._on_freeway(sm, v_ego):
+      return None
+    dist = max(MIN_TARGET_DIST, SIGN_STOP_FRACTION * slow_x - SIGN_STOP_MARGIN)
+    comfortable = max(v_ego * v_ego - TAIL_V * TAIL_V, 0.0) / (2.0 * SIGN_COMFORT_DECEL) + _tail_dist(min(v_ego, TAIL_V))
+    return max(dist, min(comfortable, slow_x - SIGN_SLOW_POINT_GAP))
 
   # ------------------------------------------------------------ update
   def _target(self, sm, v_ego: float) -> float | None:
@@ -282,6 +353,17 @@ class StopLineAssist:
         self.hold_t = self.latch_t = 0.0
         self.held = False
         return self._sign_accel(v_ego, dist)
+
+    if self._red_confirmed():
+      dist = self._red_light_dist(sm, v_ego, v, x)
+      if dist is not None:  # latched and held like a stop sign: waits for the gas, not for the green
+        cloudlog.event("stop_line_assist: red light (YOLO)", v_ego=round(v_ego, 1), dist=round(dist, 1))
+        self.red_stops = getattr(self, 'red_stops', 0) + 1
+        write_red_note(self.red_stops)
+        self.sign_stop_at = self.odo + dist
+        self.hold_t = self.latch_t = 0.0
+        self.held = False
+        return self._sign_accel(v_ego, dist)
     return None
 
   def _sign_accel(self, v_ego: float, remaining: float) -> float:
@@ -312,6 +394,7 @@ class StopLineAssist:
       self.enabled = self.params.get_bool("StopLineAssist")
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
       self.yolo_only = self.params.get_bool("YoloStopSign")
+      self.red_enabled = self.params.get_bool("YoloRedLight")
       try:
         self._update_reference(sm)
       except Exception:

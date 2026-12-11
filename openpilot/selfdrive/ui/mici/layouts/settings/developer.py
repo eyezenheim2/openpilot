@@ -180,6 +180,10 @@ class DeveloperLayoutMici(NavScroller):
                                              description="Experiment, small model only: the narrow road camera spots stop signs " +
                                                          "(YOLO) for the full stop, for cars whose camera only reads speed signs. " +
                                                          "Off while the chestnut is on the port. While on, the car's own stop signs are ignored.")
+    self._yolo_red_toggle = BigParamControl("yolo red lights", "YoloRedLight",
+                                            description="Experiment, small model only, city streets only: when the model is " +
+                                                        "already slowing for a red light YOLO sees, a full stop before the line. " +
+                                                        "The car waits there until you press the gas. Off while the chestnut is on.")
     self._passenger_car_toggle = BigParamControl("car on your right", "PassengerCarWarning",
                                                  description="The driver camera watches the passenger windows: YOLO " +
                                                              "by day, headlights at night. A car that stays on your right " +
@@ -316,6 +320,7 @@ class DeveloperLayoutMici(NavScroller):
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("YoloStopSign", self._yolo_stop_toggle),
+      ("YoloRedLight", self._yolo_red_toggle),
       ("PassengerCarWarning", self._passenger_car_toggle),
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
