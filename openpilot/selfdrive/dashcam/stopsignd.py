@@ -74,6 +74,7 @@ MIN_BOX_FRAC = 0.025  # box height / picture height: close enough to be the sign
 HITS_NEEDED, HIT_WINDOW = 2, 2.5  # stop signs in this many checked frames within this many seconds (a check takes
                                  # ~0.45 s on the comma, so ~2 a second: 1.2 s left no room for one missed frame)
 CAMS = ('narrow', 'wide')
+LIGHTS_LOG_DIR = Path('/data/media/0/yolo_lights')  # every wide-camera check that finds a traffic light (lights log)
 SEEN_KEEP = 10  # the status file keeps this many recent sightings, confirmed or not
 CHECK_HZ = 4.0
 FRAME_MAX_AGE = 1.0  # s: an older USB frame (camera unplugged, recorder off) isn't used: back to the road cameras
@@ -107,30 +108,66 @@ def find_stop_signs(out: np.ndarray, ratio: float, img_h: int, min_score: float 
   return sorted(found, reverse=True)
 
 
-def red_yellow_green(rgb: np.ndarray, box) -> str | None:
-  """The colour a traffic light shows, from its lit pixels inside the box: 'red', 'yellow', 'green', or None (not
-  sure: too few lit pixels, or no clear winner)."""
+def colour_counts(rgb: np.ndarray, box) -> tuple[dict, int]:
+  """Lit pixels of each colour inside a traffic light's box, and the box's size in pixels."""
   h, w = rgb.shape[:2]
   x0, y0, x1, y1 = box
   x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
   if x1 - x0 < 2 or y1 - y0 < 2:
-    return None
+    return {'red': 0, 'yellow': 0, 'green': 0}, 0
   c = rgb[y0:y1, x0:x1].reshape(-1, 3).astype(np.int32)
   mx, mn = c.max(1), c.min(1)
   sat = np.where(mx > 0, (mx - mn) * 255 // np.maximum(mx, 1), 0)
   lit = (mx >= LIT_V) & (sat >= LIT_S)
   if not lit.any():
-    return None
+    return {'red': 0, 'yellow': 0, 'green': 0}, len(c)
   r, g, b = c[lit, 0], c[lit, 1], c[lit, 2]
   d = np.maximum((mx - mn)[lit], 1).astype(np.float32)
   m = mx[lit]
   hue = np.where(m == r, ((g - b) / d) % 6, np.where(m == g, (b - r) / d + 2, (r - g) / d + 4)) * 60  # degrees
-  counts = {'red': int(((hue < 20) | (hue >= 330)).sum()), 'yellow': int(((hue >= 20) & (hue < 70)).sum()),
-            'green': int(((hue >= 110) & (hue < 210)).sum())}  # a traffic green is blue-green
+  return {'red': int(((hue < 20) | (hue >= 330)).sum()), 'yellow': int(((hue >= 20) & (hue < 70)).sum()),
+          'green': int(((hue >= 110) & (hue < 210)).sum())}, len(c)  # a traffic green is blue-green
+
+
+def colour_from_counts(counts: dict, n_px: int) -> str | None:
+  """'red', 'yellow', 'green', or None (not sure: too few lit pixels, or no clear winner)."""
+  if n_px == 0:
+    return None
   best, second = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:2]
-  if best[1] < max(LIT_MIN_PX, LIT_MIN_FRAC * len(c)) or best[1] < LIT_WIN * second[1]:
+  if best[1] == 0 or best[1] < max(LIT_MIN_PX, LIT_MIN_FRAC * n_px) or best[1] < LIT_WIN * second[1]:
     return None
   return best[0]
+
+
+def red_yellow_green(rgb: np.ndarray, box) -> str | None:
+  """The colour a traffic light shows, from its lit pixels inside the box: 'red', 'yellow', 'green', or None (not
+  sure: too few lit pixels, or no clear winner)."""
+  return colour_from_counts(*colour_counts(rgb, box))
+
+
+def describe_lights(lights, rgb: np.ndarray) -> list[dict]:
+  """Every traffic light YOLO found, for the lights log: score, box, where its middle is across the picture (0-1),
+  whether that's ours (LIGHT_MID), the lit pixels of each colour and the colour called (None: not sure)."""
+  w = rgb.shape[1]
+  out = []
+  for score, box in lights:
+    counts, n_px = colour_counts(rgb, box)
+    cx = (box[0] + box[2]) / 2 / w
+    out.append({'score': round(float(score), 2), 'box': [int(v) for v in box], 'cx': round(cx, 2),
+                'ours': bool(LIGHT_MID[0] <= cx <= LIGHT_MID[1]), 'px': n_px, 'lit': counts,
+                'colour': colour_from_counts(counts, n_px)})
+  return out
+
+
+def log_lights(entry: dict, log_dir: Path | None = None) -> None:
+  """One line of the lights log (JSON), in a file a day. Kept on the comma: never uploaded."""
+  log_dir = LIGHTS_LOG_DIR if log_dir is None else log_dir
+  try:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / time.strftime('%Y-%m-%d.jsonl'), 'a') as f:
+      f.write(json.dumps(entry) + '\n')
+  except OSError:
+    pass  # a full disk or a read-only mount: the detector keeps going
 
 
 def find_red_light(lights, rgb: np.ndarray) -> float | None:
@@ -244,12 +281,14 @@ class StopSignDetector:
 
   def detect_all(self, rgb: np.ndarray, lights: bool = True):
     """One YOLO pass: (stop signs, score of a red light of ours or None)."""
+    self.last_lights = []
     x, r = pedestrians.letterbox(rgb)
     out = self.sess.run(None, {self.input: x})[0][0]
     signs = find_stop_signs(out, r, rgb.shape[0])
     if not lights:
       return signs, None
     found = find_stop_signs(out, r, rgb.shape[0], LIGHT_MIN_SCORE, LIGHT_MIN_BOX_FRAC, LIGHT_CLASS)
+    self.last_lights = found
     return signs, find_red_light(found, rgb)
 
 
@@ -400,6 +439,10 @@ def main() -> None:
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
           red_ok = cam == RED_CAM and red_confirm.update(red is not None)
+          if cam == RED_CAM and want_red and det.last_lights:
+            log_lights({'t': round(time.time(), 2), 'size': [rgb.shape[1], rgb.shape[0]],  # noqa: TID251
+                        'lights': describe_lights(det.last_lights, rgb),
+                        'red': None if red is None else round(red, 2), 'confirmed': bool(red_ok)})
           if red_ok:
             last_red = {'t': round(time.time(), 1), 'cam': cam, 'score': round(red, 2)}  # noqa: TID251
           if cam != 'usb' and want_signs:

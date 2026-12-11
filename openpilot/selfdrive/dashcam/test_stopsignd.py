@@ -1,3 +1,4 @@
+import json
 import numpy as np
 
 from openpilot.selfdrive.dashcam import stopsignd as s
@@ -253,3 +254,22 @@ def test_red_light_needs_checks_in_a_row():
   assert not c.update(False)  # a gap: start over
   assert not c.update(True)
   assert c.update(True) and c.update(True)
+
+
+def test_lights_log_describes_every_light(tmp_path):
+  rgb = _light('red')
+  side = (10, 100, 30, 160)
+  out = s.describe_lights([(0.6, BOX), (0.4, side)], rgb)
+  assert out[0]['colour'] == 'red' and out[0]['ours'] and out[0]['lit']['red'] > 0 and out[0]['px'] == 20 * 60
+  assert not out[1]['ours'] and out[1]['colour'] is None and out[1]['lit'] == {'red': 0, 'yellow': 0, 'green': 0}
+  s.log_lights({'lights': out}, tmp_path)
+  s.log_lights({'lights': []}, tmp_path)
+  (f,) = tmp_path.iterdir()
+  lines = f.read_text().splitlines()
+  assert len(lines) == 2 and json.loads(lines[0])['lights'][0]['colour'] == 'red'
+
+
+def test_colour_from_counts_matches_red_yellow_green():
+  for c in ('red', 'yellow', 'green'):
+    assert s.colour_from_counts(*s.colour_counts(_light(c), BOX)) == c
+  assert s.colour_from_counts({'red': 0, 'yellow': 0, 'green': 0}, 0) is None
