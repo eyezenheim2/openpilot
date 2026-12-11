@@ -273,3 +273,13 @@ def test_colour_from_counts_matches_red_yellow_green():
   for c in ('red', 'yellow', 'green'):
     assert s.colour_from_counts(*s.colour_counts(_light(c), BOX)) == c
   assert s.colour_from_counts({'red': 0, 'yellow': 0, 'green': 0}, 0) is None
+
+
+def test_red_light_only_in_the_top_half():
+  rgb = np.full((400, 640, 3), 20, np.uint8)
+  rgb[262:278, 312:328] = (255, 40, 30)  # a red lamp low in the picture: a brake light, not a traffic light
+  low = (310, 260, 330, 280)
+  assert s.red_yellow_green(rgb, low) == 'red'
+  assert s.find_red_light([(0.6, low)], rgb) is None
+  assert not s.describe_lights([(0.6, low)], rgb)[0]['ours']
+  assert s.find_red_light([(0.6, BOX)], _light('red')) == 0.6  # the same lamp up top counts

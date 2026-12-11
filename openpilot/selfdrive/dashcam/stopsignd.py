@@ -63,6 +63,7 @@ RED_CAM = 'wide'  # red lights: the wide road camera only. It keeps the light in
                   # a light ~1 m tall is ~6 px of the 400 px picture at ~30 m
 LIGHT_MIN_BOX_FRAC = 0.01  # box height / picture height (4 px: YOLO itself rarely finds them smaller)
 LIGHT_MID = (0.3, 0.7)  # only lights whose middle is in this part of the wide picture's width: ours, not a cross street's
+LIGHT_TOP = 0.5  # and whose middle is in the top half of the picture: a red light hangs above the road, brake lights are below
 LIT_V, LIT_S = 150, 90  # a lit pixel: brightness and saturation (0-255). At night the middle of a light blows out to
                         # white (no saturation), so it's the coloured ring around it that counts
 LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
@@ -147,14 +148,15 @@ def red_yellow_green(rgb: np.ndarray, box) -> str | None:
 
 def describe_lights(lights, rgb: np.ndarray) -> list[dict]:
   """Every traffic light YOLO found, for the lights log: score, box, where its middle is across the picture (0-1),
-  whether that's ours (LIGHT_MID), the lit pixels of each colour and the colour called (None: not sure)."""
-  w = rgb.shape[1]
+  whether that's in our box (LIGHT_MID across, LIGHT_TOP up and down), the lit pixels of each colour and the colour
+  called (None: not sure)."""
+  h, w = rgb.shape[:2]
   out = []
   for score, box in lights:
     counts, n_px = colour_counts(rgb, box)
-    cx = (box[0] + box[2]) / 2 / w
-    out.append({'score': round(float(score), 2), 'box': [int(v) for v in box], 'cx': round(cx, 2),
-                'ours': bool(LIGHT_MID[0] <= cx <= LIGHT_MID[1]), 'px': n_px, 'lit': counts,
+    out.append({'score': round(float(score), 2), 'box': [int(v) for v in box],
+                'cx': round((box[0] + box[2]) / 2 / w, 2), 'cy': round((box[1] + box[3]) / 2 / h, 2),
+                'ours': in_our_box(box, w, h), 'px': n_px, 'lit': counts,
                 'colour': colour_from_counts(counts, n_px)})
   return out
 
@@ -170,13 +172,19 @@ def log_lights(entry: dict, log_dir: Path | None = None) -> None:
     pass  # a full disk or a read-only mount: the detector keeps going
 
 
+def in_our_box(box, w: int, h: int) -> bool:
+  """A light whose middle is in our box: the middle of the picture across (LIGHT_MID) and its top half (LIGHT_TOP)."""
+  cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+  return LIGHT_MID[0] * w <= cx <= LIGHT_MID[1] * w and cy <= LIGHT_TOP * h
+
+
 def find_red_light(lights, rgb: np.ndarray) -> float | None:
-  """Of YOLO's traffic lights, the best score of a red one near the middle of the picture (ours), or None. A green
+  """Of YOLO's traffic lights, the best score of a red one in our box (the top half, near the middle), or None. A green
   one there means none: with a red arrow next to our green, it's not ours to stop for."""
-  w = rgb.shape[1]
+  h, w = rgb.shape[:2]
   red = None
   for score, box in lights:
-    if not (LIGHT_MID[0] * w <= (box[0] + box[2]) / 2 <= LIGHT_MID[1] * w):
+    if not in_our_box(box, w, h):
       continue
     colour = red_yellow_green(rgb, box)
     if colour == 'green':
