@@ -1,6 +1,7 @@
 import numpy as np
 
 from openpilot.selfdrive.dashcam import passengerd as p
+from openpilot.selfdrive.dashcam import pedestrians
 
 MPH40 = 40 / p.MS_TO_MPH
 MPH15 = 15 / p.MS_TO_MPH
@@ -48,6 +49,33 @@ def test_slowing_down_starts_over():
     assert not c.update(i / 2, True, MPH40)
   c.update(4.0, True, MPH15)  # a light
   assert not any(c.update(4.5 + i / 2, True, MPH40) for i in range(8))  # 4 s more: not 5 since slowing
+
+
+def _yolo_out(boxes):
+  """A fake YOLOX output (3549 x 85) holding these (cid, score, cx, cy, w, h) boxes, in the 416 input's pixels."""
+  out = np.full((len(pedestrians.GRID), 85), -50.0, np.float32)
+  out[:, 4] = 0.0
+  out[:, 5:] = 0.0
+  for k, (cid, score, cx, cy, w, h) in enumerate(boxes):
+    i = 3000 + k  # a stride-16 cell
+    s = pedestrians.STRIDE[i, 0]
+    out[i, 0:2] = (cx / s - pedestrians.GRID[i, 0], cy / s - pedestrians.GRID[i, 1])
+    out[i, 2:4] = (np.log(w / s), np.log(h / s))
+    out[i, 4] = 1.0
+    out[i, 5 + cid] = score
+  return out
+
+
+def test_only_close_vehicles_count():
+  w = h = 416  # ratio 1
+  out = _yolo_out([(2, 0.9, 100, 200, 120, 70),   # a car close beside us
+                   (7, 0.8, 250, 250, 260, 220),  # a truck right beside us, filling much of the window
+                   (2, 0.9, 300, 100, 40, 20),    # far away across the road: too small
+                   (2, 0.4, 200, 300, 120, 70),   # unsure: below MIN_SCORE
+                   (2, 0.8, 208, 208, 400, 400),  # our own window frame: too big
+                   (0, 0.9, 300, 300, 60, 120)])  # a person: not a vehicle
+  found = p.find_vehicles(out, 1.0, w, h)
+  assert sorted(f[0] for f in found) == ['car', 'truck']
 
 
 def test_warning_file_round_trip(tmp_path):

@@ -181,9 +181,10 @@ class DeveloperLayoutMici(NavScroller):
                                                          "(YOLO) for the full stop, for cars whose camera only reads speed signs. " +
                                                          "Off while the chestnut is on the port. While on, the car's own stop signs are ignored.")
     self._passenger_car_toggle = BigParamControl("car on your right", "PassengerCarWarning",
-                                                 description="Dusk and night: the driver camera watches the passenger " +
-                                                             "windows for headlights. Lights that stay on your right for " +
-                                                             "5 s at 25 mph or more: \"Car on your right.\" Warns only.")
+                                                 description="Small model only: the driver camera watches the passenger " +
+                                                             "windows (YOLO by day, headlights at night). A car that stays " +
+                                                             "on your right for 5 s at 25 mph or more: \"Car on your right.\" " +
+                                                             "Warns only.")
     self._potholes_toggle = BigParamControl("pothole map", "RecordPotholes",
                                             description="Note each sharp jolt the comma feels while driving " +
                                                         "(potholes, bad patches, bumps) with where it happened. " +
