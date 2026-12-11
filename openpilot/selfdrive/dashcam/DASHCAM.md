@@ -38,7 +38,7 @@ card is 90% full (the comma: 10 GB free), the oldest minutes are deleted first.
 
 ## Watching it on the comma
 
-Parked (in park with the car on, or offroad), **swipe right on the home screen**: the last drive plays on the comma's
+Parked (in park with the car on, or offroad), **tap the play button in the home screen's bottom bar** (or swipe right on the home screen): the last drive plays on the comma's
 screen, GoPro style. From the driving screen, tap it to get home first.
 
 - **tap the picture**: pause / play (at the end, play starts over)

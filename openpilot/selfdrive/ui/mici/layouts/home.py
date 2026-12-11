@@ -142,6 +142,20 @@ class NetworkIcon(Widget):
     rl.draw_texture_ex(draw_net_txt, rl.Vector2(draw_x, draw_y), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * 0.9)))
 
 
+class PlayIcon(Widget):
+  """A play button in the bottom bar: tapped, the last drive's video (video_player.py)."""
+  def __init__(self):
+    super().__init__()
+    self.set_rect(rl.Rectangle(0, 0, 44, 47))
+
+  def _render(self, _):
+    r = self._rect
+    cx, cy, rad = r.x + r.width / 2, r.y + r.height / 2, 19
+    rl.draw_circle_lines(int(cx), int(cy), rad, rl.WHITE)
+    rl.draw_circle_lines(int(cx), int(cy), rad - 1, rl.WHITE)
+    rl.draw_triangle(rl.Vector2(cx - 6, cy - 10), rl.Vector2(cx - 6, cy + 10), rl.Vector2(cx + 10, cy), rl.WHITE)
+
+
 class MiciHomeLayout(Widget):
   _set_chestnut_visibility: Callable[[], None]
 
@@ -172,11 +186,13 @@ class MiciHomeLayout(Widget):
 
     self._alerts_pill = AlertsPill()
     self._network_icon = NetworkIcon()  # tapped: straight to the Wi-Fi list
+    self._play_icon = PlayIcon()  # tapped: the last drive's video
     self._on_wifi_click: Callable | None = None
 
     self._status_bar_layout = HBoxLayout([
       IconWidget("icons_mici/settings.png", (48, 48), opacity=0.9),
       self._network_icon,
+      self._play_icon,
       self._experimental_icon,
       self._usb_icon,
       self._chestnut_icon,
@@ -336,6 +352,13 @@ class MiciHomeLayout(Widget):
       self._did_long_press = False
       return  # a swipe that wasn't one of ours: not a tap
     if not self._did_long_press:  # a long press toggled experimental mode
+      play = self._play_icon.rect
+      if self._play_icon.is_visible and play.x - WIFI_TAP_PAD <= mouse_pos.x <= play.x + play.width + WIFI_TAP_PAD and \
+         play.y - WIFI_TAP_PAD <= mouse_pos.y <= play.y + play.height + WIFI_TAP_PAD:
+        cloudlog.info("home: play button tapped")
+        self._open_video()  # the play button: the last video
+        self._did_long_press = False
+        return
       net = self._network_icon.rect
       if self._on_wifi_click and self._network_icon.is_visible and \
          net.x - WIFI_TAP_PAD <= mouse_pos.x <= net.x + net.width + WIFI_TAP_PAD and \
