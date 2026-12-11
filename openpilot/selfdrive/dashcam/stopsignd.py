@@ -56,12 +56,9 @@ FRAME_PATH = Path('/dev/shm/stopsign_front.jpg')  # the USB front camera's newes
 SERVICE = 'customReservedRawData2'
 YOLO_VERSION = 1
 STOP_CLASS = 11  # COCO 'stop sign'
-LIGHT_CLASS = 9  # COCO 'traffic light' (no colour: red_yellow_green works that out)
-LIGHT_MIN_SCORE = 0.35  # lights are small and thin: YOLO is less sure of them than of a stop sign
 RED_CAM = 'wide'  # red lights: the wide road camera only. It keeps the light in view right up to the line (the
                   # narrow one loses a light hung overhead as the car gets close) and at the stop, but sees it later:
                   # a light ~1 m tall is ~6 px of the 400 px picture at ~30 m
-LIGHT_MIN_BOX_FRAC = 0.01  # box height / picture height (4 px: YOLO itself rarely finds them smaller)
 LIGHT_MID = (0.25, 0.85)  # only lights whose middle is in this part of the wide picture's width: ours, not a cross street's
                           # (wider to the right: a light on a far-right pole or mast arm read 0.82 across on a drive)
 LIGHT_MAX_H = 0.4  # box height / picture height: taller isn't a traffic light (something at the wide camera's right edge,
@@ -69,6 +66,13 @@ LIGHT_MAX_H = 0.4  # box height / picture height: taller isn't a traffic light (
 LIGHT_TOP = 0.5  # and whose middle is in the top half of the picture: a red light hangs above the road, brake lights are below
 LIT_V, LIT_S = 150, 90  # a lit pixel: brightness and saturation (0-255). At night the middle of a light blows out to
                         # white (no saturation), so it's the coloured ring around it that counts
+LAMP_MIN_PX, LAMP_MAX_PX = 4, 500  # pixels in one lit lamp at 640x360: far away ~2x2, right under it ~25x25
+LAMP_BLOWN = 235  # at night a lamp's middle blows out to white: pixels this bright count as lamp, whatever the colour
+LAMP_MAX_ASPECT = 2.5  # a lamp is round-ish: its box no longer than this times its width (or the other way)
+LAMP_MIN_FILL = 0.25  # and fills at least this share of its box (a night lamp can be a ring round a white middle)
+LAMP_RING = 3  # px round the lamp: its housing ...
+LAMP_RING_DARK = 0.6  # ... must be this much darker than the lamp (a traffic light's housing is black; a sign isn't)
+LAMP_MAX_MASK = 6000  # more candidate pixels than this in our box (a sunset, a lit billboard): skip the frame
 LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
 AMBER_HOLD = 4.0  # s: red or yellow (no green) in our box this long is a red light. The camera sees red LEDs as
                   # orange, which reads yellow; a real yellow lasts 3-5 s and only ever turns red
@@ -183,6 +187,73 @@ def log_lights(entry: dict, log_dir: Path | None = None) -> None:
       f.write(json.dumps(entry) + '\n')
   except OSError:
     pass  # a full disk or a read-only mount: the detector keeps going
+
+
+def _blobs(mask: np.ndarray) -> list[list[tuple[int, int]]]:
+  """Pixels of a mask grouped into 8-connected blobs (union-find: the comma has no scipy or OpenCV here)."""
+  ys, xs = np.nonzero(mask)
+  pts = list(zip(ys.tolist(), xs.tolist()))
+  idx = {p: i for i, p in enumerate(pts)}
+  parent = list(range(len(pts)))
+
+  def find(a: int) -> int:
+    while parent[a] != a:
+      parent[a] = parent[parent[a]]
+      a = parent[a]
+    return a
+
+  for i, (y, x) in enumerate(pts):
+    for nb in ((y - 1, x - 1), (y - 1, x), (y - 1, x + 1), (y, x - 1)):
+      j = idx.get(nb)
+      if j is not None:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+          parent[ri] = rj
+  groups: dict[int, list[tuple[int, int]]] = {}
+  for i, p in enumerate(pts):
+    groups.setdefault(find(i), []).append(p)
+  return list(groups.values())
+
+
+def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]:
+  """Lit traffic-light lamps in our box (the top half, LIGHT_MID across), no YOLO: small, round-ish blobs of bright,
+  saturated red, orange, yellow or green (or blown-out white at night) in a dark housing. (score, box) like YOLO's, so
+  everything after (colour, light_state, the red light tracker, the lights log) works the same. The colour is read
+  from the box later (red_yellow_green); a white blob with no colour round it (a street light) reads None."""
+  h, w = rgb.shape[:2]
+  bx0, bx1, by1 = int(LIGHT_MID[0] * w), int(LIGHT_MID[1] * w), int(LIGHT_TOP * h)
+  roi = rgb[:by1, bx0:bx1].astype(np.int32)
+  mx, mn = roi.max(2), roi.min(2)
+  sat = (mx - mn) * 255 // np.maximum(mx, 1)
+  r, g, b = roi[..., 0], roi[..., 1], roi[..., 2]
+  d = np.maximum(mx - mn, 1).astype(np.float32)
+  hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60
+  lampish = (hue < 70) | (hue >= 330) | ((hue >= 110) & (hue < 210))
+  mask = ((mx >= LIT_V) & (sat >= LIT_S) & lampish) | (mx >= LAMP_BLOWN)
+  if mask.sum() > LAMP_MAX_MASK:
+    return []
+  v_full = rgb.max(2)
+  lamps = []
+  for blob in _blobs(mask):
+    n = len(blob)
+    if not LAMP_MIN_PX <= n <= LAMP_MAX_PX:
+      continue
+    ys, xs = [p[0] for p in blob], [p[1] for p in blob]
+    y0, y1, x0, x1 = min(ys), max(ys) + 1, min(xs) + bx0, max(xs) + 1 + bx0
+    bw, bh = x1 - x0, y1 - y0
+    if max(bw, bh) > LAMP_MAX_ASPECT * min(bw, bh) or n < LAMP_MIN_FILL * bw * bh:
+      continue
+    lamp_v = float(np.mean([mx[p] for p in blob]))
+    ry0, ry1, rx0, rx1 = max(0, y0 - LAMP_RING), min(h, y1 + LAMP_RING), max(0, x0 - LAMP_RING), min(w, x1 + LAMP_RING)
+    outer = v_full[ry0:ry1, rx0:rx1].astype(np.float32)
+    ring_n = outer.size - bw * bh
+    if ring_n <= 0:
+      continue
+    ring_v = (outer.sum() - v_full[y0:y1, x0:x1].astype(np.float32).sum()) / ring_n
+    if ring_v > LAMP_RING_DARK * lamp_v:
+      continue
+    lamps.append((round(1.0 - ring_v / max(lamp_v, 1.0), 2), (x0, y0, x1, y1)))  # score: how much the lamp stands out
+  return lamps
 
 
 def in_our_box(box, w: int, h: int) -> bool:
@@ -342,14 +413,15 @@ class StopSignDetector:
     return self.detect_all(rgb)[0]
 
   def detect_all(self, rgb: np.ndarray, lights: bool = True):
-    """One YOLO pass: (stop signs, score of a red light of ours or None)."""
+    """One YOLO pass for stop signs, and the lamp finder for traffic lights: (stop signs, score of a red light of ours
+  or None)."""
     self.last_lights, self.last_state = [], (None, None)
     x, r = pedestrians.letterbox(rgb)
     out = self.sess.run(None, {self.input: x})[0][0]
     signs = find_stop_signs(out, r, rgb.shape[0])
     if not lights:
       return signs, None
-    found = find_stop_signs(out, r, rgb.shape[0], LIGHT_MIN_SCORE, LIGHT_MIN_BOX_FRAC, LIGHT_CLASS)
+    found = find_lamps(rgb)  # red lights: the lamps themselves, not YOLO (it hardly ever found a red signal, Dec 11)
     self.last_lights = found
     self.last_state = light_state(found, rgb)
     return signs, find_red_light(found, rgb)

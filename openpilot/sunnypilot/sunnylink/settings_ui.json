@@ -2270,8 +2270,8 @@
             {
               "key": "YoloRedLight",
               "widget": "toggle",
-              "title": "YOLO Red Lights",
-              "description": "Experiment, small model only, city streets only (never on a freeway): the narrow road camera spots red lights (YOLO). Works with the model: only when Experimental Mode is already slowing down for the light, the slowdown becomes a full stop before the line, and the car waits there until you press the gas, also after the light turns green. A green light in front of you cancels it. Needs Stop-Line Assist; the same setup as YOLO Stop Signs."
+              "title": "Red Light Detector",
+              "description": "Experiment, small model only, city streets only (never on a freeway): the wide road camera spots the lit lamp of a red light in the top middle of the picture (no YOLO; red or amber for 4 s counts as red). Works with the model: only when Experimental Mode is already slowing down for the light, the slowdown becomes a full stop before the line, and the car waits there until you press the gas, also after the light turns green. A green light in front of you cancels it. Needs Stop-Line Assist. Every light it sees is logged on the comma in /data/media/0/yolo_lights."
             },
             {
               "key": "PassengerCarWarning",

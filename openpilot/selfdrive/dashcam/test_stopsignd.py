@@ -325,3 +325,40 @@ def test_red_tracker_gap_starts_over_and_red_in_a_row_is_quick():
   assert not t.update('red', 6.7)
   assert t.update('red', 7.4)  # red twice in a row: right away
   assert not t.update(None, 8.1)
+
+
+def _scene(lamps, h=360, w=640, bg=(140, 150, 160)):
+  """A daytime picture: grey-blue sky, a black housing round each lamp ((cx, cy, r, colour))."""
+  rgb = np.zeros((h, w, 3), np.uint8)
+  rgb[:] = bg
+  yy, xx = np.mgrid[0:h, 0:w]
+  for cx, cy, r, col in lamps:
+    rgb[cy - 3 * r:cy + 3 * r, cx - 2 * r:cx + 2 * r] = (15, 15, 15)  # the housing
+    rgb[(yy - cy) ** 2 + (xx - cx) ** 2 <= r * r] = col
+  return rgb
+
+
+def test_lamp_finder_reads_a_red_light_without_yolo():
+  rgb = _scene([(320, 80, 4, (255, 90, 40))])  # a red LED that the camera sees orange-red
+  lamps = s.find_lamps(rgb)
+  assert len(lamps) == 1
+  state, score = s.light_state(lamps, rgb)
+  assert state in ('red', 'yellow') and score > 0.5  # red, or orange: the tracker's 4 s rule covers that
+
+
+def test_lamp_finder_green_and_what_it_ignores():
+  rgb = _scene([(300, 80, 4, (40, 255, 170))])
+  assert s.light_state(s.find_lamps(rgb), rgb)[0] == 'green'
+  rgb = _scene([(100, 80, 4, (255, 40, 30)), (320, 300, 4, (255, 40, 30))])  # off to the side; low (a brake light)
+  assert s.find_lamps(rgb) == []
+  rgb = np.full((360, 640, 3), (140, 150, 160), np.uint8)
+  rgb[70:90, 300:340] = (255, 40, 30)  # a red sign on a light background: no dark housing round it
+  assert s.find_lamps(rgb) == []
+
+
+def test_lamp_finder_night_blown_out_middle():
+  rgb = _scene([(320, 80, 5, (255, 60, 40))], bg=(10, 10, 12))
+  yy, xx = np.mgrid[0:360, 0:640]
+  rgb[(yy - 80) ** 2 + (xx - 320) ** 2 <= 6] = (255, 250, 245)  # white middle, red halo
+  lamps = s.find_lamps(rgb)
+  assert len(lamps) == 1 and s.light_state(lamps, rgb)[0] in ('red', 'yellow')

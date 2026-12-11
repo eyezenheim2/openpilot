@@ -110,6 +110,8 @@ later, from about 30 m. YOLO doesn't know the colour, so the light's own lit pix
 - Small model only, like stop signs. Stop signs and red lights are separate switches; with both on, the wide camera
   takes turns with the narrow one (or the USB front camera).
 - Status: `last_red` in /dev/shm/stopsign_status.json.
+- Red lights don't use YOLO (it hardly ever found a red signal on the Dec 11 drives): `find_lamps` looks for the lit
+  lamp itself, a small round bright red/amber/green blob in a dark housing, in our box.
 - Red or yellow (never green) in our box for 4 s counts as red: the wide camera sees red LEDs as orange, which reads
   yellow. Our box: 25-85% across, top half, no taller than 40% of the picture.
 - Lights log: every wide-camera check that finds a traffic light goes to /data/media/0/yolo_lights/<date>.jsonl (kept on
