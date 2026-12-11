@@ -21,7 +21,7 @@ nothing and sends nothing.
 - red lights (YoloRedLight): the wide road camera only (RED_CAM). The same YOLO pass also finds traffic lights (COCO class 9). YOLO doesn't know the colour,
   so the light's own lit pixels decide red / yellow / green (red_yellow_green). Only lights near the middle of the
   picture count (ours, not a cross street's), and a green one there cancels a red (a red arrow next to our green).
-  A red light counts once seen in HITS_NEEDED checked frames within HIT_WINDOW s, like a stop sign. stop_line_assist
+  A red light counts once seen in RED_IN_A_ROW wide-camera checks in a row (one without it starts over). stop_line_assist
   only uses it on city streets, and only when the model is already slowing down: it never starts a stop by itself
 - stop_line_assist.py takes a stop there like the car's own sign recognition (and with YoloStopSign on, only from
   here): it only *confirms* a rolling stop the driving model already plans (slowing below ~2.6 m/s within 35 m).
@@ -66,6 +66,8 @@ LIGHT_MID = (0.3, 0.7)  # only lights whose middle is in this part of the wide p
 LIT_V, LIT_S = 150, 90  # a lit pixel: brightness and saturation (0-255). At night the middle of a light blows out to
                         # white (no saturation), so it's the coloured ring around it that counts
 LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
+RED_IN_A_ROW = 2  # a red light in this many wide-camera checks in a row (~0.5 s when the wide camera has them all,
+                 # ~1 s when it takes turns for stop signs): one check alone isn't enough
 LIT_WIN = 1.5  # and this many times more of the winning colour than the next
 MIN_SCORE = 0.45
 MIN_BOX_FRAC = 0.025  # box height / picture height: close enough to be the sign we're stopping for
@@ -177,6 +179,17 @@ class Confirm:
     if seen:
       self.hits.append(now)
     return seen and len(self.hits) >= self.needed
+
+
+class InARow:
+  """A red light in `needed` checks of its camera in a row: any check without one starts over. Stricter than Confirm
+  (a red-ish flicker of an LED light, a tail light or night glare rarely lasts several checks in a row)."""
+  def __init__(self, needed: int = RED_IN_A_ROW):
+    self.needed, self.n = needed, 0
+
+  def update(self, seen: bool) -> bool:
+    self.n = self.n + 1 if seen else 0
+    return self.n >= self.needed
 
 
 class Turns:
@@ -329,7 +342,7 @@ def main() -> None:
   det = None
   next_try = 0.0
   mode = 'starting'
-  confirm, red_confirm = Confirm(), Confirm()
+  confirm, red_confirm = Confirm(), InARow()
   next_params, small = 0.0, False
   want_signs, want_red = True, False
   last_red = None
@@ -386,7 +399,7 @@ def main() -> None:
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
-          red_ok = cam == RED_CAM and red_confirm.update(red is not None, now)
+          red_ok = cam == RED_CAM and red_confirm.update(red is not None)
           if red_ok:
             last_red = {'t': round(time.time(), 1), 'cam': cam, 'score': round(red, 2)}  # noqa: TID251
           if cam != 'usb' and want_signs:

@@ -33,7 +33,10 @@ Otherwise only ever adds braking, never throttle: the output is min(model accel,
 (speed-dependent, -3.0 m/s2 at speed easing to -1.8 near standstill) and jerk-limited. Gas, a lead appearing before the
 stop, leaving Experimental Mode or disengaging cancels it. Any internal error disables it for the drive.
 """
+import json
+import os
 import re
+import time
 
 import numpy as np
 
@@ -88,6 +91,20 @@ RED_SPEED = (2.0, 20.0)  # m/s: our speed range (up to ~45 mph)
 FREEWAY_LIMIT = 50.0 / 2.23694  # m/s: with the map, a speed limit this high or more is a freeway (drive narrator's rule)
 FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)
 FREEWAY_NO_MAP_V = 45.0 / 2.23694  # m/s: without the map (no GPS fix, no map data), this fast counts as a freeway
+RED_NOTE_PATH = '/dev/shm/red_light_stop.json'  # {'id', 'time' (monotonic)}: the drive narrator's icon and chime
+
+
+def write_red_note(n: int, path: str = RED_NOTE_PATH) -> None:
+  """Tell the screen a red-light stop was committed (red light icon + chime). Never fails the planner."""
+  try:
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+      json.dump({'id': n, 'time': time.monotonic()}, f)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -341,6 +358,8 @@ class StopLineAssist:
       dist = self._red_light_dist(sm, v_ego, v, x)
       if dist is not None:  # latched and held like a stop sign: waits for the gas, not for the green
         cloudlog.event("stop_line_assist: red light (YOLO)", v_ego=round(v_ego, 1), dist=round(dist, 1))
+        self.red_stops = getattr(self, 'red_stops', 0) + 1
+        write_red_note(self.red_stops)
         self.sign_stop_at = self.odo + dist
         self.hold_t = self.latch_t = 0.0
         self.held = False

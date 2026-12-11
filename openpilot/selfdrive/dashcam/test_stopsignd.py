@@ -245,3 +245,11 @@ def test_red_lights_use_the_wide_camera():
   assert s.pick_cam(False, True, False, ['narrow'], t, 0.0, 1) is None  # no wide camera: no red lights
   assert {s.pick_cam(True, True, True, ['narrow', 'wide'], t, 0.0, n) for n in (1, 2)} == {'usb', 'wide'}
   assert s.pick_cam(True, False, True, ['narrow', 'wide'], t, 0.0, 1) == 'usb'  # stop signs only: as before
+
+
+def test_red_light_needs_checks_in_a_row():
+  c = s.InARow(2)
+  assert not c.update(True)
+  assert not c.update(False)  # a gap: start over
+  assert not c.update(True)
+  assert c.update(True) and c.update(True)

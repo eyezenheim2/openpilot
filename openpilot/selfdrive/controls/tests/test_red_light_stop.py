@@ -8,6 +8,7 @@ from openpilot.selfdrive.controls.lib import stop_line_assist as sla
 
 DT = 0.05
 ns = types.SimpleNamespace
+_NOTES: list = []
 RED = bytes((sla.YOLO_VERSION, 0, 0, 0, 1, 70))
 NONE = bytes((sla.YOLO_VERSION, 0, 0, 0, 0, 0))
 
@@ -24,6 +25,7 @@ class _SM:
 
 
 def _assist(monkeypatch, red=True):
+  monkeypatch.setattr(sla, 'write_red_note', lambda n: _NOTES.append(n))
   on = {'StopLineAssist'} | ({'YoloRedLight'} if red else set())
   monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k in on, get=lambda k, **kw: None))
   monkeypatch.setattr(sla, 'ReferenceWatch', lambda: ns(get=lambda: ns(enabled=False, model='', curves={})))
@@ -75,6 +77,15 @@ def test_model_slowing_for_a_red_light_becomes_a_full_stop_before_the_line(monke
   assert stopped.size, 'never stopped'
   assert xs[stopped[0]] < 45.0  # before the light's line
   assert vs[stopped[0]:].max() < 0.05  # waits, though the model asks to go
+
+
+def test_the_screen_is_told_once_per_stop(monkeypatch):
+  _NOTES.clear()
+  _drive(monkeypatch, 40)
+  assert _NOTES == [1]
+  _NOTES.clear()
+  _drive(monkeypatch, 30, yolo_red=False)
+  assert _NOTES == []
 
 
 def test_the_gas_lets_it_go(monkeypatch):
