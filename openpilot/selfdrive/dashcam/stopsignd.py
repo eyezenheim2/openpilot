@@ -440,17 +440,17 @@ def main() -> None:
         mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found, red = det.detect_all(rgb, want_red and cam == RED_CAM)  # red lights: the wide camera only
+          found, red = det.detect_all(rgb, cam == RED_CAM)  # traffic lights: the wide camera only, logged even with red lights off
           if not want_signs:
             found = []
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
-          red_ok = cam == RED_CAM and red_confirm.update(red is not None)
-          if cam == RED_CAM and want_red and det.last_lights:
+          red_ok = want_red and cam == RED_CAM and red_confirm.update(red is not None)  # red light stops: only with the switch on
+          if cam == RED_CAM and det.last_lights:  # the lights log records all the time, whatever the red light switch
             log_lights({'t': round(time.time(), 2), 'size': [rgb.shape[1], rgb.shape[0]],  # noqa: TID251
                         'lights': describe_lights(det.last_lights, rgb),
-                        'red': None if red is None else round(red, 2), 'confirmed': bool(red_ok)})
+                        'red': None if red is None else round(red, 2), 'confirmed': bool(red_ok), 'switch': want_red})
           if red_ok:
             last_red = {'t': round(time.time(), 1), 'cam': cam, 'score': round(red, 2)}  # noqa: TID251
           if cam != 'usb' and want_signs:
