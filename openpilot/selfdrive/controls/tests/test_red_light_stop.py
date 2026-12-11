@@ -32,7 +32,7 @@ def _assist(monkeypatch, red=True):
 
 
 def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, yolo_red=True, gas_at=None,
-           freeway_map=False):
+           freeway_map=False, lead_d=None):
   """A red light `light_at` m ahead. The model slows to `slow_to` m/s at the light (never plans a full stop) and
   speeds up after it, asking to go whenever it's slower than that plan."""
   assist = _assist(monkeypatch, red)
@@ -51,7 +51,7 @@ def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, y
     mono += 1
     lmd = ns(speedLimitValid=True, speedLimit=29.0, roadName='')  # 65 mph
     sm = _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False),
-              'radarState': ns(leadOne=ns(present=False, dRel=100.0)),
+              'radarState': ns(leadOne=ns(present=lead_d is not None, dRel=lead_d or 0.0)),
               'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=gas),
               'liveMapDataSP': lmd, sla.TSR_SERVICE: b'',
               sla.YOLO_SERVICE: RED if yolo_red and 0 < d < 40 else NONE,
@@ -95,4 +95,9 @@ def test_never_starts_a_stop_when_the_model_isnt_slowing(monkeypatch):
 
 def test_never_on_a_freeway(monkeypatch):
   ts, xs, vs = _drive(monkeypatch, 30, freeway_map=True)  # the map says 65 mph: a freeway
+  assert vs.min() > 1.0
+
+
+def test_never_starts_with_a_lead_car_even_far_past_the_light(monkeypatch):
+  ts, xs, vs = _drive(monkeypatch, 30, lead_d=90.0)  # a lead well past the light's line
   assert vs.min() > 1.0

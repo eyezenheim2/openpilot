@@ -286,7 +286,9 @@ class StopLineAssist:
     if v[i] >= RED_SLOW_V or v[i] < STOP_V or v[i] > v_ego - 0.5:  # not slowing (or a full stop: handled above)
       return None
     slow_x = float(x[i])
-    if not (ROLL_MIN_DIST < slow_x < RED_MAX_DIST) or self._lead_before(sm, slow_x):
+    if not (ROLL_MIN_DIST < slow_x < RED_MAX_DIST):
+      return None
+    if sm['radarState'].leadOne.present:  # any lead car, however far: the model follows it, a red light never starts a stop
       return None
     if self._on_freeway(sm, v_ego):
       return None

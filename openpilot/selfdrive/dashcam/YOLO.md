@@ -102,6 +102,7 @@ later, from about 30 m. YOLO doesn't know the colour, so the light's own lit pix
 - **Works hand in hand with the model.** It never starts a stop by itself. Only when the model is already slowing for
   the light (planned speed below ~10 mph within 60 m) but not planning a full stop, the slowdown becomes a full stop
   before the line, like a stop sign. When the model plans a full stop itself, stop-line assist handles it as before.
+- **Never with a lead car.** With any lead car ahead, however far, it doesn't start a stop: the model follows the lead.
 - **City streets only.** Never on a freeway: by the map's speed limit (50 mph or more) or road name, or without the
   map by speed (45 mph or more).
 - **It waits for you**, also after the light turns green: press the gas to go.
