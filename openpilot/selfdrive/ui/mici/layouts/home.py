@@ -22,9 +22,9 @@ ALERTS_ZONE_WIDTH = 180
 TITLE_ZONE_H = 170  # the title ("sunnypilot") and the version lines: a long press there pulls the newest code
 WIFI_TAP_PAD = 14  # px around the Wi-Fi icon that still count as tapping it (it's small)
 PULL_HOLD_S = 1.5  # held this long on the title: git pull (elsewhere, 0.5 s still toggles experimental mode)
-SWIPE_DOWN_PX = 70  # a swipe down this far (and mostly straight down) opens the last drive's video (video_player.py)
-SWIPE_SIDEWAYS_PX = 60
-HOLD_MOVE_PX = 24  # a finger that moved more than this isn't a long press (a swipe down isn't experimental mode)
+SWIPE_RIGHT_PX = 100  # a swipe to the right this far (and mostly level) opens the last drive's video (video_player.py)
+SWIPE_UPDOWN_PX = 70
+HOLD_MOVE_PX = 24  # a finger that moved more than this isn't a long press (a swipe isn't experimental mode)
 
 # wake animation: (start, duration, slide distance) in seconds and px
 # messages that scroll sideways in bright yellow along the bottom bar, next to the status icons (USB, chestnut...),
@@ -154,6 +154,7 @@ class MiciHomeLayout(Widget):
     self._is_pressed_prev = False
     self._press_on_title = False
     self._press_pos: tuple[float, float] | None = None
+    self._swipe_start: tuple[float, float] | None = None
     self._video_player = None
 
     self._version_text = self._get_version_text()
@@ -233,8 +234,23 @@ class MiciHomeLayout(Widget):
     rl.draw_text_ex(font, text, rl.Vector2(x, area.y + (area.height - TICKER_FONT) / 2), TICKER_FONT, 0, color)
     rl.end_scissor_mode()
 
+  def _check_swipe_right(self):
+    """A swipe to the right on the home screen: the last video. Read from the raw touches, since the page scroller
+    takes over a sideways drag (the home screen is the leftmost page, so it only bounces)."""
+    for ev in gui_app.mouse_events:
+      if ev.slot != 0:
+        continue
+      if ev.left_pressed:
+        inside = rl.check_collision_point_rec(rl.Vector2(ev.pos.x, ev.pos.y), self.rect)
+        self._swipe_start = (ev.pos.x, ev.pos.y) if inside and abs(self.rect.x) < 20 else None
+      elif ev.left_released and self._swipe_start is not None:
+        start, self._swipe_start = self._swipe_start, None
+        if ev.pos.x - start[0] >= SWIPE_RIGHT_PX and abs(ev.pos.y - start[1]) < SWIPE_UPDOWN_PX:
+          self._open_video()
+
   def _update_state(self):
     self._update_cards()
+    self._check_swipe_right()
     if self.is_pressed and not self._is_pressed_prev:
       self._mouse_down_t = time.monotonic()
     elif not self.is_pressed and self._is_pressed_prev:
@@ -245,7 +261,7 @@ class MiciHomeLayout(Widget):
     if self._mouse_down_t is not None and self._press_pos is not None:
       pos = gui_app.last_mouse_event.pos
       if abs(pos.x - self._press_pos[0]) > HOLD_MOVE_PX or abs(pos.y - self._press_pos[1]) > HOLD_MOVE_PX:
-        self._mouse_down_t = None  # moving: a swipe (down: the last video), not a long press
+        self._mouse_down_t = None  # moving: a swipe (right: the last video), not a long press
 
     if self._mouse_down_t is not None and self._press_on_title:
       if time.monotonic() - self._mouse_down_t > PULL_HOLD_S:  # long press on the title: pull, then ask to reboot
@@ -301,10 +317,6 @@ class MiciHomeLayout(Widget):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     press, self._press_pos = self._press_pos, None
-    if press is not None and not self._did_long_press and mouse_pos.y - press[1] >= SWIPE_DOWN_PX and \
-       abs(mouse_pos.x - press[0]) < SWIPE_SIDEWAYS_PX:
-      self._open_video()  # swiped down: the last video
-      return
     if press is not None and (abs(mouse_pos.x - press[0]) > HOLD_MOVE_PX or abs(mouse_pos.y - press[1]) > HOLD_MOVE_PX):
       self._did_long_press = False
       return  # a swipe that wasn't one of ours: not a tap

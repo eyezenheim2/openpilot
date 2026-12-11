@@ -1,4 +1,4 @@
-"""Watch the last drive's video on the comma's screen while parked, GoPro style: swipe down on the home screen.
+"""Watch the last drive's video on the comma's screen while parked, GoPro style: swipe right on the home screen.
 
 The screen (selfdrive/ui/mici/layouts/video_player.py) starts this when the player opens and stops it when it closes.
 It finds the newest drive in HD/<Camera>/ (the USB card if one is plugged in, else the comma's own storage), plays it
