@@ -62,11 +62,17 @@ RED_CAM = 'wide'  # red lights: the wide road camera only. It keeps the light in
                   # narrow one loses a light hung overhead as the car gets close) and at the stop, but sees it later:
                   # a light ~1 m tall is ~6 px of the 400 px picture at ~30 m
 LIGHT_MIN_BOX_FRAC = 0.01  # box height / picture height (4 px: YOLO itself rarely finds them smaller)
-LIGHT_MID = (0.3, 0.7)  # only lights whose middle is in this part of the wide picture's width: ours, not a cross street's
+LIGHT_MID = (0.25, 0.85)  # only lights whose middle is in this part of the wide picture's width: ours, not a cross street's
+                          # (wider to the right: a light on a far-right pole or mast arm read 0.82 across on a drive)
+LIGHT_MAX_H = 0.4  # box height / picture height: taller isn't a traffic light (something at the wide camera's right edge,
+                   # about half the picture tall, was tagged one all drive)
 LIGHT_TOP = 0.5  # and whose middle is in the top half of the picture: a red light hangs above the road, brake lights are below
 LIT_V, LIT_S = 150, 90  # a lit pixel: brightness and saturation (0-255). At night the middle of a light blows out to
                         # white (no saturation), so it's the coloured ring around it that counts
 LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
+AMBER_HOLD = 4.0  # s: red or yellow (no green) in our box this long is a red light. The camera sees red LEDs as
+                  # orange, which reads yellow; a real yellow lasts 3-5 s and only ever turns red
+AMBER_GAP = 1.6  # s: a light not found for longer than this starts the AMBER_HOLD count over
 RED_IN_A_ROW = 2  # a red light in this many wide-camera checks in a row (~0.5 s when the wide camera has them all,
                  # ~1 s when it takes turns for stop signs): one check alone isn't enough
 LIT_WIN = 1.5  # and this many times more of the winning colour than the next
@@ -109,25 +115,30 @@ def find_stop_signs(out: np.ndarray, ratio: float, img_h: int, min_score: float 
   return sorted(found, reverse=True)
 
 
-def colour_counts(rgb: np.ndarray, box) -> tuple[dict, int]:
-  """Lit pixels of each colour inside a traffic light's box, and the box's size in pixels."""
+def lit_hues(rgb: np.ndarray, box) -> tuple[np.ndarray, int]:
+  """The hues (degrees) of the lit pixels inside a traffic light's box, and the box's size in pixels."""
   h, w = rgb.shape[:2]
   x0, y0, x1, y1 = box
   x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
   if x1 - x0 < 2 or y1 - y0 < 2:
-    return {'red': 0, 'yellow': 0, 'green': 0}, 0
+    return np.zeros(0, np.float32), 0
   c = rgb[y0:y1, x0:x1].reshape(-1, 3).astype(np.int32)
   mx, mn = c.max(1), c.min(1)
   sat = np.where(mx > 0, (mx - mn) * 255 // np.maximum(mx, 1), 0)
   lit = (mx >= LIT_V) & (sat >= LIT_S)
   if not lit.any():
-    return {'red': 0, 'yellow': 0, 'green': 0}, len(c)
+    return np.zeros(0, np.float32), len(c)
   r, g, b = c[lit, 0], c[lit, 1], c[lit, 2]
   d = np.maximum((mx - mn)[lit], 1).astype(np.float32)
   m = mx[lit]
-  hue = np.where(m == r, ((g - b) / d) % 6, np.where(m == g, (b - r) / d + 2, (r - g) / d + 4)) * 60  # degrees
+  return np.where(m == r, ((g - b) / d) % 6, np.where(m == g, (b - r) / d + 2, (r - g) / d + 4)) * 60, len(c)
+
+
+def colour_counts(rgb: np.ndarray, box) -> tuple[dict, int]:
+  """Lit pixels of each colour inside a traffic light's box, and the box's size in pixels."""
+  hue, n_px = lit_hues(rgb, box)
   return {'red': int(((hue < 20) | (hue >= 330)).sum()), 'yellow': int(((hue >= 20) & (hue < 70)).sum()),
-          'green': int(((hue >= 110) & (hue < 210)).sum())}, len(c)  # a traffic green is blue-green
+          'green': int(((hue >= 110) & (hue < 210)).sum())}, n_px  # a traffic green is blue-green
 
 
 def colour_from_counts(counts: dict, n_px: int) -> str | None:
@@ -154,7 +165,9 @@ def describe_lights(lights, rgb: np.ndarray) -> list[dict]:
   out = []
   for score, box in lights:
     counts, n_px = colour_counts(rgb, box)
-    out.append({'score': round(float(score), 2), 'box': [int(v) for v in box],
+    hue, _ = lit_hues(rgb, box)
+    out.append({'hue': None if not len(hue) else int(round(float(np.median(hue)))),
+                'score': round(float(score), 2), 'box': [int(v) for v in box],
                 'cx': round((box[0] + box[2]) / 2 / w, 2), 'cy': round((box[1] + box[3]) / 2 / h, 2),
                 'ours': in_our_box(box, w, h), 'px': n_px, 'lit': counts,
                 'colour': colour_from_counts(counts, n_px)})
@@ -173,9 +186,28 @@ def log_lights(entry: dict, log_dir: Path | None = None) -> None:
 
 
 def in_our_box(box, w: int, h: int) -> bool:
-  """A light whose middle is in our box: the middle of the picture across (LIGHT_MID) and its top half (LIGHT_TOP)."""
+  """A light whose middle is in our box: the middle of the picture across (LIGHT_MID) and its top half (LIGHT_TOP),
+  and no taller than LIGHT_MAX_H."""
   cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-  return LIGHT_MID[0] * w <= cx <= LIGHT_MID[1] * w and cy <= LIGHT_TOP * h
+  return LIGHT_MID[0] * w <= cx <= LIGHT_MID[1] * w and cy <= LIGHT_TOP * h and box[3] - box[1] <= LIGHT_MAX_H * h
+
+
+def light_state(lights, rgb: np.ndarray) -> tuple[str | None, float | None]:
+  """What our lights show, for the red light tracker: ('green', score) if any light in our box is green (a red arrow
+  next to our green isn't ours to stop for), else ('red', best red score), else ('yellow', best yellow score) (a red
+  that reads orange, or a real yellow), else (None, None)."""
+  h, w = rgb.shape[:2]
+  best: dict[str, float] = {}
+  for score, box in lights:
+    if not in_our_box(box, w, h):
+      continue
+    colour = red_yellow_green(rgb, box)
+    if colour is not None:
+      best[colour] = max(best.get(colour, 0.0), float(score))
+  for colour in ('green', 'red', 'yellow'):
+    if colour in best:
+      return colour, best[colour]
+  return None, None
 
 
 def find_red_light(lights, rgb: np.ndarray) -> float | None:
@@ -237,6 +269,28 @@ class InARow:
     return self.n >= self.needed
 
 
+class RedTracker:
+  """A red light of ours: red in RED_IN_A_ROW wide-camera checks in a row, or red or yellow (never green) for
+  AMBER_HOLD s, with no gap longer than AMBER_GAP without the light. Green starts everything over."""
+  def __init__(self, needed: int = RED_IN_A_ROW, hold: float = AMBER_HOLD, gap: float = AMBER_GAP):
+    self.needed, self.hold, self.gap = needed, hold, gap
+    self.n, self.since, self.last = 0, None, None
+
+  def update(self, state: str | None, now: float) -> bool:
+    if state == 'green':
+      self.n, self.since, self.last = 0, None, None
+      return False
+    self.n = self.n + 1 if state == 'red' else 0
+    if state in ('red', 'yellow'):
+      if self.since is None or self.last is None or now - self.last > self.gap:
+        self.since = now
+      self.last = now
+      return self.n >= self.needed or now - self.since >= self.hold
+    if self.last is not None and now - self.last > self.gap:
+      self.since = self.last = None
+    return False
+
+
 class Turns:
   """Which camera to check next: they take turns, but once one sees a stop sign it keeps that camera until the sign
   is confirmed or `hold` s pass (whoever finds it first gets the second look too), then turns again."""
@@ -289,7 +343,7 @@ class StopSignDetector:
 
   def detect_all(self, rgb: np.ndarray, lights: bool = True):
     """One YOLO pass: (stop signs, score of a red light of ours or None)."""
-    self.last_lights = []
+    self.last_lights, self.last_state = [], (None, None)
     x, r = pedestrians.letterbox(rgb)
     out = self.sess.run(None, {self.input: x})[0][0]
     signs = find_stop_signs(out, r, rgb.shape[0])
@@ -297,6 +351,7 @@ class StopSignDetector:
       return signs, None
     found = find_stop_signs(out, r, rgb.shape[0], LIGHT_MIN_SCORE, LIGHT_MIN_BOX_FRAC, LIGHT_CLASS)
     self.last_lights = found
+    self.last_state = light_state(found, rgb)
     return signs, find_red_light(found, rgb)
 
 
@@ -389,7 +444,7 @@ def main() -> None:
   det = None
   next_try = 0.0
   mode = 'starting'
-  confirm, red_confirm = Confirm(), InARow()
+  confirm, red_tracker = Confirm(), RedTracker()
   next_params, small = 0.0, False
   want_signs, want_red = True, False
   last_red = None
@@ -446,11 +501,15 @@ def main() -> None:
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
-          red_ok = want_red and cam == RED_CAM and red_confirm.update(red is not None)  # red light stops: only with the switch on
+          state, light_score = det.last_state if cam == RED_CAM else (None, None)
+          red_seen = cam == RED_CAM and red_tracker.update(state, now)  # tracked whatever the switch, for the lights log
+          red_ok = want_red and red_seen  # red light stops: only with the switch on
+          red = light_score if red_seen else None
           if cam == RED_CAM and det.last_lights:  # the lights log records all the time, whatever the red light switch
             log_lights({'t': round(time.time(), 2), 'size': [rgb.shape[1], rgb.shape[0]],  # noqa: TID251
                         'lights': describe_lights(det.last_lights, rgb),
-                        'red': None if red is None else round(red, 2), 'confirmed': bool(red_ok), 'switch': want_red})
+                        'state': state, 'red': None if red is None else round(red, 2), 'would_stop': bool(red_seen),
+                        'confirmed': bool(red_ok), 'switch': want_red})
           if red_ok:
             last_red = {'t': round(time.time(), 1), 'cam': cam, 'score': round(red, 2)}  # noqa: TID251
           if cam != 'usb' and want_signs:
