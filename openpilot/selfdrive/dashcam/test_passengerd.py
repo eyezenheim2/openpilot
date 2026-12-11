@@ -69,12 +69,13 @@ def _yolo_out(boxes):
 def test_only_close_vehicles_count():
   w = h = 416  # ratio 1
   out = _yolo_out([(2, 0.9, 100, 200, 120, 70),   # a car close beside us
+                   (7, 0.8, 250, 250, 260, 220),  # a truck right beside us, filling much of the window
                    (2, 0.9, 300, 100, 40, 20),    # far away across the road: too small
                    (2, 0.4, 200, 300, 120, 70),   # unsure: below MIN_SCORE
-                   (2, 0.8, 208, 208, 300, 300),  # our own window frame: too big
+                   (2, 0.8, 208, 208, 400, 400),  # our own window frame: too big
                    (0, 0.9, 300, 300, 60, 120)])  # a person: not a vehicle
   found = p.find_vehicles(out, 1.0, w, h)
-  assert [f[0] for f in found] == ['car'] and found[0][1] > 0.85
+  assert sorted(f[0] for f in found) == ['car', 'truck']
 
 
 def test_warning_file_round_trip(tmp_path):
@@ -83,3 +84,47 @@ def test_warning_file_round_trip(tmp_path):
   assert p.read_warning(101.0, path) == {'id': '100.0', 'kind': 'truck'}
   assert p.read_warning(100.0 + p.WARN_FRESH_S + 1, path) is None
   assert p.read_warning(1.0, str(tmp_path / 'none.json')) is None
+
+
+def _night(h=200, w=200):
+  """A dark window with the camera's pink infrared tint."""
+  img = np.zeros((h, w, 3), np.uint8)
+  img[...] = (40, 18, 40)
+  return img
+
+
+def test_headlights_are_seen_at_night():
+  img = _night()
+  img[100:106, 60:68] = (255, 250, 245)  # a headlight
+  assert p.Lights().find(img, 0.5) >= p.LIGHT_MIN_PX
+
+
+def test_pink_infrared_glare_and_specks_are_not_headlights():
+  img = _night()
+  img[100:110, 60:70] = (255, 150, 255)  # the comma's own infrared, pink
+  img[20, 20] = (255, 255, 255)  # a speck
+  assert p.Lights().find(img, 0.5) < p.LIGHT_MIN_PX
+
+
+def test_nothing_is_a_light_in_daylight():
+  img = np.full((200, 200, 3), 160, np.uint8)
+  img[100:110, 60:70] = 255  # a bright patch, but not 3x the window around it
+  assert p.Lights().find(img, 0.5) == 0
+
+
+def test_a_spot_that_never_moves_is_learned_and_left_out():
+  lights, img = p.Lights(), _night()
+  img[100:106, 60:68] = (255, 255, 255)  # a reflection in the glass, always there
+  assert lights.find(img, 0.5) >= p.LIGHT_MIN_PX  # at first it looks like a light
+  for _ in range(int(2 * p.FIXED_TAU / 0.5)):  # two minutes of driving
+    lights.find(img, 0.5)
+  assert lights.find(img, 0.5) == 0
+  img2 = img.copy()
+  img2[40:46, 140:148] = (255, 255, 255)  # a real headlight elsewhere is still seen
+  assert lights.find(img2, 0.5) >= p.LIGHT_MIN_PX
+
+
+def test_headlights_camping_warns_but_passing_lights_dont():
+  # a car's headlights in the window for 8 s: warns once; streetlights flicking through (0.5 s each): never
+  assert len(_run(lambda t: 3 <= t < 11)) == 1
+  assert _run(lambda t: (t % 3) < 0.5) == []
