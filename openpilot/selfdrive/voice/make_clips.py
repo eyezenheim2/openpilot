@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The assistant's narrator clips: every line she says (voiced.LINES), plus the narrator's lines made on the comma
-(narration_text.ON_DEVICE_CLIPS: "Updating fingerprint.", "Car recognized.", "Red light, stopping." ...), in all four narrator voices, so she answers out loud
+(narration_text.ON_DEVICE_CLIPS: "Updating fingerprint.", "Car recognized."), in all four narrator voices, so she answers out loud
 instead of with a chime. Run once on the comma while it's online (it fetches Piper and its LibriTTS voice, ~80 MB,
 into /data/voice/piper); clips already there are kept (--force remakes them):
 
