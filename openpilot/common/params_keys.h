@@ -262,6 +262,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"PrimeType", {PERSISTENT, INT}},
     {"RecordAudio", {PERSISTENT | BACKUP, BOOL}},
     {"RecordFront", {PERSISTENT | BACKUP, BOOL}},
+    {"RecordDriverLocal", {PERSISTENT | BACKUP, BOOL, "0"}},  // record the driver camera (dcamera.hevc) on the comma only: never uploaded to comma
     {"RecordFrontLock", {PERSISTENT, BOOL}},  // for the internal fleet
     {"SecOCKey", {PERSISTENT | DONT_LOG | BACKUP, STRING}},
     {"Notifications", {PERSISTENT, JSON}},

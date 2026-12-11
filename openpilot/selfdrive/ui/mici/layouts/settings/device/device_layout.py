@@ -238,6 +238,12 @@ class DeviceLayoutMici(NavScroller):
                                    description_icon=gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64),
                                    toggle_callback=restart_needed_callback, description="Upload cabin camera data to help improve driver monitoring.")
     record_front.set_enabled(False if ui_state.params.get_bool("RecordFrontLock") else (lambda: not ui_state.engaged))
+    record_local = BigParamControl("record cabin camera (keep on comma)", "RecordDriverLocal",
+                                   description_icon=gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64),
+                                   toggle_callback=restart_needed_callback,
+                                   description="Record the cabin camera on the comma (dcamera.hevc) for your own use. " +
+                                               "Never uploaded to comma, even if comma connect asks for it.")
+    record_local.set_enabled(lambda: not ui_state.engaged)
     record_mic = BigParamControl("record & upload mic audio", "RecordAudio", description_icon=gui_app.texture("icons_mici/microphone.png", 64, 64),
                                  toggle_callback=restart_needed_callback,
                                  description="Record microphone audio while driving.\n" +
@@ -318,7 +324,7 @@ class DeviceLayoutMici(NavScroller):
     self._live_picture = BigMultiParamToggle("live picture", "GoLiveLayout", list(GO_LIVE_LAYOUTS),
                                              description="What YouTube viewers see: forward (the road camera, you in the " +
                                                          "corner), grid (every camera, the USB ones too) or selfie (just you).")
-    self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
+    self._param_toggles = (("RecordFront", record_front), ("RecordDriverLocal", record_local), ("RecordAudio", record_mic), ("VoiceEnabled", voice),
                            (TRAIN_PARAM, self._wake_train),
                            ("BuiltinMic", builtin_mic), ("HomeOnroad", home_onroad), ("SmartCameraMode", smart_camera_mode),
                            ("SelfieCam", selfie_cam), ("WifiWebcam", wifi_webcam), ("GoLive", youtube_live),
@@ -349,6 +355,7 @@ class DeviceLayoutMici(NavScroller):
       self._pairing_button,
       self._metric_toggle,
       record_front,
+      record_local,
       record_mic,
       voice,
       self._wake_btn,

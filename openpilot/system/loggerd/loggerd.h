@@ -98,7 +98,8 @@ public:
 
 // Smart camera mode / selfie cam at home (HomeOnroadActive): record only the camera(s) on the screen (SmartCameraView:
 // 0 road, 1 wide, 2 driver, 3 all; SelfieCam: the driver camera). The UI restarts the recorder when the view changes.
-// cam: 0 road, 1 wide, 2 driver. On a drive: road and wide always, the driver camera with RecordFront.
+// cam: 0 road, 1 wide, 2 driver. On a drive: road and wide always, the driver camera with RecordFront or
+// RecordDriverLocal (kept on the comma: athenad won't upload it, see driver_camera_kept_local).
 // the mic's sound in the logs and on the qcamera: RecordAudio, or at home with sentry on (smart camera mode)
 inline bool audio_recorded() {
   Params params;
@@ -108,7 +109,7 @@ inline bool audio_recorded() {
 inline bool camera_recorded(int cam) {
   Params params;
   if (!params.getBool("HomeOnroadActive")) {
-    return cam != 2 || params.getBool("RecordFront");
+    return cam != 2 || params.getBool("RecordFront") || params.getBool("RecordDriverLocal");
   }
   if (params.getBool("SelfieCam")) {
     return cam == 2;

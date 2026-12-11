@@ -335,6 +335,12 @@ def upload_handler(end_event: threading.Event) -> None:
           cancelled_uploads.remove(item.id)
         continue
 
+      # the driver camera is kept on the comma (RecordDriverLocal): drop it, even if it was queued before
+      if driver_camera_kept_local(item.path):
+        cloudlog.event("athena.upload_handler.driver_camera_kept_local", item=item)
+        finish_upload(tid)
+        continue
+
       # Remove item if too old
       age = datetime.now() - datetime.fromtimestamp(item.created_at / 1000)
       if age.total_seconds() > MAX_AGE:
@@ -702,6 +708,17 @@ def uploadFileToUrl(fn: str, url: str, headers: dict[str, str]) -> UploadFilesTo
   return response
 
 
+def driver_camera_kept_local(fn: str, params=None) -> bool:
+  """RecordDriverLocal: the driver camera is recorded for the owner only, and its video never goes to comma, even
+  when comma connect asks for it."""
+  if not os.path.basename(fn).startswith("dcamera"):
+    return False
+  try:
+    return (params or Params()).get_bool("RecordDriverLocal")
+  except Exception:
+    return True  # can't tell: keep it
+
+
 @dispatcher.add_method(files_data=list_of(UPLOAD_FILE))
 def uploadFilesToUrls(files_data: list[UploadFileDict]) -> UploadFilesToUrlResponse:
   files = map(UploadFile.from_dict, files_data)
@@ -709,6 +726,9 @@ def uploadFilesToUrls(files_data: list[UploadFileDict]) -> UploadFilesToUrlRespo
   items: list[UploadItemDict] = []
   failed: list[str] = []
   for file in files:
+    if driver_camera_kept_local(file.fn):
+      failed.append(file.fn)
+      continue
     path_internal = os.path.join(Paths.log_root(), file.fn)
     path_external = os.path.join(Paths.log_root_external(), file.fn)
     if os.path.exists(path_internal) or os.path.exists(strip_zst_extension(path_internal)):
