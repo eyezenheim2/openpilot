@@ -38,8 +38,8 @@ card is 90% full (the comma: 10 GB free), the oldest minutes are deleted first.
 
 ## Watching it on the comma
 
-Parked (in park with the car on, or offroad), **tap the play button in the home screen's bottom bar** (or swipe right on the home screen): the last drive plays on the comma's
-screen, GoPro style. From the driving screen, tap it to get home first.
+Parked (in park with the car on, or offroad), over SSH: **`touch /dev/shm/dashcam_play`**. The last drive plays on the comma's
+screen, GoPro style (it opens over whatever screen is up).
 
 - **tap the picture**: pause / play (at the end, play starts over)
 - **drag the bar along the bottom**: anywhere in the drive. The whole drive is one bar, minute after minute (minutes
@@ -74,7 +74,7 @@ Google Drive plays them in the browser. About 2 MB a minute per camera at most: 
 | `selfdrive/dashcam/dashcam.py` | the folders: names the minutes, HD .mp4, LowRes, Upload videos, uploads, deletes the oldest |
 | `selfdrive/dashcam/smalld.py` | runs dashcam.py every 15 s, onroad and off; works out the time (GPS, internet) |
 | `selfdrive/dashcam/small.py` | the low-res encoding |
-| `selfdrive/dashcam/player.py` | plays the last drive on the comma's screen (swipe right on the home screen) |
+| `selfdrive/dashcam/player.py` | plays the last drive on the comma's screen (`touch /dev/shm/dashcam_play` over SSH) |
 
 At park, `python -m openpilot.selfdrive.dashcam.dashcam finish <folder> [--unmount]` does the drive's last
 minutes, uploads them if online, and puts the card away. Made at low priority on one core; no new LowRes while the
