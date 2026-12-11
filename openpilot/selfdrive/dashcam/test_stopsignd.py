@@ -28,7 +28,7 @@ def test_ignores_far_signs_other_classes_and_unsure_ones():
 def test_payload_round_trip():
   assert not s.parse(s.payload([]))
   raw = s.payload([(0.876, (10, 20, 50, 80))])
-  assert s.parse(raw) and raw == bytes((s.YOLO_VERSION, 1, 88, 15))
+  assert s.parse(raw) and raw[:4] == bytes((s.YOLO_VERSION, 1, 88, 15))  # the first four as before
   assert not s.parse(bytes((2, 1)))  # another version
 
 
@@ -194,3 +194,54 @@ def test_message_builds_with_the_real_schema():
   assert msg.which() == s.SERVICE and bytes(getattr(msg, s.SERVICE)) == raw and msg.valid
   with log.Event.from_bytes(msg.to_bytes()) as back:
     assert s.parse(bytes(getattr(back, s.SERVICE)))
+
+
+# ---- red lights (wide camera)
+
+def _light(colour: str, night: bool = False) -> np.ndarray:
+  """A 400x640 dark picture with a traffic light in the middle: three lamps, one lit."""
+  rgb = np.full((400, 640, 3), 20, np.uint8)
+  rgb[100:160, 310:330] = 35  # the housing
+  lamp = {'red': (0, (255, 40, 30)), 'yellow': (1, (255, 190, 20)), 'green': (2, (40, 255, 170))}[colour]
+  y = 102 + 19 * lamp[0]
+  rgb[y:y + 16, 312:328] = lamp[1]
+  if night:  # blown out to white in the middle, the colour only in the ring
+    rgb[y + 4:y + 12, 316:324] = 255
+  return rgb
+
+
+BOX = (310, 100, 330, 160)
+
+
+def test_light_colours():
+  for c in ('red', 'yellow', 'green'):
+    assert s.red_yellow_green(_light(c), BOX) == c
+    assert s.red_yellow_green(_light(c, night=True), BOX) == c
+  dark = np.full((400, 640, 3), 20, np.uint8)
+  assert s.red_yellow_green(dark, BOX) is None  # nothing lit: not sure
+
+
+def test_red_light_only_ours_and_green_cancels():
+  rgb = _light('red')
+  assert s.find_red_light([(0.6, BOX)], rgb) == 0.6
+  assert s.find_red_light([(0.6, (10, 100, 30, 160))], rgb) is None  # off to the side: a cross street's
+  both = rgb.copy()
+  both[:, 60:] = np.maximum(rgb[:, 60:], _light('green')[:, :-60])  # a green light 60 px to its right (a red arrow beside our green)
+  green_box = (370, 100, 390, 160)
+  assert s.find_red_light([(0.6, BOX), (0.5, green_box)], both) is None
+
+
+def test_payload_red_light():
+  raw = s.payload([], 0.71)
+  assert not s.parse(raw) and s.parse_red(raw) and raw[5] == 71
+  assert not s.parse_red(s.payload([]))
+  assert not s.parse_red(bytes((s.YOLO_VERSION, 0, 0, 0)))  # an old 4-byte message
+
+
+def test_red_lights_use_the_wide_camera():
+  t = s.Turns()
+  assert s.pick_cam(False, True, False, ['narrow', 'wide'], t, 0.0, 1) == 'wide'
+  assert s.pick_cam(False, True, True, ['narrow', 'wide'], t, 0.0, 1) == 'wide'  # the USB camera isn't needed
+  assert s.pick_cam(False, True, False, ['narrow'], t, 0.0, 1) is None  # no wide camera: no red lights
+  assert {s.pick_cam(True, True, True, ['narrow', 'wide'], t, 0.0, n) for n in (1, 2)} == {'usb', 'wide'}
+  assert s.pick_cam(True, False, True, ['narrow', 'wide'], t, 0.0, 1) == 'usb'  # stop signs only: as before

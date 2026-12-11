@@ -356,6 +356,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
+    {"YoloRedLight", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: YOLO red lights turn the model's slowdown into a full stop, city streets only (stopsignd)
     {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)
     {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
     {"SharePotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // swap pothole spots (never near where you park) with other commas via a shared Google Drive folder (potholes/share.py)

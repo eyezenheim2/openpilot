@@ -16,7 +16,13 @@ nothing and sends nothing.
   sign) with onnxruntime, CHECK_HZ times a second on two CPU threads. The narrow lens makes signs look bigger, so
   they're seen further out than on the wide camera; a sign close by off to the side can leave its view, but by then
   it was already seen (stop_line_assist remembers it for YOLO_SIGN_MEMORY s)
-- each checked frame is one message on customReservedRawData2: bytes (YOLO_VERSION, stop 0/1, score %, box height px / 4)
+- each checked frame is one message on customReservedRawData2: bytes (YOLO_VERSION, stop 0/1, score %, box height px / 4,
+  red light 0/1, red light score %). The first four are as before, so older readers still read the stop sign
+- red lights (YoloRedLight): the wide road camera only (RED_CAM). The same YOLO pass also finds traffic lights (COCO class 9). YOLO doesn't know the colour,
+  so the light's own lit pixels decide red / yellow / green (red_yellow_green). Only lights near the middle of the
+  picture count (ours, not a cross street's), and a green one there cancels a red (a red arrow next to our green).
+  A red light counts once seen in HITS_NEEDED checked frames within HIT_WINDOW s, like a stop sign. stop_line_assist
+  only uses it on city streets, and only when the model is already slowing down: it never starts a stop by itself
 - stop_line_assist.py takes a stop there like the car's own sign recognition (and with YoloStopSign on, only from
   here): it only *confirms* a rolling stop the driving model already plans (slowing below ~2.6 m/s within 35 m).
   It never starts a stop by itself, only adds braking, and gas or disengaging cancels it as before.
@@ -44,11 +50,23 @@ import numpy as np
 from openpilot.selfdrive.dashcam import pedestrians
 
 PARAM = "YoloStopSign"
+RED_PARAM = "YoloRedLight"
 STATUS_PATH = Path('/dev/shm/stopsign_status.json')
 FRAME_PATH = Path('/dev/shm/stopsign_front.jpg')  # the USB front camera's newest frame, written by blindspotd
 SERVICE = 'customReservedRawData2'
 YOLO_VERSION = 1
 STOP_CLASS = 11  # COCO 'stop sign'
+LIGHT_CLASS = 9  # COCO 'traffic light' (no colour: red_yellow_green works that out)
+LIGHT_MIN_SCORE = 0.35  # lights are small and thin: YOLO is less sure of them than of a stop sign
+RED_CAM = 'wide'  # red lights: the wide road camera only. It keeps the light in view right up to the line (the
+                  # narrow one loses a light hung overhead as the car gets close) and at the stop, but sees it later:
+                  # a light ~1 m tall is ~6 px of the 400 px picture at ~30 m
+LIGHT_MIN_BOX_FRAC = 0.01  # box height / picture height (4 px: YOLO itself rarely finds them smaller)
+LIGHT_MID = (0.3, 0.7)  # only lights whose middle is in this part of the wide picture's width: ours, not a cross street's
+LIT_V, LIT_S = 150, 90  # a lit pixel: brightness and saturation (0-255). At night the middle of a light blows out to
+                        # white (no saturation), so it's the coloured ring around it that counts
+LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
+LIT_WIN = 1.5  # and this many times more of the winning colour than the next
 MIN_SCORE = 0.45
 MIN_BOX_FRAC = 0.025  # box height / picture height: close enough to be the sign we're stopping for
 HITS_NEEDED, HIT_WINDOW = 2, 2.5  # stop signs in this many checked frames within this many seconds (a check takes
@@ -68,9 +86,10 @@ def small_model(params) -> bool:
 
 
 def find_stop_signs(out: np.ndarray, ratio: float, img_h: int, min_score: float = MIN_SCORE,
-                    min_box_frac: float = MIN_BOX_FRAC) -> list[tuple[float, tuple[int, int, int, int]]]:
-  """YOLOX's raw output (3549 x 85) -> [(score, (x0, y0, x1, y1))] of stop signs big enough to be close, best first."""
-  scores = out[:, 4] * out[:, 5 + STOP_CLASS]
+                    min_box_frac: float = MIN_BOX_FRAC, cls: int = STOP_CLASS) -> list[tuple[float, tuple[int, int, int, int]]]:
+  """YOLOX's raw output (3549 x 85) -> [(score, (x0, y0, x1, y1))] of stop signs (or class cls) big enough to be
+  close, best first."""
+  scores = out[:, 4] * out[:, 5 + cls]
   keep = np.where(scores >= min_score)[0]
   if not len(keep):
     return []
@@ -86,17 +105,65 @@ def find_stop_signs(out: np.ndarray, ratio: float, img_h: int, min_score: float 
   return sorted(found, reverse=True)
 
 
-def payload(found) -> bytes:
-  """One message: version, stop sign 0/1, score in %, box height / 4 (px, capped at 255)."""
+def red_yellow_green(rgb: np.ndarray, box) -> str | None:
+  """The colour a traffic light shows, from its lit pixels inside the box: 'red', 'yellow', 'green', or None (not
+  sure: too few lit pixels, or no clear winner)."""
+  h, w = rgb.shape[:2]
+  x0, y0, x1, y1 = box
+  x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+  if x1 - x0 < 2 or y1 - y0 < 2:
+    return None
+  c = rgb[y0:y1, x0:x1].reshape(-1, 3).astype(np.int32)
+  mx, mn = c.max(1), c.min(1)
+  sat = np.where(mx > 0, (mx - mn) * 255 // np.maximum(mx, 1), 0)
+  lit = (mx >= LIT_V) & (sat >= LIT_S)
+  if not lit.any():
+    return None
+  r, g, b = c[lit, 0], c[lit, 1], c[lit, 2]
+  d = np.maximum((mx - mn)[lit], 1).astype(np.float32)
+  m = mx[lit]
+  hue = np.where(m == r, ((g - b) / d) % 6, np.where(m == g, (b - r) / d + 2, (r - g) / d + 4)) * 60  # degrees
+  counts = {'red': int(((hue < 20) | (hue >= 330)).sum()), 'yellow': int(((hue >= 20) & (hue < 70)).sum()),
+            'green': int(((hue >= 110) & (hue < 210)).sum())}  # a traffic green is blue-green
+  best, second = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:2]
+  if best[1] < max(LIT_MIN_PX, LIT_MIN_FRAC * len(c)) or best[1] < LIT_WIN * second[1]:
+    return None
+  return best[0]
+
+
+def find_red_light(lights, rgb: np.ndarray) -> float | None:
+  """Of YOLO's traffic lights, the best score of a red one near the middle of the picture (ours), or None. A green
+  one there means none: with a red arrow next to our green, it's not ours to stop for."""
+  w = rgb.shape[1]
+  red = None
+  for score, box in lights:
+    if not (LIGHT_MID[0] * w <= (box[0] + box[2]) / 2 <= LIGHT_MID[1] * w):
+      continue
+    colour = red_yellow_green(rgb, box)
+    if colour == 'green':
+      return None
+    if colour == 'red' and (red is None or score > red):
+      red = score
+  return red
+
+
+def payload(found, red: float | None = None) -> bytes:
+  """One message: version, stop sign 0/1, score in %, box height / 4 (px, capped at 255), red light 0/1, its score %."""
+  light = bytes((1, min(100, int(round(red * 100))))) if red is not None else bytes((0, 0))
   if not found:
-    return bytes((YOLO_VERSION, 0, 0, 0))
+    return bytes((YOLO_VERSION, 0, 0, 0)) + light
   score, (x0, y0, x1, y1) = found[0]
-  return bytes((YOLO_VERSION, 1, min(100, int(round(score * 100))), min(255, max(0, (y1 - y0) // 4))))
+  return bytes((YOLO_VERSION, 1, min(100, int(round(score * 100))), min(255, max(0, (y1 - y0) // 4)))) + light
 
 
 def parse(raw: bytes) -> bool:
   """A message reports a stop sign (stop_line_assist reads it this way)."""
   return len(raw) >= 2 and raw[0] == YOLO_VERSION and raw[1] == 1
+
+
+def parse_red(raw: bytes) -> bool:
+  """A message reports a confirmed red light."""
+  return len(raw) >= 5 and raw[0] == YOLO_VERSION and raw[4] == 1
 
 
 class Confirm:
@@ -139,6 +206,18 @@ class Turns:
       self.locked, self.locked_until = cam, now + self.hold
 
 
+def pick_cam(want_signs: bool, want_red: bool, usb_live: bool, road, turns: 'Turns', now: float, tick: int) -> str | None:
+  """Which camera this check reads. Red lights come from the wide road camera only (RED_CAM); stop signs as before
+  (the USB front camera when it's live, else narrow and wide taking turns). With both on and the USB camera live,
+  the USB camera and the wide one take turns."""
+  wide = RED_CAM if RED_CAM in road else None
+  if want_red and not want_signs:
+    return wide
+  if usb_live:
+    return 'usb' if not (want_red and wide) or tick % 2 else wide
+  return turns.pick(now, road)
+
+
 class StopSignDetector:
   def __init__(self, path: Path = pedestrians.MODEL_PATH, threads: int = THREADS):
     import onnxruntime as ort
@@ -148,9 +227,17 @@ class StopSignDetector:
     self.input = self.sess.get_inputs()[0].name
 
   def detect(self, rgb: np.ndarray):
+    return self.detect_all(rgb)[0]
+
+  def detect_all(self, rgb: np.ndarray, lights: bool = True):
+    """One YOLO pass: (stop signs, score of a red light of ours or None)."""
     x, r = pedestrians.letterbox(rgb)
     out = self.sess.run(None, {self.input: x})[0][0]
-    return find_stop_signs(out, r, rgb.shape[0])
+    signs = find_stop_signs(out, r, rgb.shape[0])
+    if not lights:
+      return signs, None
+    found = find_stop_signs(out, r, rgb.shape[0], LIGHT_MIN_SCORE, LIGHT_MIN_BOX_FRAC, LIGHT_CLASS)
+    return signs, find_red_light(found, rgb)
 
 
 def yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -242,8 +329,11 @@ def main() -> None:
   det = None
   next_try = 0.0
   mode = 'starting'
-  confirm = Confirm()
+  confirm, red_confirm = Confirm(), Confirm()
   next_params, small = 0.0, False
+  want_signs, want_red = True, False
+  last_red = None
+  tick = 0
   ms_avg, last_stop = None, None
   seen: list[dict] = []
   errors, last_error, next_error_log = 0, None, 0.0
@@ -252,6 +342,7 @@ def main() -> None:
     now = time.monotonic()
     if now >= next_params:
       small = small_model(params)
+      want_signs, want_red = params.get_bool(PARAM), params.get_bool(RED_PARAM)
       next_params = now + PARAMS_EVERY
     if not small:
       mode = 'chestnut (big model): off'
@@ -266,19 +357,21 @@ def main() -> None:
           next_try = now + 60.0
     else:
       jpeg, usb_mtime, usb_live = read_frame(FRAME_PATH, usb_mtime, time.time())  # noqa: TID251
-      rgb, cam = None, None
-      if usb_live:  # the USB front camera is plugged in: it alone, the road cameras are skipped
-        available = ['usb']
+      rgb = None
+      road = [] if usb_live and not want_red else [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
+      tick += 1
+      cam = pick_cam(want_signs, want_red, usb_live, road, turns, now, tick)
+      available = (['usb'] if usb_live and want_signs else []) + \
+        [c for c in road if (want_signs and not usb_live) or (want_red and c == RED_CAM)]
+      if cam == 'usb':
         if jpeg is not None:
           try:
-            rgb, cam = decode_jpeg(jpeg), 'usb'
+            rgb = decode_jpeg(jpeg)
           except Exception:
             pass  # a frame caught mid-write: the next one
-      else:
-        available = [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
-        cam = turns.pick(now, available)
-        buf = clients[cam].recv(timeout_ms=100) if cam else None
-        if cam is not None and buf is not None and clients[cam].frame_id != last_frame_id[cam]:
+      elif cam is not None:
+        buf = clients[cam].recv(timeout_ms=100)
+        if buf is not None and clients[cam].frame_id != last_frame_id[cam]:
           last_frame_id[cam] = clients[cam].frame_id
           rgb = shrink[cam](buf)
       if rgb is None:
@@ -287,11 +380,16 @@ def main() -> None:
         mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found = det.detect(rgb)
+          found, red = det.detect_all(rgb, want_red and cam == RED_CAM)  # red lights: the wide camera only
+          if not want_signs:
+            found = []
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
-          if cam != 'usb':
+          red_ok = cam == RED_CAM and red_confirm.update(red is not None, now)
+          if red_ok:
+            last_red = {'t': round(time.time(), 1), 'cam': cam, 'score': round(red, 2)}  # noqa: TID251
+          if cam != 'usb' and want_signs:
             turns.result(cam, bool(found), stop, now)
           if found:  # noted before sending, so the status file keeps sightings even if sending fails
             seen = (seen + [{'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
@@ -299,14 +397,14 @@ def main() -> None:
           if stop:
             last_stop = {'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
                          'box': found[0][1]}
-          pm.send(SERVICE, build_message(messaging, payload(found if stop else [])))
+          pm.send(SERVICE, build_message(messaging, payload(found if stop else [], red if red_ok else None)))
         except Exception as e:
           errors += 1
           last_error = repr(e)[:200]
           if now >= next_error_log:  # once a minute, not on every frame (a drive log had 3600 of the same one)
             cloudlog.exception(f"stopsignd: frame failed ({errors} so far)")
             next_error_log = now + 60.0
-    write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop,
+    write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop, 'last_red': last_red,
                   'seen': seen, 'errors': errors, 'last_error': last_error})
     time.sleep(max(0.0, 1.0 / CHECK_HZ - (time.monotonic() - now)))
 

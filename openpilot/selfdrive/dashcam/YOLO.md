@@ -92,3 +92,24 @@ nothing was sent for the whole drive and the stops were all the model's own. Fix
 - **Red lights**: YOLO finds traffic lights (COCO class 9) but not their color. Reading red would need cropping each
   light and checking the lit part. The driving model already stops for red lights by itself.
 - **A "why didn't it stop" check**: read a drive's log and say, for each sign YOLO saw, which condition blocked the stop.
+
+## Red lights (switch: yolo red lights, `YoloRedLight`)
+
+The same YOLO pass also finds traffic lights (COCO class 9), on the **wide road camera only**: it keeps the light in
+view right up to the line and at the stop (the narrow one loses a light hung overhead as you get close), but sees it
+later, from about 30 m. YOLO doesn't know the colour, so the light's own lit pixels decide red / yellow / green.
+
+- **Works hand in hand with the model.** It never starts a stop by itself. Only when the model is already slowing for
+  the light (planned speed below ~10 mph within 60 m) but not planning a full stop, the slowdown becomes a full stop
+  before the line, like a stop sign. When the model plans a full stop itself, stop-line assist handles it as before.
+- **City streets only.** Never on a freeway: by the map's speed limit (50 mph or more) or road name, or without the
+  map by speed (45 mph or more).
+- **It waits for you**, also after the light turns green: press the gas to go.
+- Only lights near the middle of the picture count, and a green one there cancels a red (a red arrow beside your green).
+- Small model only, like stop signs. Stop signs and red lights are separate switches; with both on, the wide camera
+  takes turns with the narrow one (or the USB front camera).
+- Status: `last_red` in /dev/shm/stopsign_status.json.
+
+```
+echo -n 1 > /data/params/d/YoloRedLight
+```
