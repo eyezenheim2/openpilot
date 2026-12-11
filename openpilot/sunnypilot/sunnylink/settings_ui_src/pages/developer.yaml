@@ -166,7 +166,7 @@ sections:
   - key: PassengerCarWarning
     widget: toggle
     title: Car On Your Right
-    description: 'Small model only: the driver camera watches the passenger windows (YOLO by day, headlights at night). A car that stays on your right for 5 s at 25 mph or more gets "Car on your right." once. Warns only. Not the driver''s side; off while the chestnut is on.'
+    description: 'The driver camera watches the passenger windows: YOLO by day (small model only), headlights at dusk and night. A car that stays on your right for 5 s at 25 mph or more gets "Car on your right." once. Warns only. Not the driver''s side.'
   - key: RecordPotholes
     widget: toggle
     title: Pothole Map

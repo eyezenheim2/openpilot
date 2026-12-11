@@ -14,7 +14,7 @@ second), it writes a warning (WARN_PATH) that the drive narrator says ("Car on y
 - PassengerCarWarning (developer settings), off by default. Warns only: never steers, brakes or blocks a lane change.
 - The driver's side isn't covered: the driver sits between the camera and that window.
 - Day and night (see above). Headlights need a car's lights on, which they are at night.
-- Rests too while the chestnut (big model) is on, like stopsignd.
+- YOLO rests while the chestnut (big model) is on, like stopsignd; the headlight check keeps going.
 - Tuning for another car or mount: WINDOW (the part of the picture that is the passenger window), MIN_BOX_H, LIGHT_*.
   `python -m openpilot.selfdrive.dashcam.passengerd scan dcamera.hevc` prints what it sees in a recorded drive.
 """
@@ -220,16 +220,14 @@ def main() -> None:
       next_params = t0 + 2.0
     v_ego = sm['carState'].vEgo
     seen = False
-    if not small:
-      mode = 'chestnut (big model): off'
-    elif det is None:
-      if t0 >= next_try:
-        try:
-          det = Detector()
-          cloudlog.info("passengerd: model loaded")
-        except Exception as e:
-          mode, next_try = f'no detector: {e}'[:120], t0 + 30.0
-    elif v_ego * MS_TO_MPH < MIN_MPH:
+    if small and det is None and t0 >= next_try:  # YOLO is for the small model only; the headlight check always runs
+      try:
+        det = Detector()
+        cloudlog.info("passengerd: model loaded")
+      except Exception as e:
+        cloudlog.error(f"passengerd: no detector: {e}")
+        next_try = t0 + 30.0
+    if v_ego * MS_TO_MPH < MIN_MPH:
       mode = f'resting under {MIN_MPH:.0f} mph'
       camper.update(t0, False, v_ego)
     elif not (client.is_connected() or client.connect(False)):
@@ -247,6 +245,8 @@ def main() -> None:
         found = []
         if float(win.mean()) < MIN_BRIGHTNESS:
           mode = 'night: watching for headlights'
+        elif not small or det is None:
+          mode = 'day: YOLO off (chestnut on)' if not small else 'day: YOLO not loaded'
         else:
           mode = 'day: checking the passenger window'
           try:
