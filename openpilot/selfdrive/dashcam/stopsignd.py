@@ -66,15 +66,19 @@ LIGHT_MAX_H = 0.4  # box height / picture height: taller isn't a traffic light (
 LIGHT_TOP = 0.5  # and whose middle is in the top half of the picture: a red light hangs above the road, brake lights are below
 LIT_V, LIT_S = 150, 90  # a lit pixel: brightness and saturation (0-255). At night the middle of a light blows out to
                         # white (no saturation), so it's the coloured ring around it that counts
-LAMP_MIN_PX, LAMP_MAX_PX = 4, 500  # pixels in one lit lamp at 640x360: far away ~2x2, right under it ~25x25
+LAMP_MIN_PX, LAMP_MAX_PX = 4, 500  # pixels in one lit lamp at SNAP_SIZE (the lamps run at that size: a far-side red
+                                   # light is ~5x5 there, ~2x2 at 640 px)
 LAMP_BLOWN = 235  # at night a lamp's middle blows out to white: pixels this bright count as lamp, whatever the colour
 LAMP_MAX_ASPECT = 2.5  # a lamp is round-ish: its box no longer than this times its width (or the other way)
 LAMP_MIN_FILL = 0.25  # and fills at least this share of its box (a night lamp can be a ring round a white middle)
-LAMP_RING = 3  # px round the lamp: its housing ...
+LAMP_RING = 2  # px round the lamp: its housing (wider reaches past a small far housing into the sky) ...
 LAMP_RING_DARK = 0.6  # ... must be this much darker than the lamp (a traffic light's housing is black; a sign isn't)
+GREEN_HUE, GREEN_V = (140, 205), 235  # a lit green lamp (blue-green): only this bright, or the sky counts (Dec 11 video)
 LAMP_MAX_MASK = 6000  # more candidate pixels than this in our box (a sunset, a lit billboard): skip the frame
 LIT_MIN_PX, LIT_MIN_FRAC = 3, 0.03  # at least this many lit pixels (and this share of the box) to call a colour
-AMBER_HOLD = 4.0  # s: red or yellow (no green) in our box this long is a red light. The camera sees red LEDs as
+AMBER_HOLD = float('inf')  # off (was 4 s): with the lamps at full size a red reads red (hue ~345, Dec 11 video),
+                          # and a steady amber light on a vehicle ahead was taken for a red light. Was:
+                          # red or yellow (no green) in our box this long is a red light. The camera sees red LEDs as
                   # orange, which reads yellow; a real yellow lasts 3-5 s and only ever turns red
 AMBER_GAP = 1.6  # s: a light not found for longer than this starts the AMBER_HOLD count over
 RED_IN_A_ROW = 2  # a red light in this many wide-camera checks in a row (~0.5 s when the wide camera has them all,
@@ -236,8 +240,9 @@ def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]
   r, g, b = roi[..., 0], roi[..., 1], roi[..., 2]
   d = np.maximum(mx - mn, 1).astype(np.float32)
   hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60
-  lampish = (hue < 70) | (hue >= 330) | ((hue >= 110) & (hue < 210))
-  mask = ((mx >= LIT_V) & (sat >= LIT_S) & lampish) | (mx >= LAMP_BLOWN)
+  warm = (hue < 70) | (hue >= 330)  # red, orange, amber
+  green = (hue >= GREEN_HUE[0]) & (hue < GREEN_HUE[1]) & (mx >= GREEN_V)  # much brighter than blue sky (~200, hue ~200)
+  mask = (((mx >= LIT_V) & warm) | green) & (sat >= LIT_S) | (mx >= LAMP_BLOWN)
   if mask.sum() > LAMP_MAX_MASK:
     return []
   v_full = rgb.max(2)
@@ -465,7 +470,7 @@ class StopSignDetector:
   def detect(self, rgb: np.ndarray):
     return self.detect_all(rgb)[0]
 
-  def detect_all(self, rgb: np.ndarray, lights: bool = True):
+  def detect_all(self, rgb: np.ndarray, lights: bool = True, lamp_rgb: np.ndarray | None = None):
     """One YOLO pass for stop signs, and the lamp finder for traffic lights: (stop signs, score of a red light of ours
   or None)."""
     self.last_lights, self.last_state = [], (None, None)
@@ -474,10 +479,11 @@ class StopSignDetector:
     signs = find_stop_signs(out, r, rgb.shape[0])
     if not lights:
       return signs, None
-    found = find_lamps(rgb)  # red lights: the lamps themselves, not YOLO (it hardly ever found a red signal, Dec 11)
+    lamp_rgb = rgb if lamp_rgb is None else lamp_rgb  # the lamps: at SNAP_SIZE when given (YOLO stays at 640)
+    found = find_lamps(lamp_rgb)  # red lights: the lamps themselves, not YOLO (it hardly ever found a red signal, Dec 11)
     self.last_lights = found
-    self.last_state = light_state(found, rgb)
-    return signs, find_red_light(found, rgb)
+    self.last_state = light_state(found, lamp_rgb)
+    return signs, find_red_light(found, lamp_rgb)
 
 
 def yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -603,7 +609,7 @@ def main() -> None:
           next_try = now + 60.0
     else:
       jpeg, usb_mtime, usb_live = read_frame(FRAME_PATH, usb_mtime, time.time())  # noqa: TID251
-      rgb = None
+      rgb, hi = None, None
       road = [] if usb_live and not want_red else [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
       tick += 1
       cam = pick_cam(want_signs, want_red, usb_live, road, turns, now, tick)
@@ -620,8 +626,9 @@ def main() -> None:
         if buf is not None and clients[cam].frame_id != last_frame_id[cam]:
           last_frame_id[cam] = clients[cam].frame_id
           rgb = shrink[cam](buf)
-          if cam == 'wide' and snap_due:  # stop snapshots, for tuning the red light detector (kept on the comma)
-            save_snap(snap_shrink(buf), snap_due, {'t': round(time.time(), 1),  # noqa: TID251
+          hi = snap_shrink(buf) if cam == RED_CAM else None  # the lamps at full size, and the stop snapshots
+          if cam == RED_CAM and snap_due:  # stop snapshots, for tuning the red light detector (kept on the comma)
+            save_snap(hi, snap_due, {'t': round(time.time(), 1),  # noqa: TID251
                       'v': round(sm['carState'].vEgo, 1), 'engaged': sm['selfdriveState'].enabled,
                       'lead_m': round(lead.dRel, 1) if lead.present else None})
             snap_due = None
@@ -631,7 +638,7 @@ def main() -> None:
         mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found, red = det.detect_all(rgb, cam == RED_CAM)  # traffic lights: the wide camera only, logged even with red lights off
+          found, red = det.detect_all(rgb, cam == RED_CAM, hi)  # traffic lights: the wide camera only, logged even with red lights off
           if not want_signs:
             found = []
           ms = 1000 * (time.monotonic() - t0)
@@ -642,8 +649,9 @@ def main() -> None:
           red_ok = want_red and red_seen  # red light stops: only with the switch on
           red = light_score if red_seen else None
           if cam == RED_CAM and det.last_lights:  # the lights log records all the time, whatever the red light switch
-            log_lights({'t': round(time.time(), 2), 'size': [rgb.shape[1], rgb.shape[0]],  # noqa: TID251
-                        'lights': describe_lights(det.last_lights, rgb),
+            lamp_rgb = rgb if hi is None else hi
+            log_lights({'t': round(time.time(), 2), 'size': [lamp_rgb.shape[1], lamp_rgb.shape[0]],  # noqa: TID251
+                        'lights': describe_lights(det.last_lights, lamp_rgb),
                         'state': state, 'red': None if red is None else round(red, 2), 'would_stop': bool(red_seen),
                         'confirmed': bool(red_ok), 'switch': want_red})
           if red_ok:

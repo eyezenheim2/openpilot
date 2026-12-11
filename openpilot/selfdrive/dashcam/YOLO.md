@@ -115,7 +115,7 @@ later, from about 30 m. YOLO doesn't know the colour, so the light's own lit pix
   comma in /data/media/0/yolo_lights/snaps (snaps.jsonl says when, speed, engaged, lead), the newest 600.
 - Red lights don't use YOLO (it hardly ever found a red signal on the Dec 11 drives): `find_lamps` looks for the lit
   lamp itself, a small round bright red/amber/green blob in a dark housing, in our box.
-- Red or yellow (never green) in our box for 4 s counts as red: the wide camera sees red LEDs as orange, which reads
+- (Off now: amber vehicle lights were taken for red; full-size lamps read red fine.) Red or yellow (never green) in our box for 4 s counted as red: the wide camera sees red LEDs as orange, which reads
   yellow. Our box: 25-85% across, top half, no taller than 40% of the picture.
 - Lights log: every wide-camera check that finds a traffic light goes to /data/media/0/yolo_lights/<date>.jsonl (kept on
   the comma, never uploaded), whether the red light switch is on or off, as long as stopsignd runs (YOLO stop signs on).
