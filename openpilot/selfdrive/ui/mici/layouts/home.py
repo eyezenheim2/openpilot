@@ -14,6 +14,7 @@ from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.ui.mici.layouts.video_save_icon import VideoSaveIcon
+from openpilot.common.swaglog import cloudlog
 from openpilot.common.version import RELEASE_BRANCHES
 
 HEAD_BUTTON_FONT_SIZE = 40
@@ -22,8 +23,9 @@ ALERTS_ZONE_WIDTH = 180
 TITLE_ZONE_H = 170  # the title ("sunnypilot") and the version lines: a long press there pulls the newest code
 WIFI_TAP_PAD = 14  # px around the Wi-Fi icon that still count as tapping it (it's small)
 PULL_HOLD_S = 1.5  # held this long on the title: git pull (elsewhere, 0.5 s still toggles experimental mode)
-SWIPE_RIGHT_PX = 100  # a swipe to the right this far (and mostly level) opens the last drive's video (video_player.py)
-SWIPE_UPDOWN_PX = 70
+SWIPE_RIGHT_PX = 80  # a swipe to the right this far (and mostly level) opens the last drive's video (video_player.py)
+SWIPE_UPDOWN_PX = 90
+SWIPE_SIDEWAYS_MIN_PX = 40  # sideways swipes this long are logged
 HOLD_MOVE_PX = 24  # a finger that moved more than this isn't a long press (a swipe isn't experimental mode)
 
 # wake animation: (start, duration, slide distance) in seconds and px
@@ -235,17 +237,21 @@ class MiciHomeLayout(Widget):
     rl.end_scissor_mode()
 
   def _check_swipe_right(self):
-    """A swipe to the right on the home screen: the last video. Read from the raw touches, since the page scroller
-    takes over a sideways drag (the home screen is the leftmost page, so it only bounces)."""
+    """A sideways swipe on the home screen: the last video. Either way when the car's off (there's no driving page
+    beside home then); only to the right with the car on (a swipe left goes to the driving screen). Read from the raw
+    touches, since the page scroller takes over a sideways drag. Logged, so a swipe that didn't open it can be seen."""
     for ev in gui_app.mouse_events:
       if ev.slot != 0:
         continue
       if ev.left_pressed:
-        inside = rl.check_collision_point_rec(rl.Vector2(ev.pos.x, ev.pos.y), self.rect)
-        self._swipe_start = (ev.pos.x, ev.pos.y) if inside and abs(self.rect.x) < 20 else None
+        on_home = abs(self.rect.x) < self.rect.width / 2
+        self._swipe_start = (ev.pos.x, ev.pos.y) if on_home else None
       elif ev.left_released and self._swipe_start is not None:
         start, self._swipe_start = self._swipe_start, None
-        if ev.pos.x - start[0] >= SWIPE_RIGHT_PX and abs(ev.pos.y - start[1]) < SWIPE_UPDOWN_PX:
+        dx, dy = ev.pos.x - start[0], ev.pos.y - start[1]
+        if abs(dx) >= SWIPE_SIDEWAYS_MIN_PX:
+          cloudlog.info(f"home: swipe dx={dx:.0f} dy={dy:.0f} started={ui_state.started}")
+        if abs(dy) < SWIPE_UPDOWN_PX and (dx >= SWIPE_RIGHT_PX or (dx <= -SWIPE_RIGHT_PX and not ui_state.started)):
           self._open_video()
 
   def _update_state(self):
@@ -309,10 +315,12 @@ class MiciHomeLayout(Widget):
   def _open_video(self):
     """The last drive's video, GoPro style (selfdrive/dashcam/player.py): not while driving."""
     if ui_state.started and not ui_state.sm["carState"].standstill:
+      cloudlog.info("home: not opening the video while moving")
       return
     from openpilot.selfdrive.ui.mici.layouts.video_player import VideoPlayerDialog
     if self._video_player is None:
       self._video_player = VideoPlayerDialog()
+    cloudlog.info("home: opening the last video")
     gui_app.push_widget(self._video_player)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
