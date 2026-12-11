@@ -73,6 +73,14 @@ LAMP_MAX_ASPECT = 2.5  # a lamp is round-ish: its box no longer than this times 
 LAMP_MIN_FILL = 0.25  # and fills at least this share of its box (a night lamp can be a ring round a white middle)
 LAMP_RING = 2  # px round the lamp: its housing (wider reaches past a small far housing into the sky) ...
 LAMP_RING_DARK = 0.6  # ... must be this much darker than the lamp (a traffic light's housing is black; a sign isn't)
+NIGHT_V = 70  # median brightness of the lamps' search area below this: night (no blue sky to mistake for green)
+NIGHT_GREEN_V, NIGHT_GREEN_S = 140, 60  # at night a green lamp's halo is dimmer and paler round a blown-out middle
+NIGHT_RING_DARK = 1.0  # and its starburst covers the housing: at night the ring check is off for greens
+NIGHT_GREEN_MAX_PX, NIGHT_GREEN_ASPECT = 2000, 4.0  # a night green is a tall starburst streak (~25x75 px). Greens
+                                                   # only ever cancel a red, so a looser green can't start a stop
+GREEN_WINS = 0.0  # a green cancels a red only if its lamp is at least this big next to the red's (0: any green). Higher
+                 # catches a red with a tiny far green beyond it, but lets cross-street reds through: 0.2 gave 9 false
+                 # reds on the Dec 11 clips against 2. A missed red is the model's as before; a false one can stop you
 GREEN_HUE, GREEN_V = (140, 205), 235  # a lit green lamp (blue-green): only this bright, or the sky counts (Dec 11 video)
 LAMP_TOP = 0.43  # lamps only above this (share of the picture's height): the wide camera's horizon is ~0.47, and at
                  # night distant taillights sit at 0.43-0.50; a far-side red light read 0.40 (Dec 11 videos)
@@ -244,20 +252,26 @@ def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]
   d = np.maximum(mx - mn, 1).astype(np.float32)
   hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60
   warm = (hue < 70) | (hue >= 330)  # red, orange, amber
-  green = (hue >= GREEN_HUE[0]) & (hue < GREEN_HUE[1]) & (mx >= GREEN_V)  # much brighter than blue sky (~200, hue ~200)
-  mask = (((mx >= LIT_V) & warm) | green) & (sat >= LIT_S) | (mx >= LAMP_BLOWN)
+  night = float(np.median(mx)) < NIGHT_V
+  green_hue = (hue >= GREEN_HUE[0]) & (hue < GREEN_HUE[1])
+  if night:
+    green = green_hue & (mx >= NIGHT_GREEN_V) & (sat >= NIGHT_GREEN_S)
+  else:
+    green = green_hue & (mx >= GREEN_V) & (sat >= LIT_S)  # much brighter than blue sky (~200, hue ~200)
+  mask = ((mx >= LIT_V) & warm & (sat >= LIT_S)) | green | (mx >= LAMP_BLOWN)
   if mask.sum() > LAMP_MAX_MASK:
     return []
   v_full = rgb.max(2)
   lamps = []
   for blob in _blobs(mask):
     n = len(blob)
-    if not LAMP_MIN_PX <= n <= LAMP_MAX_PX:
-      continue
     ys, xs = [p[0] for p in blob], [p[1] for p in blob]
+    is_green = night and int(green[ys, xs].sum()) * 3 >= n
+    if not LAMP_MIN_PX <= n <= (NIGHT_GREEN_MAX_PX if is_green else LAMP_MAX_PX):
+      continue
     y0, y1, x0, x1 = min(ys), max(ys) + 1, min(xs) + bx0, max(xs) + 1 + bx0
     bw, bh = x1 - x0, y1 - y0
-    if max(bw, bh) > LAMP_MAX_ASPECT * min(bw, bh) or n < LAMP_MIN_FILL * bw * bh:
+    if max(bw, bh) > (NIGHT_GREEN_ASPECT if is_green else LAMP_MAX_ASPECT) * min(bw, bh) or n < LAMP_MIN_FILL * bw * bh:
       continue
     lamp_v = float(np.mean([mx[p] for p in blob]))
     ry0, ry1, rx0, rx1 = max(0, y0 - LAMP_RING), min(h, y1 + LAMP_RING), max(0, x0 - LAMP_RING), min(w, x1 + LAMP_RING)
@@ -266,7 +280,7 @@ def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]
     if ring_n <= 0:
       continue
     ring_v = (outer.sum() - v_full[y0:y1, x0:x1].astype(np.float32).sum()) / ring_n
-    if ring_v > LAMP_RING_DARK * lamp_v:
+    if ring_v > (NIGHT_RING_DARK if is_green else LAMP_RING_DARK) * lamp_v:
       continue
     lamps.append((round(1.0 - ring_v / max(lamp_v, 1.0), 2), (x0, y0, x1, y1)))  # score: how much the lamp stands out
   return drop_pairs(lamps, rgb)
@@ -295,13 +309,17 @@ def light_state(lights, rgb: np.ndarray) -> tuple[str | None, float | None]:
   that reads orange, or a real yellow), else (None, None)."""
   h, w = rgb.shape[:2]
   best: dict[str, float] = {}
+  size: dict[str, int] = {}
   for score, box in lights:
     if not in_our_box(box, w, h):
       continue
     colour = red_yellow_green(rgb, box)
     if colour is not None:
       best[colour] = max(best.get(colour, 0.0), float(score))
-  for colour in ('green', 'red', 'yellow'):
+      size[colour] = max(size.get(colour, 0), (box[2] - box[0]) * (box[3] - box[1]))
+  if 'green' in best and size['green'] >= GREEN_WINS * max(size.get('red', 0), size.get('yellow', 0)):
+    return 'green', best['green']  # a green about as near as the red: the red is another lane's (a red arrow)
+  for colour in ('red', 'yellow', 'green'):
     if colour in best:
       return colour, best[colour]
   return None, None
