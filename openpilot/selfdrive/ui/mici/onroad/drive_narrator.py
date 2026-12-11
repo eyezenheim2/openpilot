@@ -38,7 +38,7 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
                                                                SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S,
-                                                               FingerprintSpeech, chime_for_missing, CAR_ON_RIGHT, CAR_ON_RIGHT_CAPTION, CHIME, RED_LIGHT_CAPTION,
+                                                               FingerprintSpeech, chime_for_missing, CAR_ON_RIGHT, CAR_ON_RIGHT_CAPTION, CHIME, RED_LIGHT_CAPTION, RED_LIGHT_STOPPING,
                                                                GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -788,7 +788,7 @@ class DriveNarrator(Widget):
     cloudlog.info(f"narrator: {w['kind']} camping on the right")
 
   def _update_red_light(self, now: float) -> None:
-    """Stop-line assist committed to a red-light stop (YOLO, wide camera): a chime and "Red light · Stopping" with a
+    """Stop-line assist committed to a red-light stop (YOLO, wide camera): a chime, "Red light, stopping." and "Red light · Stopping" with a
     small traffic light, so it's clear the stop is the red light detector's, not the model's. With narration off too;
     no chime while a tap has the voice muted."""
     if not ui_state.started:
@@ -805,8 +805,9 @@ class DriveNarrator(Widget):
       return
     self._red_said = n
     self._saying_curve = False
-    if self._voice:
-      self._say([CHIME])
+    if self._voice:  # the chime, then "Red light, stopping." (just the chime until make_clips.py has made the words)
+      said = part_path(RED_LIGHT_STOPPING, self._voice_dir, NARRATION_DIR).exists()
+      self._say([CHIME, RED_LIGHT_STOPPING] if said else [CHIME])
     self._time_caption, self._time_caption_until = RED_LIGHT_CAPTION, now + RED_LIGHT_CAPTION_S
     cloudlog.info("narrator: red light stop")
 
