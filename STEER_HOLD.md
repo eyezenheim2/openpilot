@@ -44,8 +44,15 @@ Push the wheel further in during a hold and the held angle moves in with you.
 
 ## Its limit
 
-It can't add torque the car doesn't have. On very sharp, slow turns (100°+ of wheel at walking pace) the wheel may
-still slip a little at full torque.
+It can't add torque the car doesn't have. When you let go, openpilot goes to full torque, and holding a wheel takes
+less than turning it, so mid-bend that's usually enough. But:
+
+- **Slow turn exits (10-15 mph):** if the wheel is already sliding back through your hand as you let go, full torque
+  can't stop it. Here the model already wants less turn and the road is straightening, so the wheel comes back
+  either way.
+- **Highway curves:** at 65 mph a tight curve needs more torque than the car has, so the wheel slips back to what full
+  torque can hold whatever the hold does; keep helping until the curve eases. Gentle highway curves (under 10° of
+  wheel) never arm it.
 
 ## Turning it on
 
@@ -64,9 +71,33 @@ openpilot steers with PID control, like many Hondas.
 | openpilot pulling back while the driver helps (replay of the Dec 12 drive) | 60% of the time | 9% |
 | Holds after a let go in a bend (same replay) | 72 | 79 |
 
-On the road, with the first version of the hold (Dec 12): 82% of let-gos in the middle of a bend stayed put (27 of
-33), 96% when the wheel was still as the driver let go. The springbacks were the wheel already moving when the hand
-came off, which the catch and the follow are for. Real-road numbers for this version come with the next drives.
+On the road, with the first version of the hold (Dec 12 morning): 82% of let-gos in the middle of a bend stayed put
+(27 of 33), 96% when the wheel was still as the driver let go.
+
+On the road with this version (Dec 12 afternoon, 70 let-gos after helping, on hilly roads):
+
+| | First version | This version |
+|---|---|---|
+| All let-gos, the wheel stayed | 67% | 73% |
+| Middle of a bend | 82% | 86% |
+| End of a turn | 25% | 59% |
+| openpilot pushing against the driver while they help | 69% of the time | 33% |
+
+By speed:
+
+| Speed | Let-gos | Stayed |
+|---|---|---|
+| under 10 mph | 10 | 80% |
+| 10-15 mph | 27 | 56% |
+| 15-20 mph | 17 | 94% |
+| 20-25 mph | 16 | 75% |
+
+- Mid-bend it held even where openpilot was already at full torque while the driver helped: 17 of 19 stayed, moving
+  0.2° on average. The misses moved 5-7°, the car's torque running out.
+- Most springbacks (13 of 19) were slow turn exits with the wheel already sliding back at the let go, the driver
+  steering out of the turn within 2.5 s.
+- Road grade made no difference: on grades steeper than 7%, 16 of 18 let-gos stayed.
+- The "turn exceeds limit" warning came up only when the driver wasn't helping: never after any of the 70 let-gos.
 
 ## The steering recorder
 
