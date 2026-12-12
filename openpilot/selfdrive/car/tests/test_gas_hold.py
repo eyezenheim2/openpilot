@@ -190,3 +190,16 @@ def test_once_the_lead_is_gone_it_eases_back_to_the_held_speed():
   for _ in range(400):  # 20 s
     v = lf.update(v_hold, 70 * MPH, False, 0.0, 0.0)
   assert v == v_hold
+
+
+def test_following_is_flagged_only_behind_a_close_faster_lead():
+  # the planner caps the speeding up (FOLLOW_A_MAX) only while this is set
+  lf, v_hold = gh.LeadFollow(0.05), 65 * MPH
+  lf.update(v_hold, v_hold, True, 30.0, 70 * MPH)
+  assert lf.following
+  lf.update(v_hold, v_hold, True, 30.0, 60 * MPH)
+  assert not lf.following
+  lf.update(v_hold, v_hold, True, 30.0, 70 * MPH)
+  lf.reset()
+  assert not lf.following
+  assert 0.0 < gh.FOLLOW_A_MAX <= 1.0

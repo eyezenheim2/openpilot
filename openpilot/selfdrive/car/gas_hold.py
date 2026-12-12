@@ -24,6 +24,8 @@ Following a faster lead (LeadFollow): while a hold is on and the car ahead (rada
 following distance) and going faster than the held speed, the cruise target rises with it, to at most FOLLOW_MAX_MPH
 over the held speed. The MPC still keeps the following distance. Once the lead pulls away (past KEEP_GAP_S), goes
 slower, or is gone, the target eases back down to the held speed (COAST_A), and openpilot drives the held speed again.
+No chasing: behind the lead the planner speeds up at no more than FOLLOW_A_MAX. The following distance stays the
+driver's own (the follow distance setting).
 
 Kept free of openpilot imports: card runs it at 100 Hz.
 """
@@ -53,6 +55,7 @@ FOLLOW_MAX_MPH = 10.0  # a faster lead is followed to at most this much over the
 FOLLOW_GAP_S = 3.0  # s: a lead this close (time gap at our speed, plus FOLLOW_GAP_M) starts the following ...
 KEEP_GAP_S = 4.0  # s: ... and it keeps on until the lead is this far ahead
 FOLLOW_GAP_M = 5.0
+FOLLOW_A_MAX = 0.5  # m/s2: the most speeding up while following a lead in hold (no chasing)
 COAST_A = 0.3  # m/s2: the raised target eases back down to the held speed this fast (no braking to get there)
 
 MS_TO_MPH = 2.23694

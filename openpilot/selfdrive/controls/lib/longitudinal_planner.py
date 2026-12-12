@@ -132,6 +132,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
+    if v_hold is not None and not reset_state and self.lead_follow.following:
+      self.a_cruise = min(self.a_cruise, gas_hold.FOLLOW_A_MAX)  # following in hold: no chasing a lead that speeds up (it's the min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
