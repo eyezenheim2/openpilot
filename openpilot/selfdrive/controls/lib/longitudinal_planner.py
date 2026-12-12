@@ -46,6 +46,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.stop_line_assist = StopLineAssist(dt)
     self.curve_speed = CurveSpeed(dt)
     self.gas_hold = gas_hold.HoldReader()  # the gas held 3 s to set the speed: the model's mild holding back is lifted
+    self.lead_follow = gas_hold.LeadFollow(dt)  # ... and a close lead going faster is followed (up to +10 mph)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -91,6 +92,17 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     prev_output_a_target = self.output_a_target  # the cruise law's lower bound, before update_targets reseeds it
     v_cruise, self.output_a_target = LongitudinalPlannerSP.update_targets(self, sm, self.v_desired_filter.x, self.output_a_target, v_cruise)
 
+    # a gas hold: follow a close lead that goes faster than the held speed (not where speed limit assist or smart
+    # cruise have lowered the target)
+    v_hold = self.gas_hold.speed()
+    if v_hold is not None and not reset_state:
+      lead = sm['radarState'].leadOne
+      v_follow = self.lead_follow.update(v_hold, v_ego, lead.present, lead.dRel, lead.vLead)
+      if v_cruise >= v_hold - 0.5:
+        v_cruise = min(max(v_cruise, v_follow), V_CRUISE_MAX * CV.KPH_TO_MS)
+    else:
+      self.lead_follow.reset()
+
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
@@ -125,7 +137,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
     # a gas hold (selfdrive/car/gas_hold.py): keep the held speed where the model only holds back; a lead, firm braking
     # or a real slowdown in the model's plan still win
-    v_hold = self.gas_hold.speed()
     if v_hold is not None and not reset_state:
       output_a_target_e2e = gas_hold.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)

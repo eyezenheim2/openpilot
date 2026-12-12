@@ -161,3 +161,32 @@ def test_a_drive_the_model_would_take_at_60_stays_at_65():
   assert abs(drive(True)[-1] - 65 * MPH) < 0.3
   slowed = drive(True, seconds=40.0, slow_at=10.0)
   assert slowed[-1] < 45 * MPH  # the model's real slowdown wins
+
+
+def test_a_close_lead_going_faster_is_followed_up_to_10_over():
+  lf, v_hold = gh.LeadFollow(0.05), 65 * MPH
+  # the lead 30 m ahead at 70: followed at 70
+  assert abs(lf.update(v_hold, v_hold, True, 30.0, 70 * MPH) - 70 * MPH) < 1e-6
+  # the lead at 85: at most 75
+  assert abs(lf.update(v_hold, 70 * MPH, True, 30.0, 85 * MPH) - 75 * MPH) < 1e-6
+
+
+def test_a_slower_far_or_missing_lead_keeps_the_held_speed():
+  v_hold = 65 * MPH
+  assert gh.LeadFollow(0.05).update(v_hold, v_hold, True, 30.0, 60 * MPH) == v_hold  # slower: the MPC handles it
+  assert gh.LeadFollow(0.05).update(v_hold, v_hold, True, 120.0, 75 * MPH) == v_hold  # far ahead: not chased
+  assert gh.LeadFollow(0.05).update(v_hold, v_hold, False, 30.0, 75 * MPH) == v_hold  # no lead
+
+
+def test_once_the_lead_is_gone_it_eases_back_to_the_held_speed():
+  dt, v_hold = 0.05, 65 * MPH
+  lf = gh.LeadFollow(dt)
+  lf.update(v_hold, 72 * MPH, True, 30.0, 72 * MPH)
+  # 3.5 s gap at 72: still following (keeps on to 4 s)
+  assert abs(lf.update(v_hold, 72 * MPH, True, 3.5 * 72 * MPH, 72 * MPH) - 72 * MPH) < 1e-6
+  # the lead changes lanes: eases down, no step
+  v1 = lf.update(v_hold, 72 * MPH, False, 0.0, 0.0)
+  assert 72 * MPH - gh.COAST_A * dt - 1e-6 <= v1 < 72 * MPH
+  for _ in range(400):  # 20 s
+    v = lf.update(v_hold, 70 * MPH, False, 0.0, 0.0)
+  assert v == v_hold

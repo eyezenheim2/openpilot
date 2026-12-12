@@ -20,6 +20,11 @@ braking firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S sec
 speed: traffic, a curve, an exit), curve speed and stop-line assist. It blends in over a band (no step) and never adds
 more than the cruise accel toward the held speed.
 
+Following a faster lead (LeadFollow): while a hold is on and the car ahead (radar) is close (within FOLLOW_GAP_S of
+following distance) and going faster than the held speed, the cruise target rises with it, to at most FOLLOW_MAX_MPH
+over the held speed. The MPC still keeps the following distance. Once the lead pulls away (past KEEP_GAP_S), goes
+slower, or is gone, the target eases back down to the held speed (COAST_A), and openpilot drives the held speed again.
+
 Kept free of openpilot imports: card runs it at 100 Hz.
 """
 import json
@@ -43,6 +48,12 @@ MODEL_FIRM_BAND = 0.4  # m/s2: ... fully lifted from this much above it, -0.6 (b
 PLAN_S = 6.0  # s of the model's plan looked at ...
 PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the held one is a real slowdown: not lifted
 PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
+
+FOLLOW_MAX_MPH = 10.0  # a faster lead is followed to at most this much over the held speed (65 -> 75)
+FOLLOW_GAP_S = 3.0  # s: a lead this close (time gap at our speed, plus FOLLOW_GAP_M) starts the following ...
+KEEP_GAP_S = 4.0  # s: ... and it keeps on until the lead is this far ahead
+FOLLOW_GAP_M = 5.0
+COAST_A = 0.3  # m/s2: the raised target eases back down to the held speed this fast (no braking to get there)
 
 MS_TO_MPH = 2.23694
 MPH_TO_KPH = 1.609344
@@ -144,3 +155,26 @@ def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float) -> f
     return a_model
   w = _clip01((a_model - MODEL_FIRM_A) / MODEL_FIRM_BAND) * _clip01((plan_min_v - (v_hold - PLAN_SLACK)) / PLAN_BAND)
   return a_model + w * (a_cruise - a_model)
+
+
+class LeadFollow:
+  """The planner's side: the cruise target (m/s) while a hold is on: the held speed, raised to follow a close lead
+  that goes faster (to at most FOLLOW_MAX_MPH over it). update() every planner cycle."""
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.following = False
+    self.v_target: float | None = None
+
+  def reset(self) -> None:
+    self.following, self.v_target = False, None
+
+  def update(self, v_hold: float, v_ego: float, lead_present: bool, d_rel: float, v_lead: float) -> float:
+    gap_s = KEEP_GAP_S if self.following else FOLLOW_GAP_S
+    close = lead_present and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
+    self.following = close and v_lead > v_hold
+    want = min(v_lead, v_hold + FOLLOW_MAX_MPH / MS_TO_MPH) if self.following else v_hold
+    if self.v_target is None or want >= self.v_target:
+      self.v_target = want  # up at once: the cruise accel is smoothed and jerk-limited in the planner
+    else:
+      self.v_target = max(want, self.v_target - COAST_A * self.dt)
+    return self.v_target

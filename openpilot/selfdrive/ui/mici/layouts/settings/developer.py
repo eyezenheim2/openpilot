@@ -171,7 +171,8 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "top view: bird's-eye 3D scene built from what the camera sees.")
     self._gas_hold_toggle = BigParamControl("hold gas to set speed", "GasHoldSetSpeed",
                                             description="At 40 mph or more, hold the gas 3 s and let go: openpilot keeps " +
-                                                        "that speed even where the model would go slower. A car ahead, " +
+                                                        "that speed even where the model would go slower, and follows a " +
+                                                        "faster car ahead up to 10 mph over it. A slower car ahead, " +
                                                         "the brake or a cruise button still win.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",
                                                     description="Experimental Mode: stop a few metres earlier for red lights " +
