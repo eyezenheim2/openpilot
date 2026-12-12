@@ -35,7 +35,7 @@ def _assist(monkeypatch, red=True):
 
 def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, yolo_red=True, gas_at=None,
            freeway_map=False, lead_d=None, late_from=None, stop_plan=False, red_from=40.0, log_a=None,
-           wants_from=None):
+           wants_from=None, exact=False):
   """A red light `light_at` m ahead. The model slows to `slow_to` m/s at the light (never plans a full stop) and
   speeds up after it, asking to go whenever it's slower than that plan."""
   assist = _assist(monkeypatch, red)
@@ -57,6 +57,8 @@ def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, y
       if late_from is not None and d > late_from:
         plan_v = np.full_like(grid, v0)
     a_model = float(np.clip((np.interp(v + 1.0, grid, plan_v) - v) / 0.5, -2.0, 1.5))
+    if exact and d > 0.5 and v > slow_to and not (late_from is not None and d > late_from):
+      a_model = -(v * v - lo) / (2.0 * d)  # a model braking just enough to reach its slow point at the light
     gas = gas_at is not None and gas_at <= t < gas_at + 2.0
     mono += 1
     lmd = ns(speedLimitValid=True, speedLimit=29.0, roadName='')  # 65 mph
@@ -161,32 +163,25 @@ def test_coast_waits_for_the_model_to_want_it(monkeypatch):
 
 def test_stops_at_the_line_not_metres_back(monkeypatch):
   # Dec 11 20:37: stopped ~5 m short, the driver rolled up the rest. The model slows for the light at 45 m
-  ts, xs, vs = _drive(monkeypatch, 40)
+  ts, xs, vs = _drive(monkeypatch, 40, exact=True)  # a model braking just enough for its slow point
   stop = xs[np.nonzero(vs < 0.05)[0][0]]
   assert 41.5 < stop < 45.0, stop
 
 
-def test_never_brakes_much_harder_than_the_model(monkeypatch):
-  # above ~7 mph the red-light stop adds at most RED_EXTRA_DECEL to the model's own braking (none if it asks for gas)
-  assist = _assist(monkeypatch)
-  grid = np.linspace(0.5, 120, 240)
-  for v, a_model in ((3.6, -0.1), (6.0, -1.8), (8.0, 0.3)):  # 8 mph asking -0.1 (20:37), 14 mph at -1.8 (21:04)
-    assist = _assist(monkeypatch)
-    plan = np.interp(grid, [0.0, 8.0, 9.0, 120.0], [v, 1.5, 12.0, 12.0])  # slows to 1.5 m/s 8 m ahead: little room
-    outs, took_over = [], False
-    for n in range(10):  # 0.5 s at a constant speed (longer and the car passes the stop point, which lets go)
-      sm = _SM({'modelV2': ns(velocity=ns(x=plan), position=ns(x=grid), big=False, action=ns(desiredAcceleration=-1.0)),
-                'radarState': ns(leadOne=ns(present=False, dRel=0.0)),
-                'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
-                'liveMapDataSP': None, sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: RED,
-                'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: n + 1}})
-      outs.append(assist.update(sm, v, a_model))
-      took_over |= assist.sign_stop_at is not None
-    allowed = min(a_model, 0.0) - sla.RED_EXTRA_DECEL
-    if v <= sla.TAIL_V:
-      allowed = min(allowed, -sla._tail_a(v))
-    assert took_over  # the stop did take over
-    assert min(outs) >= min(allowed, a_model) - 1e-6, (v, a_model, min(outs))
+def test_brakes_like_the_driver(monkeypatch):
+  # the driver's own red-light stops (Dec 11): from ~25 mph, gentle far out, firmest at 6-7 mph, easing at the end.
+  # A stop from 25 mph: the model holds its speed until 65 m out, then slows: braking by speed close to the driver's
+  a_log = []
+  ts, xs, vs = _drive(monkeypatch, 40, v0=11.2, light_at=80.0, red_from=75.0, slow_to=1.0, late_from=65.0, log_a=a_log,
+                      exact=True)
+  a = np.array(a_log)
+  stop = np.nonzero(vs < 0.05)[0]
+  assert stop.size and 76.0 < xs[stop[0]] < 80.0  # at the line
+  assert a.min() >= -sla.RED_DRIVER_MAX - 0.05  # never firmer than the driver's firmest
+  fast = (vs > 8.0) & (vs < 10.5)  # 18-23 mph: the driver braked ~-0.8..-1.0 here
+  assert a[fast].min() > -1.6
+  mid = (vs > 2.5) & (vs < 4.0)  # 6-9 mph: the driver's firmest part, ~-1.8
+  assert a[mid].min() < -1.0
 
 
 def _green_drive(monkeypatch, green_at, red_until=None, light_at=60.0, v0=11.0, slow_to=4.0, seconds=20.0):
@@ -233,3 +228,11 @@ def test_a_missed_red_still_stops_while_the_model_slows(monkeypatch):
   stopped = np.nonzero(vs < 0.05)[0]
   assert stopped.size and xs[stopped[0]] < 60.0
   assert vs[stopped[0]:].max() < 0.05  # and waits for the gas
+
+
+def test_a_model_crawling_far_out_still_ends_in_a_stop(monkeypatch):
+  # the model slows to a crawl far from the line: the stop mustn't time out and let it roll through the red
+  ts, xs, vs = _drive(monkeypatch, 40, v0=11.2, light_at=80.0, red_from=75.0, slow_to=1.0)
+  stop = np.nonzero(vs < 0.05)[0]
+  assert stop.size and xs[stop[0]] < 80.0
+  assert vs[stop[0]:].max() < 0.05

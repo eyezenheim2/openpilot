@@ -16,8 +16,8 @@ Two triggers, both only with no lead car at or before the stop:
     ~7 mph (TAIL_V) so the stop settles gently instead of ending with a dip-and-rebound.
 Red lights (YoloRedLight: the red light detector on the wide camera, stopsignd.py): once it confirms a red light of
 ours it coasts (off the gas), follows the model's own slowdown as soon as the model wants one, and once the model plans
-the slow or stop point finishes it as a full stop just short of that point (RED_STOP_MARGIN), never braking more than the
-model's own braking plus RED_EXTRA_DECEL. If the light goes green before the car has stopped (the red gone and the model
+the slow or stop point finishes it as a full stop just short of that point (RED_STOP_MARGIN), braking the way the
+driver does (RED_DRIVER_CURVE, from their own red-light stops), never less than the model. If the light goes green before the car has stopped (the red gone and the model
 planning to keep going) it lets go. Once stopped, the car waits until the driver presses the gas. If the model doesn't
 want to slow within a few seconds the coast lets go: it never stops the car by itself. City streets only: never on a freeway (by the
 map's speed limit or road name, or without the map by speed, as the drive narrator does).
@@ -43,7 +43,7 @@ import numpy as np
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.controls.lib.stop_reference import ReferenceWatch, active_model_name, match_accel
+from openpilot.selfdrive.controls.lib.stop_reference import Curve, ReferenceWatch, active_model_name, match_accel
 
 STOP_V = 0.3  # m/s: model speed treated as a planned full stop
 STOP_FRACTION = 0.90  # aim for 90% of the model's stopping distance ...
@@ -103,14 +103,26 @@ RED_EASE_AGREE = 1.0  # m/s: the plan slowing this much below our speed within R
 RED_EASE_AGREE_A = -0.3  # m/s2: ... or the model's own desired acceleration this low: the model's slowdown at hand
 RED_TAIL_A = (1.1, 2.0)  # m/s2 of braking at standstill, at TAIL_V: a little firmer at the end than TAIL_A
 RED_TAIL_MIN = 0.5  # with room to spare the red-light tail eases to this share of RED_TAIL_A, so it reaches the point
-# The red-light stop finishes the model's own slowdown gently (Dec 11 drive: at 8 mph the model asked -0.1 and the
-# stop took over at -1.9, the car slowing at -2.3; at 14 mph -1.8 became -2.4, and the driver pressed the gas both times):
-RED_EXTRA_DECEL = 0.5  # m/s2: never more braking than the model's own (none if it asks for gas) plus this; the last ~7 mph
-                       # may use the stop sign's gentle tail (TAIL_A) to settle
+# The red-light stop brakes like the driver: a curve from the driver's own red-light stops (Dec 11 evening, 5 stops in
+# SF from ~25 mph, no car ahead): at each speed how far from the stop they were and how hard they braked. Gentle from
+# far out (-0.8 m/s2 ~50 m out at 25 mph), firmer as the speed drops (about -1.9 at 6-7 mph), easing to -1.2 at the
+# end; a short coast first (-0.36). stop_reference.match_accel steers the stop onto it: more room than the driver had
+# at this speed, coast; on or behind it, the driver's braking (firmer the further behind, up to RED_DRIVER_MAX).
+# (Dec 11 with the old profile: -0.1 from the model became -1.9 at 8 mph, -1.8 became -2.4; the driver took over.)
+_RED_V = [  # m/s
+  0, 0.25, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25, 4.75, 5.25, 5.75, 6.25, 6.75, 7.25, 7.75, 8.25,
+  8.75, 9.25, 9.75, 10.25, 10.75, 11.25, 11.75]
+_RED_D = [  # m to the stop
+  0, 0, 0.2, 0.4, 0.8, 1.4, 2, 2.7, 3.5, 4.8, 5.6, 8.2, 11.4, 13.7, 13.7, 14.4, 19.7, 24.1, 26.7, 31.1, 36.6,
+  42.5, 46.5, 46.7, 51.2]
+_RED_A = [  # m/s2 of braking there
+  -1.21, -1.32, -1.53, -1.68, -1.74, -1.73, -1.89, -1.88, -1.77, -1.65, -1.54, -1.5, -1.36, -1.37, -1.34,
+  -1.25, -1.18, -1.13, -1.1, -0.99, -0.87, -0.8, -0.78, -0.76, -0.76]
+RED_DRIVER_CURVE = Curve(np.array(_RED_V), np.array(_RED_D), np.array(_RED_A), a_coast=-0.36, stops=5)
+RED_CRAWL_ROOM, RED_CRAWL_MIN = 2.0, 0.5  # m, m/s2: see _red_accel
+RED_DRIVER_MAX = 2.5  # m/s2: the driver's firmest on those stops; never more. If that isn't enough the stop is the model's
 RED_STOP_MARGIN = 1.5  # m short of the model's stop (or slow) point (was the lights' 90% - 4.5 m: ~5 m short at 20:37, the
                        # driver rolled up the rest)
-RED_SETTLE_DIST = 2.0  # m: the red-light tail's firm settle (RED_TAIL_MIN) only this close to the point; further off at a
-                       # crawl it brakes just enough (with half the tail it stopped ~9 m short of a 45 m line, simulated)
 RED_LATCH_TIMEOUT = 20.0  # s: a red-light stop starts up to RED_MAX_DIST out, so a slow approach takes longer than LATCH_TIMEOUT
 RED_GO_SLACK = 0.3  # m/s: before the car has stopped, a red-light stop lets go once the red is gone and the model plans
                     # to keep going (its plan staying this close to our speed, not asking to brake), so it never stops on a green
@@ -179,8 +191,7 @@ def _sign_decel(v_ego: float, remaining: float, tail=TAIL_A) -> float:
   else:
     ratio = _tail_dist(v_ego, tail) / remaining
     if tail is RED_TAIL_A:  # red lights: aim at the point, softer with room to spare, the firm settle only at the end
-      lo = RED_TAIL_MIN if remaining < RED_SETTLE_DIST else 0.0  # far off at a crawl: just enough, not half the tail
-      a = -_tail_a(v_ego, tail) * float(np.clip(ratio, lo, 2.0))
+      a = -_tail_a(v_ego, tail) * float(np.clip(ratio, RED_TAIL_MIN, 2.0))
     else:
       a = -_tail_a(v_ego, tail) * max(1.0, ratio)  # firmer only if short of room, never softer
   return max(min(a, 0.0), _floor(v_ego))
@@ -378,8 +389,9 @@ class StopLineAssist:
         self.sign_stop_at = None
         self.cooldown_until = self.odo + COOLDOWN_DIST
         return None
-      a = self._sign_accel(v_ego, remaining, getattr(self, 'latch_tail', TAIL_A))
-      return self._red_gentle(a, v_ego) if red_stop else a
+      if red_stop:
+        return self._red_accel(v_ego, remaining)
+      return self._sign_accel(v_ego, remaining, getattr(self, 'latch_tail', TAIL_A))
 
     if self._red_confirmed():  # the red light stop comes before the model's own light stop: firmer, before the line
       dist = self._red_light_dist(sm, v_ego, v, x)
@@ -390,7 +402,7 @@ class StopLineAssist:
         self.latch_tail = RED_TAIL_A
         self.hold_t = self.latch_t = 0.0
         self.held = False
-        return self._red_gentle(self._sign_accel(v_ego, dist, RED_TAIL_A), v_ego)
+        return self._red_accel(v_ego, dist)
 
     full = self._full_stop_target(sm, v_ego, v, x)
     if full is not None:
@@ -449,14 +461,16 @@ class StopLineAssist:
     near = x < RED_MAX_DIST
     return bool(near.any() and float(np.min(v[near])) < v_ego - RED_EASE_AGREE)
 
-  def _red_gentle(self, a: float, v_ego: float) -> float:
-    """A red-light stop's braking: never more than the model's own braking (none if it asks for gas) plus
-    RED_EXTRA_DECEL; in the last ~7 mph (TAIL_V) the stop sign's gentle tail is allowed too, so a model that would
-    roll through the red at a crawl still gets a settled stop."""
-    limit = min(getattr(self, 'a_model', 0.0), 0.0) - RED_EXTRA_DECEL
-    if v_ego <= TAIL_V:
-      limit = min(limit, -_tail_a(v_ego))
-    return max(a, limit)
+  @staticmethod
+  def _red_accel(v_ego: float, remaining: float) -> float:
+    """A red-light stop's braking: the driver's own (RED_DRIVER_CURVE), never more than RED_DRIVER_MAX. At a crawl
+    with much more room than the driver had at this speed (the model slowed early), just enough to reach the point
+    (the curve's ending there would stop metres short), but at least RED_CRAWL_MIN: a crawl that slow could outlast
+    RED_LATCH_TIMEOUT and roll through the red; a little short of the line is the better miss."""
+    remaining = max(remaining, MIN_TARGET_DIST)
+    if v_ego <= TAIL_V and remaining > RED_DRIVER_CURVE.at(v_ego)[0] + RED_CRAWL_ROOM:
+      return min(max(-v_ego * v_ego / (2.0 * (remaining - RED_CRAWL_ROOM / 2)), -RED_DRIVER_MAX), -RED_CRAWL_MIN)
+    return max(match_accel(RED_DRIVER_CURVE, v_ego, remaining), -RED_DRIVER_MAX, _floor(v_ego))
 
   @staticmethod
   def _model_going(sm, v_ego: float, v, x) -> bool:
@@ -523,7 +537,6 @@ class StopLineAssist:
     if self.enabled and not self.failed:
       try:
         self._update_sign(sm)
-        self.a_model = a_e2e
         target = self._target(sm, v_ego)
       except Exception:
         cloudlog.exception("stop_line_assist: disabled after an error")
