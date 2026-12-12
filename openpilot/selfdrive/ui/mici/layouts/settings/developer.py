@@ -115,12 +115,13 @@ class DeveloperLayoutMici(NavScroller):
     self._debug_mode_toggle = BigParamControl("ui debug mode", "ShowDebugInfo",
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked), gui_app.set_show_fps(checked)),
                                               description="Show touch locations and the UI frame rate.")
-    self._planted_steering_toggle = BigParamControl("planted steering", "PlantedSteering",
+    self._planted_steering_toggle = BigParamControl("planted + steer hold", "PlantedSteering",
                                                     description="Firmer, less floaty steering: stronger curve feedforward, " +
-                                                                "tighter lane hold, and damping against weave. When you " +
-                                                                "help it round a steep bend and let go, it keeps the " +
-                                                                "turn instead of springing back. Applies within about " +
-                                                                "a second.")
+                                                                "tighter lane hold, and damping against weave. Steer Hold: " +
+                                                                "nudge the wheel into a tight bend and openpilot follows " +
+                                                                "you instead of pulling back; let go and the wheel stays " +
+                                                                "until the model takes over. Push out of the turn to end " +
+                                                                "it. Applies within about a second.")
     self._drive_narration_toggle = BigParamControl("drive narration", "DriveNarration",
                                                    description="Short captions on the driving screen when openpilot reacts to " +
                                                                "the lead car: slowing or stopping for it, a car cutting in, " +

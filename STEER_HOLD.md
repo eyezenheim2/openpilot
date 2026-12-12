@@ -51,8 +51,8 @@ still slip a little at full torque.
 
 Steer Hold is part of **Planted steering**, for cars where openpilot steers with PID control, like many Hondas.
 
-- On the comma: Settings → Developer → **planted steering**
-- In sunnylink: Developer → **Planted Steering**
+- On the comma: Settings → Developer → **planted + steer hold**
+- In sunnylink: Developer → **Planted Steering + Steer Hold**
 
 ## How it did
 

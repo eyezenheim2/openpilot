@@ -3000,8 +3000,8 @@
             {
               "key": "PlantedSteering",
               "widget": "toggle",
-              "title": "Planted Steering",
-              "description": "Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave. Applies within about a second."
+              "title": "Planted Steering + Steer Hold",
+              "description": "Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave. Steer Hold: on a tight bend where the car's torque can't turn the wheel far enough, nudge the wheel into the turn and openpilot follows you instead of pulling back; let go and the wheel stays where you left it until the model takes over. Push out of the turn and it lets go at once. Applies within about a second."
             }
           ]
         },
