@@ -169,6 +169,10 @@ class DeveloperLayoutMici(NavScroller):
                                                     description="normal: stock sunnypilot onroad screen, none of our changes (narrator voice still on).\n" +
                                                                 "gta: GTA VI-style color grade with your car, the lead and a blue path.\n" +
                                                                 "top view: bird's-eye 3D scene built from what the camera sees.")
+    self._gas_hold_toggle = BigParamControl("hold gas to set speed", "GasHoldSetSpeed",
+                                            description="At 40 mph or more, hold the gas 3 s and let go: openpilot keeps " +
+                                                        "that speed even where the model would go slower. A car ahead, " +
+                                                        "the brake or a cruise button still win.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",
                                                     description="Experimental Mode: stop a few metres earlier for red lights " +
                                                                 "and stop lines, braking firmer if needed. Only adds braking.")
@@ -280,6 +284,7 @@ class DeveloperLayoutMici(NavScroller):
       self._name_btn,
       self._token_btn,
       self._usb_audio_toggle,
+      self._gas_hold_toggle,
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._yolo_stop_toggle,
@@ -313,6 +318,7 @@ class DeveloperLayoutMici(NavScroller):
       ("DriveNarrationVoice", self._narration_voice_toggle),
       ("DriveNarrationGreetName", self._greet_name_toggle),
       ("UsbAudioOutput", self._usb_audio_toggle),
+      ("GasHoldSetSpeed", self._gas_hold_toggle),
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("YoloStopSign", self._yolo_stop_toggle),

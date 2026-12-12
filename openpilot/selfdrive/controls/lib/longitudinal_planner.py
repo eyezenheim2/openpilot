@@ -10,6 +10,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.stop_line_assist import StopLineAssist
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.car import gas_hold
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -44,6 +45,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.accel_boost = AccelBoost()
     self.stop_line_assist = StopLineAssist(dt)
     self.curve_speed = CurveSpeed(dt)
+    self.gas_hold = gas_hold.HoldReader()  # the gas held 3 s to set the speed: the model's mild holding back is lifted
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -121,6 +123,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
+    # a gas hold (selfdrive/car/gas_hold.py): keep the held speed where the model only holds back; a lead, firm braking
+    # or a real slowdown in the model's plan still win
+    v_hold = self.gas_hold.speed()
+    if v_hold is not None and not reset_state:
+      output_a_target_e2e = gas_hold.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)
     output_a_target_e2e = self.stop_line_assist.update(sm, v_ego, output_a_target_e2e)
 
@@ -134,6 +141,15 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+
+  @staticmethod
+  def _plan_min_v(model, v_ego: float) -> float:
+    """The slowest speed in the model's plan over the next gas_hold.PLAN_S s (0 without a plan: nothing is lifted)."""
+    v = np.asarray(model.velocity.x)
+    t = np.asarray(ModelConstants.T_IDXS)
+    if v.size != t.size or v.size == 0:
+      return 0.0
+    return float(v[t <= gas_hold.PLAN_S].min())
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')

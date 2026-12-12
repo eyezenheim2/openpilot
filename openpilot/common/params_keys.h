@@ -354,6 +354,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UsbAudioAlarmBackup", {PERSISTENT | BACKUP, BOOL, "1"}},  // urgent alarms also on the built-in speaker while on USB
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "0"}},  // 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"GasHoldSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // hold the gas 3 s at 40 mph+ and let go: that speed becomes the set speed and the model's mild holding back is lifted until the brake, a button or a real slowdown (selfdrive/car/gas_hold.py)
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
     {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)

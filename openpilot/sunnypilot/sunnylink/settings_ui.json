@@ -647,6 +647,19 @@
               ]
             },
             {
+              "key": "GasHoldSetSpeed",
+              "widget": "toggle",
+              "title": "Hold Gas to Set Speed",
+              "description": "On the freeway (40 mph or more, engaged), hold the gas for 3 seconds and let go: the speed you let go at becomes the set speed, and openpilot keeps it even where the driving model would rather go slower than the traffic. A car ahead (radar), the model braking firmly or planning a real slowdown (traffic, a curve, an exit), curve speed and stop-line assist still slow the car. The hold ends with the brake, disengaging, any cruise button or a set speed by voice, or once the speed falls 10 mph below the held speed or under 40 mph; it never speeds back up after a real slowdown. Hold the gas 3 s again to set a new speed.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "IntelligentCruiseButtonManagement",
               "widget": "toggle",
               "title": "Intelligent Cruise Button Management (ICBM) (Alpha)",
