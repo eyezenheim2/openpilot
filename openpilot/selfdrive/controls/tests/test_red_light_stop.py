@@ -119,7 +119,7 @@ def test_never_stops_by_itself_when_the_model_isnt_slowing(monkeypatch):
   assert vs.min() > 4.0  # it follows the model's own small slowdown: never a stop
 
 
-def test_night_coast_then_the_model_then_a_firm_stop_before_the_line(monkeypatch):
+def test_night_coast_then_the_model_then_a_gentle_stop_before_the_line(monkeypatch):
   # like Dec 11 evening: the model holds 15 mph (6.7 m/s) until ~25 m out, then stops 2 m past the line
   # the model wants to slow from ~45 m (its desired acceleration), its plan only follows from 25 m
   kw = dict(v0=6.7, light_at=60.0, late_from=25.0, stop_plan=True, red_from=55.0, wants_from=45.0)
@@ -131,7 +131,7 @@ def test_night_coast_then_the_model_then_a_firm_stop_before_the_line(monkeypatch
   assert 52.0 < xs1[stop1] < 60.0  # with it: stops before the line (a few metres, not far back)
   a_on, a_off = np.array(a_on), np.array(a_off)
   assert a_on[vs1 > 3.0].min() > -0.8  # coast, then the model's gentle slowdown, while above ~7 mph
-  assert a_on.min() < -1.2  # and a firm settle at the end
+  assert a_on.min() > -1.7  # and a gentle settle (no -2 m/s2 jab at the end)
   first = lambda a: int(np.nonzero(a < -0.25)[0][0])
   assert first(a_on) * DT < first(a_off) * DT - 3.0  # and starts slowing seconds earlier
 
@@ -157,3 +157,79 @@ def test_coast_waits_for_the_model_to_want_it(monkeypatch):
   # the red is seen far out; the model doesn't want to slow for 6 s: the early slowdown lets go before that
   ts, xs, vs = _drive(monkeypatch, 12, v0=6.7, light_at=90.0, late_from=0.0, red_from=85.0)
   assert vs.min() > 5.0 and vs[-1] > 6.0  # coasted ~4 s at most, then back to the model
+
+
+def test_stops_at_the_line_not_metres_back(monkeypatch):
+  # Dec 11 20:37: stopped ~5 m short, the driver rolled up the rest. The model slows for the light at 45 m
+  ts, xs, vs = _drive(monkeypatch, 40)
+  stop = xs[np.nonzero(vs < 0.05)[0][0]]
+  assert 41.5 < stop < 45.0, stop
+
+
+def test_never_brakes_much_harder_than_the_model(monkeypatch):
+  # above ~7 mph the red-light stop adds at most RED_EXTRA_DECEL to the model's own braking (none if it asks for gas)
+  assist = _assist(monkeypatch)
+  grid = np.linspace(0.5, 120, 240)
+  for v, a_model in ((3.6, -0.1), (6.0, -1.8), (8.0, 0.3)):  # 8 mph asking -0.1 (20:37), 14 mph at -1.8 (21:04)
+    assist = _assist(monkeypatch)
+    plan = np.interp(grid, [0.0, 8.0, 9.0, 120.0], [v, 1.5, 12.0, 12.0])  # slows to 1.5 m/s 8 m ahead: little room
+    outs, took_over = [], False
+    for n in range(10):  # 0.5 s at a constant speed (longer and the car passes the stop point, which lets go)
+      sm = _SM({'modelV2': ns(velocity=ns(x=plan), position=ns(x=grid), big=False, action=ns(desiredAcceleration=-1.0)),
+                'radarState': ns(leadOne=ns(present=False, dRel=0.0)),
+                'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
+                'liveMapDataSP': None, sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: RED,
+                'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: n + 1}})
+      outs.append(assist.update(sm, v, a_model))
+      took_over |= assist.sign_stop_at is not None
+    allowed = min(a_model, 0.0) - sla.RED_EXTRA_DECEL
+    if v <= sla.TAIL_V:
+      allowed = min(allowed, -sla._tail_a(v))
+    assert took_over  # the stop did take over
+    assert min(outs) >= min(allowed, a_model) - 1e-6, (v, a_model, min(outs))
+
+
+def _green_drive(monkeypatch, green_at, red_until=None, light_at=60.0, v0=11.0, slow_to=4.0, seconds=20.0):
+  """The model slows for a red light from 50 m. The light goes green `green_at` m out (the model then plans to go at
+  v0); red_until: the detector stops seeing the red this far out though the light is still red (a missed red)."""
+  assist = _assist(monkeypatch)
+  x, v, a_car, mono, vs, xs = 0.0, v0, 0.0, 0, [], []
+  grid = np.linspace(0.5, 120, 240)
+  for _ in range(int(seconds / DT)):
+    d = light_at - x
+    red = d > green_at
+    if red and d < 50.0:
+      slow, lo = max(d, 0.5), slow_to * slow_to
+      plan_v = np.where(grid < slow, np.sqrt(np.maximum(lo, v * v - (v * v - lo) * grid / slow)), 12.0)
+      a_model = float(np.clip((np.interp(v + 1.0, grid, plan_v) - v) / 0.5, -2.0, 1.5))
+    else:
+      plan_v, a_model = np.full_like(grid, v0), float(np.clip((v0 - v) / 2.0, 0.0, 1.5))
+    seen = red and (red_until is None or d > red_until)
+    mono += 1
+    sm = _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False, action=ns(desiredAcceleration=a_model)),
+              'radarState': ns(leadOne=ns(present=False, dRel=0.0)),
+              'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
+              'liveMapDataSP': None, sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: RED if seen else NONE,
+              'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: mono}})
+    out = assist.update(sm, v, a_model)
+    a_car += (out - a_car) * DT / 0.3
+    v = max(0.0, v + a_car * DT)
+    x += v * DT
+    vs.append(v)
+    xs.append(x)
+  return np.array(xs), np.array(vs)
+
+
+def test_a_green_before_the_stop_lets_it_go(monkeypatch):
+  for green_at in (35.0, 25.0):
+    xs, vs = _green_drive(monkeypatch, green_at)
+    assert vs.min() > 1.0, f'stopped on a green ({green_at} m)'
+    assert xs[-1] > 60.0 and vs[-1] > 8.0  # drove on through the light
+
+
+def test_a_missed_red_still_stops_while_the_model_slows(monkeypatch):
+  # never goes green; the detector loses it at 35 m; the model rolls through at 2 m/s (as at night)
+  xs, vs = _green_drive(monkeypatch, green_at=-1e9, red_until=35.0, slow_to=2.0)
+  stopped = np.nonzero(vs < 0.05)[0]
+  assert stopped.size and xs[stopped[0]] < 60.0
+  assert vs[stopped[0]:].max() < 0.05  # and waits for the gas
