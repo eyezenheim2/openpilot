@@ -14,11 +14,11 @@ Two triggers, both only with no lead car at or before the stop:
     otherwise pull the car along. Once stopped, the car stays stopped until the driver presses the gas (or
     disengages): it never drives on from a stop sign by itself. The braking tapers off over the last
     ~7 mph (TAIL_V) so the stop settles gently instead of ending with a dip-and-rebound.
-Red lights with YOLO (YoloRedLight, stopsignd.py): works hand in hand with the model, it never starts a stop by itself.
-Only when YOLO has confirmed a red light of ours AND the model is already slowing down for it (planned speed below
-RED_SLOW_V within RED_MAX_DIST) but isn't planning a full stop (that case is the plain full-stop trigger above), the
-slowdown becomes a full stop short of the model's slow point, like a stop sign, and the car waits there until the
-driver presses the gas: it never drives on when the light turns green. City streets only: never on a freeway (by the
+Red lights (YoloRedLight: the red light detector on the wide camera, stopsignd.py): once it confirms a red light of
+ours it coasts (off the gas), follows the model's own slowdown as soon as the model wants one, and once the model plans
+the slow or stop point makes it a full stop short of it (before the line) with a slightly firmer settle at the end. The
+car then waits until the driver presses the gas: it never drives on when the light turns green. If the model doesn't
+want to slow within a few seconds the coast lets go: it never stops the car by itself. City streets only: never on a freeway (by the
 map's speed limit or road name, or without the map by speed, as the drive narrator does).
 Full stops (lights) use the same tapered profile, aiming STOP_MARGIN short of the model's stop only up to a comfortable
 decel (see LIGHT_COMFORT_DECEL) and never letting the car reach the model's own stop point.
@@ -88,21 +88,20 @@ RED_MEMORY = 2.5  # s: a red light confirmed this recently (the wide camera is c
 RED_SLOW_V = 4.5  # m/s (~10 mph): the model has to be planning to slow below this ...
 RED_MAX_DIST = 60.0  # m: ... with the slow point this close
 RED_SPEED = (2.0, 20.0)  # m/s: our speed range (up to ~45 mph)
-# Early red-light slowdown, like the stock camera's stop-line stops: once a red light of ours is confirmed (no lead
-# at all, city streets), ease down to RED_EASE_V at RED_EASE_DECEL straight away, instead of waiting for the model.
-# At night the model held speed until ~25 m out, then braked -2 m/s2 twice and stopped past the line (Dec 11 evening
-# drive). From RED_EASE_V the model's own stop (with the margin above) or the red-light stop below finish it gently.
-# It never stops the car by itself: with no stop planned by the model it only slows to (and holds) RED_EASE_V, and lets go
-# smoothly when the red is gone (green, or not seen for RED_MEMORY).
-RED_EASE_DECEL = -0.8  # m/s2
-RED_EASE_V = 5.0  # m/s (~11 mph): and held there (the model can't speed back up) until it plans the stop
-RED_EASE_HOLD_K = 0.8  # 1/s: how firmly ~RED_EASE_V is held
-RED_EASE_WAIT = 4.0  # s: the early slowdown only goes on if the model starts slowing too within this long (its
-                     # planned speed within RED_MAX_DIST at least RED_EASE_AGREE below ours); else it lets go for this red
-RED_EASE_AGREE = 1.0  # m/s
-RED_EASE_AGREE_A = -0.3  # m/s2: ... or the model's own desired acceleration this low. At the Dec 11 evening red light
-                         # the model wanted -0.5..-0.9 from ~2 s after the detector saw the red, while the planner held
-                         # the speed 3 s longer and then braked -2 m/s2: this is the model's slowdown being at hand
+# Red lights, the detector first (Dec 11 evening drive: at night the model wanted to slow ~2 s after the detector
+# saw the red, the planner held the speed 3 s longer, then braked -2 m/s2 twice and stopped past the line):
+#   1. coast: once a red of ours is confirmed (no lead at all, city streets), off the gas at RED_COAST_DECEL
+#   2. the model kicks in (desired acceleration RED_EASE_AGREE_A or lower, or its plan slowing): follow its own
+#      slowdown, which the planner lags
+#   3. the stop: once the model plans the slow or stop point, a latched stop short of it (the lights' margin, before
+#      the line), ending a little firmer (RED_TAIL_A) so it settles before the line instead of creeping to it
+# If the model doesn't kick in within RED_EASE_WAIT the coast lets go for this red. It never stops the car by itself.
+RED_COAST_DECEL = -0.3  # m/s2: off the gas
+RED_EASE_WAIT = 4.0  # s
+RED_EASE_AGREE = 1.0  # m/s: the plan slowing this much below our speed within RED_MAX_DIST ...
+RED_EASE_AGREE_A = -0.3  # m/s2: ... or the model's own desired acceleration this low: the model's slowdown at hand
+RED_TAIL_A = (1.1, 2.0)  # m/s2 of braking at standstill, at TAIL_V: a little firmer at the end than TAIL_A
+RED_TAIL_MIN = 0.5  # with room to spare the red-light tail eases to this share of RED_TAIL_A, so it reaches the point
 FREEWAY_LIMIT = 50.0 / 2.23694  # m/s: with the map, a speed limit this high or more is a freeway (drive narrator's rule)
 FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)
 FREEWAY_NO_MAP_V = 45.0 / 2.23694  # m/s: without the map (no GPS fix, no map data), this fast counts as a freeway
@@ -142,30 +141,35 @@ def _floor(v_ego: float) -> float:
   return float(np.interp(v_ego, A_MIN_BP_V, A_MIN_V))
 
 
-def _tail_a(v: float) -> float:
+def _tail_a(v: float, tail=TAIL_A) -> float:
   """Braking (positive) on the tapered tail at speed v."""
-  return TAIL_A[0] + _TAIL_K * v
+  return tail[0] + (tail[1] - tail[0]) / TAIL_V * v
 
 
-def _tail_dist(v: float) -> float:
+def _tail_dist(v: float, tail=TAIL_A) -> float:
   """Distance to standstill from speed v (<= TAIL_V) following the tapered tail: integral of u / a(u) du."""
+  k = (tail[1] - tail[0]) / TAIL_V
   v = min(max(v, 0.0), TAIL_V)
-  return v / _TAIL_K - TAIL_A[0] / _TAIL_K ** 2 * float(np.log1p(_TAIL_K * v / TAIL_A[0]))
+  return v / k - tail[0] / k ** 2 * float(np.log1p(k * v / tail[0]))
 
 
-def _sign_decel(v_ego: float, remaining: float) -> float:
+def _sign_decel(v_ego: float, remaining: float, tail=TAIL_A) -> float:
   """Acceleration to stop at `remaining` metres: steady braking down to TAIL_V, then the tapered tail.
   Closed loop on position: above TAIL_V it adjusts either way; on the tail it only ever firms up if short of room
   (with spare room it keeps the tail and stops a few tens of cm early rather than creeping in)."""
   remaining = max(remaining, MIN_TARGET_DIST)
   if v_ego > TAIL_V:
-    room = remaining - _tail_dist(TAIL_V)
+    room = remaining - _tail_dist(TAIL_V, tail)
     if room > 0.5:
       a = -(v_ego * v_ego - TAIL_V * TAIL_V) / (2.0 * room)
     else:  # no room left for a tail: plain constant-decel stop
       a = -v_ego * v_ego / (2.0 * remaining)
   else:
-    a = -_tail_a(v_ego) * max(1.0, _tail_dist(v_ego) / remaining)  # firmer only if short of room, never softer
+    ratio = _tail_dist(v_ego, tail) / remaining
+    if tail is RED_TAIL_A:  # red lights: aim at the point, softer with room to spare, the firm settle only at the end
+      a = -_tail_a(v_ego, tail) * float(np.clip(ratio, RED_TAIL_MIN, 2.0))
+    else:
+      a = -_tail_a(v_ego, tail) * max(1.0, ratio)  # firmer only if short of room, never softer
   return max(min(a, 0.0), _floor(v_ego))
 
 
@@ -315,17 +319,18 @@ class StopLineAssist:
     if not (RED_SPEED[0] < v_ego < RED_SPEED[1]) or self.odo < self.cooldown_until:
       return None
     i = int(np.argmin(v))
-    if v[i] >= RED_SLOW_V or v[i] < STOP_V or v[i] > v_ego - 0.5:  # not slowing (or a full stop: handled above)
+    if v[i] >= RED_SLOW_V or v[i] > v_ego - 0.5:  # not slowing
       return None
-    slow_x = float(x[i])
+    slow_x = float(x[int(np.nonzero(v < STOP_V)[0][0])] if v[i] < STOP_V else x[i])  # a planned stop: its point
     if not (ROLL_MIN_DIST < slow_x < RED_MAX_DIST):
       return None
     if sm['radarState'].leadOne.present:  # any lead car, however far: the model follows it, a red light never starts a stop
       return None
     if self._on_freeway(sm, v_ego):
       return None
-    dist = max(MIN_TARGET_DIST, SIGN_STOP_FRACTION * slow_x - SIGN_STOP_MARGIN)
-    comfortable = max(v_ego * v_ego - TAIL_V * TAIL_V, 0.0) / (2.0 * SIGN_COMFORT_DECEL) + _tail_dist(min(v_ego, TAIL_V))
+    dist = max(MIN_TARGET_DIST, STOP_FRACTION * slow_x - STOP_MARGIN)  # the lights' margin: before the line
+    comfortable = (max(v_ego * v_ego - TAIL_V * TAIL_V, 0.0) / (2.0 * SIGN_COMFORT_DECEL)
+                   + _tail_dist(min(v_ego, TAIL_V), RED_TAIL_A))
     return max(dist, min(comfortable, slow_x - SIGN_SLOW_POINT_GAP))
 
   # ------------------------------------------------------------ update
@@ -355,7 +360,18 @@ class StopLineAssist:
         self.sign_stop_at = None
         self.cooldown_until = self.odo + COOLDOWN_DIST
         return None
-      return self._sign_accel(v_ego, remaining)
+      return self._sign_accel(v_ego, remaining, getattr(self, 'latch_tail', TAIL_A))
+
+    if self._red_confirmed():  # the red light stop comes before the model's own light stop: firmer, before the line
+      dist = self._red_light_dist(sm, v_ego, v, x)
+      if dist is not None:  # latched and held like a stop sign: waits for the gas, not for the green
+        cloudlog.event("stop_line_assist: red light", v_ego=round(v_ego, 1), dist=round(dist, 1))
+        self._red_note()
+        self.sign_stop_at = self.odo + dist
+        self.latch_tail = RED_TAIL_A
+        self.hold_t = self.latch_t = 0.0
+        self.held = False
+        return self._sign_accel(v_ego, dist, RED_TAIL_A)
 
     full = self._full_stop_target(sm, v_ego, v, x)
     if full is not None:
@@ -365,42 +381,37 @@ class StopLineAssist:
       dist = self._rolling_stop_dist(sm, v_ego, v, x)
       if dist is not None:
         self.sign_stop_at = self.odo + dist
+        self.latch_tail = TAIL_A
         self.hold_t = self.latch_t = 0.0
         self.held = False
         return self._sign_accel(v_ego, dist)
 
     if self._red_confirmed():
-      dist = self._red_light_dist(sm, v_ego, v, x)
-      if dist is not None:  # latched and held like a stop sign: waits for the gas, not for the green
-        cloudlog.event("stop_line_assist: red light", v_ego=round(v_ego, 1), dist=round(dist, 1))
-        self._red_note()
-        self.sign_stop_at = self.odo + dist
-        self.hold_t = self.latch_t = 0.0
-        self.held = False
-        return self._sign_accel(v_ego, dist)
       if self._red_ease_ok(sm, v_ego) and not getattr(self, 'red_ease_off', False):
         if not getattr(self, 'red_easing', False):
-          cloudlog.event("stop_line_assist: red light, easing", v_ego=round(v_ego, 1))
+          cloudlog.event("stop_line_assist: red light, coasting", v_ego=round(v_ego, 1))
           self.red_ease_t = 0.0
         self.red_easing = True
-        if self._model_slowing(sm, v_ego, v, x):
+        if self._model_slowing(sm, v_ego, v, x):  # the model kicked in: follow its own slowdown
           self.red_ease_t = 0.0
-          self._red_note()  # the model agrees: this is a red light stop (chime, caption)
-        else:
-          self.red_ease_t = getattr(self, 'red_ease_t', 0.0) + self.dt
-          if self.red_ease_t > RED_EASE_WAIT:  # the model never joined in: not our red (or not yet), back to the model
-            cloudlog.event("stop_line_assist: red light, model not slowing, letting go", v_ego=round(v_ego, 1))
-            self.red_ease_off = True
-            return None
-        if v_ego > RED_EASE_V + 0.5:
-          return RED_EASE_DECEL
-        return float(np.clip(RED_EASE_HOLD_K * (RED_EASE_V - v_ego), RED_EASE_DECEL, 0.0))  # hold ~RED_EASE_V
+          self._red_note()
+          try:
+            want = float(sm['modelV2'].action.desiredAcceleration)
+          except (AttributeError, KeyError, TypeError):
+            want = RED_COAST_DECEL
+          return max(min(want, RED_COAST_DECEL), _floor(v_ego))
+        self.red_ease_t = getattr(self, 'red_ease_t', 0.0) + self.dt
+        if self.red_ease_t > RED_EASE_WAIT:  # the model never kicked in: not our red (or not yet), back to the model
+          cloudlog.event("stop_line_assist: red light, model not slowing, letting go", v_ego=round(v_ego, 1))
+          self.red_ease_off = True
+          return None
+        return RED_COAST_DECEL
     else:
       self.red_easing = self.red_noted = self.red_ease_off = False  # this red is over: the next one starts afresh
     return None
 
   def _red_ease_ok(self, sm, v_ego: float) -> bool:
-    """The early slowdown for a confirmed red: no lead at all, city streets only."""
+    """The coast for a confirmed red: no lead at all, city streets only."""
     if not (RED_SPEED[0] < v_ego < RED_SPEED[1]) or self.odo < self.cooldown_until:
       return False
     if sm['radarState'].leadOne.present:
@@ -426,10 +437,10 @@ class StopLineAssist:
       self.red_stops = getattr(self, 'red_stops', 0) + 1
       write_red_note(self.red_stops)
 
-  def _sign_accel(self, v_ego: float, remaining: float) -> float:
+  def _sign_accel(self, v_ego: float, remaining: float, tail=TAIL_A) -> float:
     curve = self.ref.curve('sign') if self.matching and self.ref is not None else None
     if curve is None:
-      return _sign_decel(v_ego, remaining)
+      return _sign_decel(v_ego, remaining, tail)
     self.match_now = True
     a = match_accel(curve, v_ego, remaining)
     need = v_ego * v_ego / (2.0 * max(remaining, MIN_TARGET_DIST))
