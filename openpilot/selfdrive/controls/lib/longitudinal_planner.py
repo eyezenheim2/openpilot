@@ -47,7 +47,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.curve_speed = CurveSpeed(dt)
     # the gas held 3 s to set the speed: the model's mild holding back is lifted, a car ahead that slowed us is
     # followed back up to the held speed (gently), never past it
-    self.gas_hold = gas_hold.PlannerHold()
+    self.gas_hold = gas_hold.PlannerHold(dt=dt)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -130,15 +130,15 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
-    if v_hold is not None and self.gas_hold.close:
-      self.a_cruise = min(self.a_cruise, gas_hold.FOLLOW_A_MAX)  # a car close ahead in hold: no chasing it (it's the min)
+    if v_hold is not None:  # in hold the speeding up stays relaxed, gentler still with a car close ahead (it's the min)
+      self.a_cruise = min(self.a_cruise, self.gas_hold.a_max())
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
     # a gas hold (selfdrive/car/gas_hold.py): keep the held speed where the model only holds back; a lead, firm braking
     # or a real slowdown in the model's plan still win
     if v_hold is not None:
-      output_a_target_e2e = gas_hold.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
+      output_a_target_e2e = self.gas_hold.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)
     output_a_target_e2e = self.stop_line_assist.update(sm, v_ego, output_a_target_e2e)
 

@@ -354,7 +354,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UsbAudioAlarmBackup", {PERSISTENT | BACKUP, BOOL, "1"}},  // urgent alarms also on the built-in speaker while on USB
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "0"}},  // 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"GasHoldSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // hold the gas 3 s at 40 mph+ and let go: that speed becomes the set speed and the model's mild holding back is lifted until the brake, a button or a real slowdown (selfdrive/car/gas_hold.py)
+    {"GasHoldSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // hold the gas 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down, never over 80) and the model's mild holding back is lifted until the brake, a button or a real slowdown (selfdrive/car/gas_hold.py)
+    {"GasHoldTime", {PERSISTENT | BACKUP, INT, "1"}},  // how long the gas has to stay down for a gas hold: 0-3 = 2, 3, 4, 5 s
+    {"GasHoldRound5", {PERSISTENT | BACKUP, BOOL, "0"}},  // a gas hold rounds the speed to 5 mph (km/h)
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
     {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)

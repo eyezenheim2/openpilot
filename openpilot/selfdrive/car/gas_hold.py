@@ -1,33 +1,38 @@
-"""Hold the gas to set the speed (GasHoldSetSpeed): on the freeway, keep the gas down for HOLD_S seconds and let go,
-and openpilot keeps the speed you let go at, even where the driving model would rather go slower.
+"""Hold the gas to set the speed (GasHoldSetSpeed): keep the gas down for HOLD_S seconds (TIME_PARAM) and let go,
+and openpilot keeps that speed, even where the driving model would rather go slower. City streets too (MIN_MPH).
 
 card's side (GasHold, from selfdrive/car/cruise.py, openpilot's own cruise only): while engaged at MIN_MPH or more,
-the gas held HOLD_S seconds or longer and then let go raises the set speed to the speed at that moment (to the
-nearest mph, or km/h), and starts a hold. It only ever raises it: let go under the set speed (the gas used to get up
-to it) and the set speed stays, with the hold at it. The hold ends (the set speed stays; the model drives as before) on:
+the gas held long enough and then let go raises the set speed to the speed at that moment (to the nearest mph or
+km/h, or 5 with ROUND5_PARAM; never over CEILING_MPH), and starts a hold. It only ever raises it: let go under the
+set speed (the gas used to get up to it) and the set speed stays, with the hold at it. A press during which the car
+slowed (COAST_MPH) is a foot resting on the pedal: no hold. The hold ends (the set speed stays) on:
 - the brake, disengaging, or any cruise button (or a set speed by voice)
 - the set speed changed by anything else (speed limit assist)
-Holding the gas again for HOLD_S while a hold is on sets a new speed when you let go.
-A real slowdown (the planner's side, PlannerHold) also ends it.
+Holding the gas again while a hold is on raises it again when you let go.
 
 card writes the hold to HOLD_PATH (in memory) on each change and every REFRESH_S while it's on, with when it
-started; the planner (HoldReader) only believes a fresh one, so a hold can't outlive card.
+started and why the last one ended; the planner (HoldReader) only believes a fresh one, so a hold can't outlive card.
 
-The planner's side (lift): in Experimental Mode the driving model is one of the limits on the speed, and on the
-freeway it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the
-cruise accel toward the held speed. Everything else still slows the car: a lead car (radar, the MPC), the model
-braking firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held
-speed: traffic, a curve, an exit), curve speed and stop-line assist. It blends in over a band (no step) and never adds
-more than the cruise accel toward the held speed.
-
-The planner's side of the hold (PlannerHold): the held speed is never passed: a faster car ahead is let go.
-- A car ahead that slows you down keeps the hold: when it speeds up again you follow it back up to the held speed,
-  gently (no more than FOLLOW_A_MAX while a car is close ahead: no chasing). The following distance stays the
-  driver's own (the follow distance setting).
+The planner's side (PlannerHold, lift): in Experimental Mode the driving model is one of the limits on the speed, and
+it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the cruise
+accel toward the held speed. Everything else still slows the car: a lead car (radar, the MPC), the model braking
+firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held speed: a
+curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
+- The held speed is never passed: a faster car ahead is let go.
+- Speeding up stays relaxed all through the hold (HOLD_A_MAX), gentler still with a car close ahead (FOLLOW_A_MAX):
+  a car ahead that slowed you is followed back up to the held speed without chasing it, at the driver's own follow
+  distance.
 - Falling DROP_MPH below the held speed, or under MIN_MPH, with no car close ahead (within FOLLOW_GAP_S of following
-  distance), is a real slowdown (an exit, a curve, traffic the radar hasn't got): the hold ends there, and it never
-  pulls the car back up to freeway speed after one. Decided when the speed falls past that line; under it, the hold
-  stays as it was until the speed is back over it.
+  distance), is a real slowdown (a stop, a turn, an exit, traffic the radar hasn't got): the hold ends there
+  (ENDED_PATH tells the screen), and it never pulls the car back up after one. Decided when the speed falls past
+  that line; under it, the hold stays as it was until the speed is back over it.
+
+The hold log (LOG_PATH, one JSON a line): every let go (held or not, and why), every hold's end and why, and the
+planner's numbers for each hold: how long the model's holding back was lifted, and how firmly it braked where it
+wasn't (firm_model_a: seconds per 0.1 m/s2), to tune MODEL_FIRM_A from real drives.
+
+The screen and the narrator (HoldWatch, drive_narrator.py): "Holding 65" while a hold is on, said when it starts,
+"Hold off" with the reason when it ends.
 
 Kept free of openpilot imports: card runs it at 100 Hz.
 """
@@ -37,14 +42,21 @@ import time
 from pathlib import Path
 
 PARAM = "GasHoldSetSpeed"
+TIME_PARAM = "GasHoldTime"  # how long the gas has to stay down: an index into HOLD_TIMES
+HOLD_TIMES = (2.0, 3.0, 4.0, 5.0)  # s
+ROUND5_PARAM = "GasHoldRound5"  # round the held speed to 5 mph (km/h)
 HOLD_PATH = Path('/dev/shm/gas_hold.json')
-HOLD_S = 3.0  # s the gas has to stay down
-MIN_MPH = 40.0  # a hold only starts at this speed or more (the freeway, not town), and a real slowdown under it ends it
+ENDED_PATH = Path('/dev/shm/gas_hold_ended.json')  # the planner's note: the hold a real slowdown ended (for the screen)
+HOLD_S = 3.0  # s the gas has to stay down (the default; TIME_PARAM)
+MIN_MPH = 30.0  # a hold only starts at this speed or more (city streets too), and a real slowdown under it ends it
+CEILING_MPH = 80  # never held over this (the most the driving model handles): let go faster and the set speed is 80
+CEILING_KPH = 128  # ... the same in km/h
+COAST_MPH = 1.0  # the car slowing more than this while the gas is "down" is a foot resting on the pedal: no hold
 DROP_MPH = 10.0  # ... as does a real slowdown this far below the held speed (not one a car ahead made)
 REFRESH_S = 0.5  # s between card's writes while a hold is on
 FRESH_S = 1.5  # s a written hold stays good for the planner
 POLL_S = 0.25  # s between the planner's looks at the file
-PARAM_S = 2.0  # s between card's looks at the switch
+PARAM_S = 2.0  # s between card's looks at the settings
 
 MODEL_FIRM_A = -1.0  # m/s2: the model braking this firmly is braking for something: not lifted. Its holding back
                      # (drifting down to its own, slower speed) is gentler; a real slowdown also shows in its plan
@@ -56,60 +68,120 @@ PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
 FOLLOW_GAP_M = 5.0
-FOLLOW_A_MAX = 0.5  # m/s2: the most speeding up in hold while a car is close ahead (no chasing)
+FOLLOW_A_MAX = 0.5  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
+HOLD_A_MAX = 0.8  # m/s2: ... and with no car close ahead: getting back up to the held speed stays relaxed too
+
+LOG_PATH = Path('/data/media/0/gas_hold/holds.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
+LOG_MAX_BYTES = 2_000_000  # then it's moved to holds.jsonl.1 (one old file kept)
 
 MS_TO_MPH = 2.23694
 MPH_TO_KPH = 1.609344
 
 
+def append_log(event: dict, path: Path | None = LOG_PATH) -> None:
+  """One line in the hold log (best effort: never in the way of driving)."""
+  if path is None:
+    return
+  try:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+      os.replace(path, path.with_name(path.name + '.1'))
+    line = json.dumps({'time': time.strftime('%Y-%m-%d %H:%M:%S'), **event})
+    with open(path, 'a') as f:
+      f.write(line + '\n')
+  except OSError:
+    pass
+
+
+def hold_time(index) -> float:
+  """TIME_PARAM's index -> seconds (the default for anything else)."""
+  try:
+    return HOLD_TIMES[int(index)]
+  except (TypeError, ValueError, IndexError):
+    return HOLD_S
+
+
 class GasHold:
-  """card's side. update() every card cycle; returns a new set speed (km/h) when a hold starts, else None."""
-  def __init__(self, switch=lambda: True, path: Path | None = HOLD_PATH, clock=time.monotonic):
-    self.switch, self.path, self.clock = switch, path, clock
-    self.on = False
+  """card's side. update() every card cycle; returns a new set speed (km/h) when a hold raises it, else None.
+  settings(): (on, hold seconds, round to 5 mph), read every PARAM_S. log(event): a hold event for the hold log."""
+  def __init__(self, settings=lambda: (True, HOLD_S, False), path: Path | None = HOLD_PATH, clock=time.monotonic,
+               log=lambda event: None):
+    self.settings, self.path, self.clock, self.log = settings, path, clock, log
+    self.on, self.hold_s, self.round5 = False, HOLD_S, False
     self.next_param = 0.0
-    self.gas_since: float | None = None  # when the gas went down (engaged, fast enough)
+    self.gas_since: float | None = None  # when the gas went down (engaged, fast enough) ...
+    self.gas_v0 = 0.0  # ... and the speed then (m/s)
     self.active = False
     self.hold_kph = 0.0
     self.since = 0.0  # when the hold started: tells the planner one hold from the next
+    self.why = ''  # why the last hold ended
     self.next_write = 0.0
+
+  def _read_settings(self, now: float) -> None:
+    if now < self.next_param:
+      return
+    self.next_param = now + PARAM_S
+    try:
+      on, hold_s, round5 = self.settings()
+      self.on, self.hold_s, self.round5 = bool(on), min(max(float(hold_s), 1.0), 10.0), bool(round5)
+    except Exception:
+      self.on = False
 
   def update(self, engaged: bool, v_ego: float, gas: bool, brake: bool, button: bool, v_cruise_kph: float,
              is_metric: bool) -> float | None:
     now = self.clock()
-    if now >= self.next_param:
-      self.next_param = now + PARAM_S
-      try:
-        self.on = bool(self.switch())
-      except Exception:
-        self.on = False
+    self._read_settings(now)
     mph = v_ego * MS_TO_MPH
     new_kph = None
     if not self.on or not engaged or brake or button:
       self.gas_since = None
-      self._end(now)
+      self._end(now, 'switched off' if not self.on else 'disengaged' if not engaged else 'brake' if brake else 'cruise button')
     else:
       if gas and mph >= MIN_MPH:
         if self.gas_since is None:
-          self.gas_since = now
+          self.gas_since, self.gas_v0 = now, v_ego
       else:
-        if gas is False and self.gas_since is not None and now - self.gas_since >= HOLD_S and mph >= MIN_MPH:
-          let_go_kph = float(round(v_ego * 3.6) if is_metric else round(mph) * MPH_TO_KPH)
-          if let_go_kph > v_cruise_kph + 0.6:
-            new_kph = let_go_kph  # raised
-          self.active, self.hold_kph, self.since = True, new_kph if new_kph is not None else v_cruise_kph, now  # never lowered
-          self._write(now)
+        if gas is False and self.gas_since is not None and now - self.gas_since >= self.hold_s and mph >= MIN_MPH:
+          new_kph = self._let_go(now, v_ego, v_cruise_kph, is_metric)
         self.gas_since = None
       if self.active and new_kph is None and abs(v_cruise_kph - self.hold_kph) > 0.6:  # set by something else since
-        self._end(now)
+        self._end(now, 'set speed changed')
     if self.active and now >= self.next_write:
       self._write(now)
     return new_kph
 
-  def _end(self, now: float) -> None:
+  def _let_go(self, now: float, v_ego: float, v_cruise_kph: float, is_metric: bool) -> float | None:
+    """The gas held long enough and let go: a new set speed (km/h) if it's raised, else None. Starts the hold."""
+    mph = v_ego * MS_TO_MPH
+    event = {'ev': 'let go', 'mph': round(mph, 1), 'held_s': round(now - self.gas_since, 1),
+             'set_before': round(v_cruise_kph / (3.6 if is_metric else MPH_TO_KPH), 1)}
+    if (self.gas_v0 - v_ego) * MS_TO_MPH > COAST_MPH:  # the car slowed with the gas "down": a foot resting on it
+      self.log({**event, 'result': 'not held: coasted down (foot resting on the pedal?)'})
+      return None
+    step = 5 if self.round5 else 1
+    if is_metric:
+      let_go_kph = float(min(round(v_ego * 3.6 / step) * step, CEILING_KPH))
+    else:
+      let_go_kph = min(round(mph / step) * step, CEILING_MPH) * MPH_TO_KPH
+    raised = let_go_kph > v_cruise_kph + 0.6
+    hold_kph = let_go_kph if raised else v_cruise_kph  # never lowered
+    if hold_kph > (CEILING_KPH if is_metric else CEILING_MPH * MPH_TO_KPH) + 0.6:  # the set speed is over the ceiling already (buttons): no hold
+      self.log({**event, 'result': 'not held: set speed over the ceiling'})
+      return None
+    self.active, self.hold_kph, self.since = True, float(hold_kph), now
+    self._write(now)
+    self.log({**event, 'result': 'raised' if raised else 'held at the set speed', 'hold': self._shown(is_metric)})
+    return let_go_kph if raised else None
+
+  def _shown(self, is_metric: bool) -> int:
+    return round(self.hold_kph if is_metric else self.hold_kph / MPH_TO_KPH)
+
+  def _end(self, now: float, why: str) -> None:
     if self.active:
       self.active = False
+      self.why = why
       self._write(now)
+      self.log({'ev': 'end', 'why': why, 'held_for_s': round(now - self.since, 1)})
 
   def _write(self, now: float) -> None:
     self.next_write = now + REFRESH_S
@@ -117,7 +189,8 @@ class GasHold:
       return
     try:
       tmp = self.path.with_name(self.path.name + '.tmp')
-      tmp.write_text(json.dumps({'active': self.active, 'kph': self.hold_kph, 'since': self.since, 't': now}))
+      tmp.write_text(json.dumps({'active': self.active, 'kph': self.hold_kph, 'since': self.since, 't': now,
+                                 'why': self.why}))
       os.replace(tmp, self.path)
     except OSError:
       pass
@@ -129,6 +202,7 @@ class HoldReader:
     self.path, self.clock = path, clock
     self.next_look = 0.0
     self.data: dict | None = None
+    self.why = ''  # why card's last hold ended
 
   def speed(self) -> float | None:
     h = self.hold()
@@ -144,6 +218,7 @@ class HoldReader:
         self.data = None
     d = self.data
     try:
+      self.why = str(d.get('why', '')) if d else ''
       if d and d['active'] and 0.0 <= now - float(d['t']) <= FRESH_S:
         return float(d['kph']) / 3.6, float(d.get('since', 0.0))
     except (KeyError, TypeError, ValueError):
@@ -166,15 +241,22 @@ def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float) -> f
 
 class PlannerHold:
   """The planner's side of a hold. update() every planner cycle: the held speed (m/s) while it's on, else None.
-  close: a car is close ahead (the speeding up is capped at FOLLOW_A_MAX then)."""
-  def __init__(self, reader: HoldReader | None = None):
+  close: a car is close ahead (the speeding up is capped at FOLLOW_A_MAX then, HOLD_A_MAX otherwise).
+  lift(): the model's accel lifted (lift()), with the numbers for the hold log kept. Each hold's numbers go in the
+  hold log when it ends: how much of it was lifted, and how the model braked where it wasn't (to tune MODEL_FIRM_A)."""
+  def __init__(self, reader: HoldReader | None = None, dt: float = 0.05, log=append_log,
+               ended_path: Path | None = ENDED_PATH):
     self.reader = reader if reader is not None else HoldReader()
+    self.dt, self.log, self.ended_path = dt, log, ended_path
     self.close = False
     self.ended: float | None = None  # the hold (its start) a real slowdown ended
     self.below = False  # under the slowdown line, kept through it (a car ahead made it)
+    self.current: float | None = None  # the hold (its start) the numbers are for
+    self.stats: dict = {}
 
   def reset(self) -> None:
     self.close = self.below = False
+    self._finish(self.reader.why or 'disengaged')
 
   def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float) -> float | None:
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
@@ -182,12 +264,86 @@ class PlannerHold:
     h = self.reader.hold()
     if h is None or h[1] == self.ended:
       self.below = False
+      self._finish(self.reader.why or 'ended')
       return None
     v_hold, since = h
+    if since != self.current:
+      self._finish('held again')
+      self.current, self.stats = since, {'held_mph': round(v_hold * MS_TO_MPH), 's': 0.0, 'lifted_s': 0.0,
+                                         'firm_s': 0.0, 'plan_s': 0.0, 'close_s': 0.0, 'firm_model_a': {}}
+    self.stats['s'] += self.dt
+    self.stats['close_s'] += self.dt if self.close else 0.0
     mph = v_ego * MS_TO_MPH
     below = mph < max(MIN_MPH, v_hold * MS_TO_MPH - DROP_MPH)
     if below and not self.below and not gas and not self.close:
-      self.ended, self.below = since, False  # a real slowdown: an exit, a curve, traffic the radar hasn't got
+      self.ended, self.below = since, False  # a real slowdown: an exit, a curve, a stop, traffic the radar hasn't got
+      self._finish(f'real slowdown, no car close ahead ({mph:.0f} mph)')
+      self._note_ended(since)
       return None
     self.below = below and (self.below or not gas)  # crossed with a car close ahead (or the gas down): kept
     return v_hold
+
+  def a_max(self) -> float:
+    return FOLLOW_A_MAX if self.close else HOLD_A_MAX
+
+  def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float) -> float:
+    out = lift(a_model, a_cruise, plan_min_v, v_hold)
+    st = self.stats
+    if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
+      if out > a_model + 0.5 * (a_cruise - a_model):
+        st['lifted_s'] += self.dt
+      elif a_model < MODEL_FIRM_A + MODEL_FIRM_BAND:
+        st['firm_s'] += self.dt
+        key = f"{max(a_model, -3.0):.1f}"  # how firmly the model braked where it wasn't lifted
+        st['firm_model_a'][key] = round(st['firm_model_a'].get(key, 0.0) + self.dt, 2)
+      else:
+        st['plan_s'] += self.dt  # a real slowdown in the model's plan
+    return out
+
+  def _note_ended(self, since: float) -> None:
+    if self.ended_path is None:
+      return
+    try:
+      tmp = self.ended_path.with_name(self.ended_path.name + '.tmp')
+      tmp.write_text(json.dumps({'since': since, 'why': 'slowdown'}))
+      os.replace(tmp, self.ended_path)
+    except OSError:
+      pass
+
+  def _finish(self, why: str) -> None:
+    if self.current is None:
+      return
+    st = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.stats.items()}
+    self.log({'ev': 'hold done', 'why': why, **st})
+    self.current, self.stats = None, {}
+
+
+class HoldWatch:
+  """For the screen and the narrator: update() -> (held km/h or None, events). Events: ('start', km/h) when a hold
+  starts, ('end', why) when it ends: why is 'brake', 'cruise button', 'disengaged', 'set speed changed',
+  'switched off' (card's) or 'slowdown' (the planner's)."""
+  def __init__(self, reader: HoldReader | None = None, ended_path: Path | None = ENDED_PATH):
+    self.reader = reader if reader is not None else HoldReader()
+    self.ended_path = ended_path
+    self.since: float | None = None  # the hold on now (its start)
+    self.kph = 0.0
+
+  def _planner_ended(self) -> float | None:
+    try:
+      return float(json.loads(self.ended_path.read_text())['since']) if self.ended_path is not None else None
+    except (OSError, ValueError, KeyError, TypeError):
+      return None
+
+  def update(self) -> tuple[float | None, list[tuple[str, object]]]:
+    events: list[tuple[str, object]] = []
+    h = self.reader.hold()
+    ended = self._planner_ended()
+    on = h is not None and h[1] != ended
+    if on and (h[1] != self.since or abs(h[0] * 3.6 - self.kph) > 0.6):
+      self.since, self.kph = h[1], h[0] * 3.6
+      events.append(('start', self.kph))
+    elif not on and self.since is not None:
+      why = 'slowdown' if h is not None or ended == self.since else (self.reader.why or 'ended')
+      self.since = None
+      events.append(('end', why))
+    return (self.kph if self.since is not None else None), events

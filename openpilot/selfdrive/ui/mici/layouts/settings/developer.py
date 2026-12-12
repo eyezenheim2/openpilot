@@ -170,11 +170,17 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "gta: GTA VI-style color grade with your car, the lead and a blue path.\n" +
                                                                 "top view: bird's-eye 3D scene built from what the camera sees.")
     self._gas_hold_toggle = BigParamControl("hold gas to set speed", "GasHoldSetSpeed",
-                                            description="At 40 mph or more, hold the gas 3 s and let go: the set speed " +
-                                                        "goes up to that speed (never down), and openpilot keeps it even " +
-                                                        "where the model would go slower, never over it. " +
+                                            description="At 30 mph or more, hold the gas (3 s) and let go: the set speed " +
+                                                        "goes up to that speed (never down, never over 80), and openpilot " +
+                                                        "keeps it even where the model would go slower, never over it. " +
                                                         "A car ahead that slows you is followed back up gently. The brake " +
                                                         "or a cruise button end it.")
+    self._gas_hold_time_toggle = BigMultiParamToggle("gas hold time", "GasHoldTime", ["2 s", "3 s", "4 s", "5 s"],
+                                                     description="How long to hold the gas before letting go sets " +
+                                                                 "the speed. 3 s is the default.")
+    self._gas_hold_round5_toggle = BigParamControl("gas hold rounds to 5", "GasHoldRound5",
+                                                   description="A gas hold rounds the speed to the nearest 5 mph " +
+                                                               "(km/h): let go at 63 and it holds 65.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",
                                                     description="Experimental Mode: stop a few metres earlier for red lights " +
                                                                 "and stop lines, braking firmer if needed. Only adds braking.")
@@ -287,6 +293,8 @@ class DeveloperLayoutMici(NavScroller):
       self._token_btn,
       self._usb_audio_toggle,
       self._gas_hold_toggle,
+      self._gas_hold_time_toggle,
+      self._gas_hold_round5_toggle,
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._yolo_stop_toggle,
@@ -321,6 +329,7 @@ class DeveloperLayoutMici(NavScroller):
       ("DriveNarrationGreetName", self._greet_name_toggle),
       ("UsbAudioOutput", self._usb_audio_toggle),
       ("GasHoldSetSpeed", self._gas_hold_toggle),
+      ("GasHoldRound5", self._gas_hold_round5_toggle),
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("YoloStopSign", self._yolo_stop_toggle),

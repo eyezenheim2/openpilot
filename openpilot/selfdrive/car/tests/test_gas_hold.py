@@ -15,9 +15,9 @@ class _Clock:
     return self.t
 
 
-def _hold(tmp_path, on=True):
+def _hold(tmp_path, on=True, hold_s=3.0, round5=False, log=None):
   clock = _Clock()
-  return gh.GasHold(lambda: on, tmp_path / 'hold.json', clock), clock
+  return gh.GasHold(lambda: (on, hold_s, round5), tmp_path / 'hold.json', clock, log or (lambda e: None)), clock
 
 
 def _run(h, clock, seconds, v_mph, gas=False, brake=False, button=False, engaged=True, v_cruise=None):
@@ -56,8 +56,8 @@ def test_a_short_press_doesnt_hold(tmp_path):
 
 def test_not_in_town_or_disengaged_or_switched_off(tmp_path):
   h, clock = _hold(tmp_path)
-  _run(h, clock, 4.0, 35, gas=True)
-  assert _run(h, clock, 0.1, 35) == [] and not h.active  # under 40 mph
+  _run(h, clock, 4.0, 28, gas=True)
+  assert _run(h, clock, 0.1, 28) == [] and not h.active  # under 30 mph
   _run(h, clock, 4.0, 65, gas=True, engaged=False)
   assert _run(h, clock, 0.1, 65, engaged=False) == []
   off, clock2 = _hold(tmp_path, on=False)
@@ -171,13 +171,14 @@ class _Hold:
   """A stand-in HoldReader."""
   def __init__(self, mph=65, since=1.0):
     self.h = (mph * MPH, since)
+    self.why = ''
 
   def hold(self):
     return self.h
 
 
-def _ph(mph=65, since=1.0):
-  return gh.PlannerHold(_Hold(mph, since))
+def _ph(mph=65, since=1.0, log=None):
+  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None)
 
 
 def test_a_car_ahead_that_slows_you_down_keeps_the_hold():
@@ -198,10 +199,10 @@ def test_a_real_slowdown_ends_it_and_it_never_comes_back_by_itself():
   assert _ph(since=2.0).update(65 * MPH, False, False, 0.0) == 65 * MPH  # a new hold is a new hold
 
 
-def test_under_40_with_no_car_ahead_ends_it_even_from_a_slow_hold():
-  p = _ph(45)
-  assert p.update(41 * MPH, False, False, 0.0) == 45 * MPH
-  assert p.update(39 * MPH, False, False, 0.0) is None
+def test_under_30_with_no_car_ahead_ends_it_even_from_a_slow_hold():
+  p = _ph(35)
+  assert p.update(31 * MPH, False, False, 0.0) == 35 * MPH
+  assert p.update(29 * MPH, False, False, 0.0) is None
 
 
 def test_the_gas_down_while_slow_doesnt_end_it_until_you_let_go():
@@ -222,6 +223,106 @@ def test_the_held_speed_is_never_passed_and_close_only_behind_a_close_car():
 
 def test_the_planner_hold_needs_the_cards_hold():
   class _NoHold:
+    why = ''
+
     def hold(self):
       return None
-  assert gh.PlannerHold(_NoHold()).update(65 * MPH, False, False, 0.0) is None
+  assert gh.PlannerHold(_NoHold(), log=lambda e: None, ended_path=None).update(65 * MPH, False, False, 0.0) is None
+
+
+def test_city_streets_from_30_mph(tmp_path):
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 3.2, 35, gas=True)
+  got = _run(h, clock, 0.1, 35)
+  assert len(got) == 1 and abs(got[0] - 35 * gh.MPH_TO_KPH) < 1e-6 and h.active
+
+
+def test_never_over_80(tmp_path):
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 3.2, 86, gas=True, v_cruise=65 * gh.MPH_TO_KPH)
+  got = _run(h, clock, 0.05, 86, v_cruise=65 * gh.MPH_TO_KPH)
+  assert len(got) == 1 and abs(got[0] - 80 * gh.MPH_TO_KPH) < 1e-6  # let go at 86: 80
+  # the set speed already over 80 (the buttons): no hold
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 3.2, 70, gas=True, v_cruise=85 * gh.MPH_TO_KPH)
+  assert _run(h, clock, 0.1, 70, v_cruise=85 * gh.MPH_TO_KPH) == [] and not h.active
+  # km/h: 128 at most
+  h, clock = _hold(tmp_path)
+  for _ in range(310):
+    h.update(True, 140 / 3.6, True, False, False, 100.0, True)
+    clock.t += DT
+  assert h.update(True, 140 / 3.6, False, False, False, 100.0, True) == gh.CEILING_KPH
+
+
+def test_a_foot_resting_on_the_pedal_doesnt_hold(tmp_path):
+  events = []
+  h, clock = _hold(tmp_path, log=events.append)
+  for i in range(400):  # 4 s with the gas "down" while the car slows from 55 to 51 (a resting foot)
+    h.update(True, (55 - i / 100) * MPH, True, False, False, 40 * gh.MPH_TO_KPH, False)
+    clock.t += DT
+  assert h.update(True, 51 * MPH, False, False, False, 40 * gh.MPH_TO_KPH, False) is None and not h.active
+  assert 'coasted' in events[-1]['result']
+  # holding a steady speed with the gas (no gain) still holds
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 3.2, 55, gas=True, v_cruise=40 * gh.MPH_TO_KPH)
+  assert len(_run(h, clock, 0.1, 55, v_cruise=40 * gh.MPH_TO_KPH)) == 1
+
+
+def test_round_to_5_and_the_hold_time_setting(tmp_path):
+  h, clock = _hold(tmp_path, round5=True)
+  _run(h, clock, 3.2, 63, gas=True)
+  got = _run(h, clock, 0.1, 63)
+  assert len(got) == 1 and abs(got[0] - 65 * gh.MPH_TO_KPH) < 1e-6
+  h, clock = _hold(tmp_path, hold_s=5.0)
+  _run(h, clock, 4.0, 65, gas=True)
+  assert _run(h, clock, 0.1, 65) == []  # 4 s isn't enough with 5 s set
+  assert [gh.hold_time(i) for i in (0, 1, 2, 3, None, 9)] == [2.0, 3.0, 4.0, 5.0, 3.0, 3.0]
+
+
+def test_the_hold_log_has_why(tmp_path):
+  events = []
+  h, clock = _hold(tmp_path, log=events.append)
+  _run(h, clock, 3.2, 65, gas=True)
+  _run(h, clock, 1.0, 65)
+  _run(h, clock, 0.05, 64, brake=True)
+  assert events[0]['result'] == 'raised' and events[0]['hold'] == 65
+  assert events[-1]['ev'] == 'end' and events[-1]['why'] == 'brake'
+  assert json.loads((tmp_path / 'hold.json').read_text())['why'] == 'brake'
+  # the planner's numbers, when a real slowdown ends it
+  logged = []
+  p = _ph(log=logged.append)
+  p.update(65 * MPH, False, False, 0.0)
+  p.lift(-0.1, 0.4, 64 * MPH, 65 * MPH)  # lifted
+  p.lift(-1.3, 0.4, 64 * MPH, 65 * MPH)  # the model braking firmly: not lifted
+  assert p.update(50 * MPH, False, False, 0.0) is None
+  done = logged[-1]
+  assert done['ev'] == 'hold done' and 'real slowdown' in done['why'] and done['held_mph'] == 65
+  assert done['lifted_s'] > 0 and done['firm_s'] > 0 and done['firm_model_a'] == {'-1.3': 0.05}
+  # append_log writes JSON lines, and moves a full file aside
+  log_path = tmp_path / 'g' / 'holds.jsonl'
+  gh.append_log({'ev': 'x'}, log_path)
+  assert json.loads(log_path.read_text().splitlines()[-1])['ev'] == 'x'
+
+
+def test_relaxed_all_through_the_hold():
+  p = _ph()
+  p.update(65 * MPH, False, False, 0.0)
+  assert p.a_max() == gh.HOLD_A_MAX
+  p.update(65 * MPH, False, True, 30.0)
+  assert p.a_max() == gh.FOLLOW_A_MAX < gh.HOLD_A_MAX
+
+
+def test_the_screen_hears_of_start_and_end(tmp_path):
+  r = _Hold(65, 1.0)
+  ended = tmp_path / 'ended.json'
+  w = gh.HoldWatch(r, ended)
+  kph, ev = w.update()
+  assert ev == [('start', 65 * MPH * 3.6)] and abs(kph - 65 * gh.MPH_TO_KPH) < 0.01
+  assert w.update()[1] == []
+  r.h, r.why = None, 'brake'  # card ended it
+  assert w.update() == (None, [('end', 'brake')])
+  r.h, r.why = (70 * MPH, 2.0), ''
+  assert w.update()[1][0][0] == 'start'
+  ended.write_text(json.dumps({'since': 2.0}))  # the planner ended it: a real slowdown
+  assert w.update() == (None, [('end', 'slowdown')])
+  assert w.update() == (None, [])

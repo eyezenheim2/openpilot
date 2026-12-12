@@ -207,3 +207,12 @@ def test_lane_nudge_waits_for_a_line_then_drops():
 
 def test_lane_nudge_clips_exist():
   assert {nt.LANE_READY, nt.LANE_NUDGE} <= set(nt.all_clip_texts())
+
+
+def test_gas_hold_lines():
+  from openpilot.selfdrive.ui.narration_text import CHIME, HOLD_OFF, HOLDING, ON_DEVICE_CLIPS, hold_off_parts, hold_parts
+  assert HOLDING in ON_DEVICE_CLIPS and HOLD_OFF in ON_DEVICE_CLIPS  # made on the comma by make_clips.py
+  assert hold_parts(65, lambda p: True) == [HOLDING, "65"]
+  assert hold_parts(65, lambda p: False) == [CHIME]  # the chime until the words are made
+  assert hold_parts(0, lambda p: True) == [CHIME]
+  assert hold_off_parts(lambda p: True) == [HOLD_OFF] and hold_off_parts(lambda p: False) == [CHIME]

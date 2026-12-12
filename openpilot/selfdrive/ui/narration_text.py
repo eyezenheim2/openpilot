@@ -222,7 +222,26 @@ CAR_RECOGNIZED = "Car recognized."
 # a car camping in the passenger-side blind spot (selfdrive/dashcam/passengerd.py, from the driver camera)
 CAR_ON_RIGHT = "Car on your right."
 CAR_ON_RIGHT_CAPTION = ("Car on your right", "Blind spot")
-ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT]
+# the gas hold (selfdrive/car/gas_hold.py): "Holding 65." when one starts, "Hold off." when it ends (made on the comma)
+HOLDING = "Holding"  # then the number clip
+HOLD_OFF = "Hold off."
+HOLD_CAPTION_TITLE = "Holding {n}"  # while a hold is on, in the caption strip when nothing else is up
+HOLD_CAPTION_SUB = "Gas hold"
+HOLD_OFF_TITLE = "Hold off"
+HOLD_OFF_WHY = {'brake': "Brake", 'cruise button': "Cruise button", 'disengaged': "Disengaged",
+                'set speed changed': "Set speed changed", 'switched off': "Switched off", 'slowdown': "Slowing down"}
+ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT, HOLDING, HOLD_OFF]
+
+
+def hold_parts(value: int, have) -> list[str]:
+  """"Holding 65." as clips; the chime while the words aren't on the comma yet (make_clips.py)."""
+  if value in NUMBERS and have(HOLDING) and have(str(value)):
+    return [HOLDING, str(value)]
+  return [CHIME]
+
+
+def hold_off_parts(have) -> list[str]:
+  return chime_for_missing([HOLD_OFF], have)
 FINGERPRINT_CAPTION_S = 8.0  # s the "Car recognized · Honda Accord" caption stays up (the popup covers the first ~4 s)
 
 

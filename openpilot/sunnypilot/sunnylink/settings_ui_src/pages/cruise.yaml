@@ -45,7 +45,28 @@ sections:
   - key: GasHoldSetSpeed
     widget: toggle
     title: Hold Gas to Set Speed
-    description: "On the freeway (40 mph or more, engaged), hold the gas for 3 seconds and let go: the set speed goes up to the speed you let go at (it's never lowered: let go under it and it stays), and openpilot keeps it even where the driving model would rather go slower than the traffic. It never goes over the held speed: a faster car ahead is let go. A car ahead that slows you down keeps the hold, and when it speeds up again you follow it back up to the held speed, gently (no chasing; your follow distance). The model braking firmly or planning a real slowdown (a curve, an exit), curve speed and stop-line assist still slow the car. The hold ends with the brake, disengaging, any cruise button or a set speed by voice, or a real slowdown with no car close ahead (10 mph below the held speed, or under 40 mph); it never speeds back up after one. Hold the gas 3 s again to set a new speed."
+    description: "At 30 mph or more (city streets too), engaged, hold the gas (3 seconds, or the Gas Hold Time below) and let go: the set speed goes up to the speed you let go at (never lowered: let go under it and it stays; never over 80 mph), and openpilot keeps it even where the driving model would rather go slower than the traffic. A foot resting on the pedal while the car slows doesn't count. It never goes over the held speed: a faster car ahead is let go. A car ahead that slows you down keeps the hold, and when it speeds up again you follow it back up to the held speed, gently (no chasing; your follow distance). Getting back up to the held speed is relaxed too. The model braking firmly or planning a real slowdown (a curve, a turn, an exit), curve speed and stop-line assist still slow the car. The hold ends with the brake, disengaging, any cruise button or a set speed by voice, or a real slowdown with no car close ahead (10 mph below the held speed, or under 30 mph); it never speeds back up after one. The screen shows 'Holding 65' while it's on and the narrator says it. Every hold is written to /data/media/0/gas_hold/holds.jsonl."
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: GasHoldTime
+    widget: multiple_button
+    title: Gas Hold Time
+    description: How long to hold the gas before letting go sets the speed. 3 seconds is the default.
+    options:
+    - value: 0
+      label: 2 s
+    - value: 1
+      label: 3 s
+    - value: 2
+      label: 4 s
+    - value: 3
+      label: 5 s
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: GasHoldRound5
+    widget: toggle
+    title: Gas Hold Rounds to 5
+    description: "A gas hold rounds the speed to the nearest 5 mph (or km/h): let go at 63 and it holds 65."
     enablement:
     - $ref: '#/macros/longitudinal'
   - key: IntelligentCruiseButtonManagement

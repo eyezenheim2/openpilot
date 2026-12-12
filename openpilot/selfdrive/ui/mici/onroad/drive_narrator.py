@@ -51,6 +51,9 @@ from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, pa
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
 from openpilot.selfdrive.dashcam import passengerd
+from openpilot.selfdrive.car import gas_hold
+from openpilot.selfdrive.ui.narration_text import (HOLD_CAPTION_SUB, HOLD_CAPTION_TITLE, HOLD_OFF_TITLE, HOLD_OFF_WHY,
+                                                   hold_off_parts, hold_parts)
 
 NARRATION_PARAM = "DriveNarration"
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
@@ -82,6 +85,8 @@ UNKNOWN_GEAR = car.CarState.GearShifter.unknown
 WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255), (0, 230, 90), (255, 190, 40),
                                                 (255, 150, 30), (255, 90, 70), (60, 220, 200))
 TIME_ACCENT = (200, 210, 225)
+HOLD_OFF_CAPTION_S = 3.0  # s the "Hold off · Brake" caption stays up
+HOLD_ACCENT = (0, 230, 90)  # the gas hold's caption: green, like "Set to 65 · Speeding up"
 POTHOLE_ACCENT = (255, 205, 0)  # the pothole sign's road-sign yellow (not openpilot's orange/red alert colors)
 ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE, CAR_ON_RIGHT_CAPTION[0])
 ACCENT = {
@@ -491,6 +496,8 @@ class DriveNarrator(Widget):
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
     self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
     self._camper_said: str | None = None  # id of the last passenger-side car warning handled (passengerd)
+    self._hold_watch = gas_hold.HoldWatch()  # the gas hold (selfdrive/car/gas_hold.py)
+    self._hold_shown: int | None = None  # the held speed, display units, while a hold is on
     self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
@@ -782,6 +789,27 @@ class DriveNarrator(Widget):
     self._time_caption, self._time_caption_until = CAR_ON_RIGHT_CAPTION, now + CAR_ON_RIGHT_CAPTION_S
     cloudlog.info(f"narrator: {w['kind']} camping on the right")
 
+  def _update_gas_hold(self, now: float) -> None:
+    """The gas hold: "Holding 65." when one starts (with "Holding 65 · Gas hold" up while it's on and nothing else
+    is), "Hold off." and "Hold off · <why>" when it ends. A chime until make_clips.py has made the words."""
+    if not ui_state.started:
+      self._hold_shown = None
+      return
+    kph, events = self._hold_watch.update()
+    self._hold_shown = None if kph is None else round(kph if ui_state.is_metric else kph / 1.609344)
+    have = lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()  # noqa: E731
+    for kind, value in events:
+      if kind == 'start' and self._hold_shown is not None:
+        if self._voice:
+          self._say(hold_parts(self._hold_shown, have))
+        cloudlog.info(f"narrator: gas hold at {self._hold_shown}")
+      elif kind == 'end':
+        if self._voice:
+          self._say(hold_off_parts(have))
+        self._time_caption = (HOLD_OFF_TITLE, HOLD_OFF_WHY.get(str(value), "Ended"))
+        self._time_caption_until = now + HOLD_OFF_CAPTION_S
+        cloudlog.info(f"narrator: gas hold off ({value})")
+
   @staticmethod
   def _experimental() -> bool:
     sm = ui_state.sm
@@ -1002,6 +1030,7 @@ class DriveNarrator(Widget):
     self._update_park(now)
     self._update_pothole(now)
     self._update_camper(now)
+    self._update_gas_hold(now)
 
     sm = ui_state.sm
     if not self._enabled or not ui_state.started or sm.recv_frame['carControl'] < ui_state.started_frame:
@@ -1039,6 +1068,8 @@ class DriveNarrator(Widget):
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
+    elif self._hold_shown is not None and sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none:
+      self._shown, visible = (HOLD_CAPTION_TITLE.format(n=self._hold_shown), HOLD_CAPTION_SUB, HOLD_ACCENT), True
     self._log_caption(now, self._shown if visible and self._captions else None,
                       now - self._logic._sign_seen_at < STOP_SIGN_MEMORY)
     target = 1.0 if visible else 0.0
