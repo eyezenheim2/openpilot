@@ -117,8 +117,10 @@ class DeveloperLayoutMici(NavScroller):
                                               description="Show touch locations and the UI frame rate.")
     self._planted_steering_toggle = BigParamControl("planted steering", "PlantedSteering",
                                                     description="Firmer, less floaty steering: stronger curve feedforward, " +
-                                                                "tighter lane hold, and damping against weave. Applies " +
-                                                                "within about a second.")
+                                                                "tighter lane hold, and damping against weave. When you " +
+                                                                "help it round a steep bend and let go, it keeps the " +
+                                                                "turn instead of springing back. Applies within about " +
+                                                                "a second.")
     self._drive_narration_toggle = BigParamControl("drive narration", "DriveNarration",
                                                    description="Short captions on the driving screen when openpilot reacts to " +
                                                                "the lead car: slowing or stopping for it, a car cutting in, " +

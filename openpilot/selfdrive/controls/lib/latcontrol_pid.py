@@ -168,6 +168,93 @@ class WindInStop:
     return self.scale
 
 
+# Release hold. The car's steering torque is low, so on a steep bend the driver helps it round (pushes the wheel further
+# into the turn) and lets go once it's on its way. With only openpilot's torque left the wheel sprang back out of the turn
+# (the driver's share gone at once; while they helped, openpilot's own torque had eased off as the wheel neared the
+# request). Now, when the driver lets go after helping into the turn for at least RELEASE_MIN_PRESS_S (wheel at least
+# RELEASE_MIN_ANGLE off center, their torque the same way):
+#   - openpilot takes over the driver's share: full torque into the turn (RELEASE_TORQUE of steer_max) while the wheel is
+#     short of the target, easing off (RELEASE_TORQUE_RC) once it gets there, so it doesn't wind in past it
+#   - the target is never less turn than where the driver left the wheel, until the model takes control: once the
+#     model's request reaches that angle the target is the request itself and full torque stays until the wheel has caught
+#     up with it or the request comes back to the wheel (the bend is made): then it's the model's steering as usual
+#   - if the model never asks for that much turn, the driver's angle is held RELEASE_HOLD_S (shorter at speed), then
+#     eases over to the request in RELEASE_BLEND_S. At most RELEASE_MAX_S in all
+# Pressing the wheel again starts over. The model has already taken over when it asks for a real bend (RELEASE_MIN_ANGLE)
+# the other way, well away from the wheel (OVERRIDE_BEHIND_DEG: the next bend of an S, route 197baa2656 seg 2): no hold,
+# and a request that swings into one during a hold ends it at once (the torque eases off, the target is the request).
+# A request only a little the other way is not a bend: the Dec 12 drive pulling away from home, the driver turning right
+# with the model at -8.5 deg, the wheel sprang back from +23 to -10 deg when they let go.
+RELEASE_MIN_PRESS_S = 0.3  # s the driver must have helped for (a brush doesn't count)
+RELEASE_MIN_ANGLE = 10.0  # deg: only in a real bend (not a lane change nudge or a straight)
+RELEASE_TORQUE = 1.0  # share of steer_max: openpilot's torque into the turn while the wheel is short of the target
+RELEASE_TORQUE_RC = 0.3  # s: how gently that extra torque eases off
+RELEASE_OVER_DEG = 1.0  # deg past the target before the extra torque eases off
+RELEASE_HOLD_BP = [9.0, 25.0]  # m/s (20, 55 mph)
+RELEASE_HOLD_S = [1.5, 0.75]  # s the driver's angle is held at those speeds if the model doesn't ask for that much turn
+RELEASE_BLEND_S = 1.0  # s to ease from the driver's angle to the model's request after that
+RELEASE_MAX_S = 8.0  # s: the longest a release hold lasts
+
+
+class ReleaseHold:
+  def __init__(self, dt):
+    self.dt = dt
+    self.reset()
+
+  def reset(self):
+    self.help_for = 0.0  # s the driver has been helping into the turn
+    self.state = None  # None, 'hold' (the driver's angle) or 'model' (the request, with the extra torque)
+    self.held = 0.0  # wheel angle the driver let go at
+    self.side = 0.0  # the turn's direction: +1 or -1
+    self.t = 0.0  # s since the driver let go
+    self.torque = 0.0  # extra torque (share of steer_max, >= 0) into the turn
+
+  def update(self, request: float, wheel: float, pressed: bool, driver_torque: float, v_ego: float) -> tuple[float, float]:
+    """Returns (angle to steer to, signed least torque: 0 = none). `request`: the model's (smoothed) angle."""
+    turn = math.copysign(1., wheel) if abs(wheel) >= RELEASE_MIN_ANGLE else 0.
+    if pressed:
+      self.help_for = self.help_for + self.dt if (turn and driver_torque * turn > 0.) else 0.
+      self.state, self.torque = None, 0.0
+      return request, 0.0
+    if self.help_for >= RELEASE_MIN_PRESS_S and turn and not self._other_bend(request, wheel):  # just let go
+      self.state, self.held, self.side, self.t = 'hold', wheel, turn, 0.0
+      self.torque = RELEASE_TORQUE
+    self.help_for = 0.0
+
+    target, want = request, 0.0
+    if self.state is not None:
+      self.t += self.dt
+      s = self.side
+      if self._other_bend(request, self.held) or self.t > RELEASE_MAX_S:
+        self.state = None
+      elif self.state == 'hold' and s * request >= s * self.held:
+        self.state = 'model'  # the model asks for at least the driver's turn: it has the wheel, with the extra torque
+      if self.state == 'model':
+        if s * request <= s * wheel:  # the wheel caught up, or the bend is made: the model's own steering from here
+          self.state = None
+        else:
+          want = RELEASE_TORQUE if s * wheel < s * request + RELEASE_OVER_DEG else 0.
+      elif self.state == 'hold':
+        hold_s = float(np.interp(v_ego, RELEASE_HOLD_BP, RELEASE_HOLD_S))
+        w = min(max((self.t - hold_s) / RELEASE_BLEND_S, 0.), 1.)
+        if w >= 1.:
+          self.state = None
+        else:
+          target = self.held + (request - self.held) * w
+          want = RELEASE_TORQUE * (1. - w) if s * wheel < s * target + RELEASE_OVER_DEG else 0.
+    if want >= self.torque:
+      self.torque = want
+    else:
+      self.torque += (want - self.torque) * self.dt / (RELEASE_TORQUE_RC + self.dt)
+    if self.state is None and self.torque < 0.01:
+      self.torque = 0.0
+    return target, self.side * self.torque
+
+  @staticmethod
+  def _other_bend(target: float, wheel: float) -> bool:
+    return target * wheel < 0. and abs(target - wheel) > OVERRIDE_BEHIND_DEG and abs(target) >= RELEASE_MIN_ANGLE
+
+
 def _scale_gain(gain, scale):
   bp, v = gain
   return list(bp), [x * scale for x in v]
@@ -212,12 +299,14 @@ class LatControlPID(LatControl):
     self._wobble_gate = WobbleGate(dt)
     self._oversteer_gate = OversteerGate(dt)
     self._wind_in_stop = WindInStop(dt)
+    self._release_hold = ReleaseHold(dt)
     self._update_planted()
 
   def _reset_planted_filters(self):
     self._wobble_gate.reset()
     self._oversteer_gate.reset()
     self._wind_in_stop.reset()
+    self._release_hold.reset()
     self._desired_angle.initialized = False
     self._wheel_rate.initialized = False
     self._desired_rate.x = 0.0
@@ -273,9 +362,13 @@ class LatControlPID(LatControl):
       driver_into_turn = CS.steeringPressed and CS.steeringTorque * angle_request_no_offset > 0.
       angle_steers_des_no_offset *= self._wind_in_stop.update(angle_request_no_offset, angle_steers_des_no_offset,
                                                               wheel_no_offset, CS.vEgo, driver_into_turn)
+      # the driver helped it round a bend and let go: no spring back out of the turn (ReleaseHold)
+      angle_steers_des_no_offset, release_torque = self._release_hold.update(angle_steers_des_no_offset, wheel_no_offset,
+                                                                             CS.steeringPressed, CS.steeringTorque, CS.vEgo)
     else:
       angle_steers_des_no_offset = angle_request_no_offset
       rate_ref_no_offset = angle_steers_des_no_offset
+      release_torque = 0.0
     angle_steers_des = angle_steers_des_no_offset + params.angleOffsetDeg
     # the damping term follows the smoothed request, not the wind-in hold, so engaging the hold doesn't kick the wheel
     rate_ref = rate_ref_no_offset + params.angleOffsetDeg
@@ -306,6 +399,9 @@ class LatControlPID(LatControl):
                                 freeze_integrator=freeze_integrator)
       if self.planted:
         output_torque = self._oversteer_gate.update(output_torque, CS.steeringTorque, CS.steeringPressed, error)
+        if release_torque:  # the driver's share, handed over: at least this much torque into the turn
+          side = math.copysign(1., release_torque)
+          output_torque = side * min(max(side * output_torque, abs(release_torque) * self.steer_max), self.steer_max)
 
       pid_log.active = True
       pid_log.p = float(self.pid.p)
