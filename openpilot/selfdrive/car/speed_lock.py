@@ -1,7 +1,7 @@
 """Hold the gas to set the speed (GasHoldSetSpeed): keep the gas down for HOLD_S seconds (TIME_PARAM) and let go,
 and openpilot keeps that speed, even where the driving model would rather go slower. City streets too (MIN_MPH).
 
-card's side (GasHold, from selfdrive/car/cruise.py, openpilot's own cruise only): while engaged at MIN_MPH or more,
+card's side (SpeedLock, from selfdrive/car/cruise.py, openpilot's own cruise only): while engaged at MIN_MPH or more,
 the gas held long enough and then let go raises the set speed to the speed at that moment (to the nearest mph or
 km/h, or 5 with ROUND5_PARAM; never over CEILING_MPH), and starts a hold. It only ever raises it: let go under the
 set speed (the gas used to get up to it) and the set speed stays, with the hold at it. A press during which the car
@@ -31,8 +31,8 @@ The hold log (LOG_PATH, one JSON a line): every let go (held or not, and why), e
 planner's numbers for each hold: how long the model's holding back was lifted, and how firmly it braked where it
 wasn't (firm_model_a: seconds per 0.1 m/s2), to tune MODEL_FIRM_A from real drives.
 
-The screen and the narrator (HoldWatch, drive_narrator.py): "Holding 65" while a hold is on, said when it starts,
-"Hold off" with the reason when it ends.
+The screen and the narrator (HoldWatch, drive_narrator.py): "Speed lock 65" while a lock is on, said when it starts,
+"Speed lock off" with the reason when it ends.
 
 Kept free of openpilot imports: card runs it at 100 Hz.
 """
@@ -45,8 +45,8 @@ PARAM = "GasHoldSetSpeed"
 TIME_PARAM = "GasHoldTime"  # how long the gas has to stay down: an index into HOLD_TIMES
 HOLD_TIMES = (2.0, 3.0, 4.0, 5.0)  # s
 ROUND5_PARAM = "GasHoldRound5"  # round the held speed to 5 mph (km/h)
-HOLD_PATH = Path('/dev/shm/gas_hold.json')
-ENDED_PATH = Path('/dev/shm/gas_hold_ended.json')  # the planner's note: the hold a real slowdown ended (for the screen)
+HOLD_PATH = Path('/dev/shm/speed_lock.json')
+ENDED_PATH = Path('/dev/shm/speed_lock_ended.json')  # the planner's note: the hold a real slowdown ended (for the screen)
 HOLD_S = 3.0  # s the gas has to stay down (the default; TIME_PARAM)
 MIN_MPH = 30.0  # a hold only starts at this speed or more (city streets too), and a real slowdown under it ends it
 CEILING_MPH = 80  # never held over this (the most the driving model handles): let go faster and the set speed is 80
@@ -71,8 +71,8 @@ FOLLOW_GAP_M = 5.0
 FOLLOW_A_MAX = 0.5  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
 HOLD_A_MAX = 0.8  # m/s2: ... and with no car close ahead: getting back up to the held speed stays relaxed too
 
-LOG_PATH = Path('/data/media/0/gas_hold/holds.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
-LOG_MAX_BYTES = 2_000_000  # then it's moved to holds.jsonl.1 (one old file kept)
+LOG_PATH = Path('/data/media/0/speed_lock/locks.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
+LOG_MAX_BYTES = 2_000_000  # then it's moved to locks.jsonl.1 (one old file kept)
 
 MS_TO_MPH = 2.23694
 MPH_TO_KPH = 1.609344
@@ -101,7 +101,7 @@ def hold_time(index) -> float:
     return HOLD_S
 
 
-class GasHold:
+class SpeedLock:
   """card's side. update() every card cycle; returns a new set speed (km/h) when a hold raises it, else None.
   settings(): (on, hold seconds, round to 5 mph), read every PARAM_S. log(event): a hold event for the hold log."""
   def __init__(self, settings=lambda: (True, HOLD_S, False), path: Path | None = HOLD_PATH, clock=time.monotonic,

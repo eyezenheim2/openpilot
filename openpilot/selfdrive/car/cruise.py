@@ -5,7 +5,7 @@ from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
 from openpilot.selfdrive.voice.set_speed import SpeedRequests
-from openpilot.selfdrive.car import gas_hold
+from openpilot.selfdrive.car import speed_lock
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -25,7 +25,7 @@ CRUISE_NEAREST_FUNC = {
   ButtonType.decelCruise: math.floor,
 }
 SPEED_BUTTONS = (ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.setCruise, ButtonType.resumeCruise,
-                 ButtonType.cancel, ButtonType.mainCruise)  # these end a gas hold (not blinkers or the distance button)
+                 ButtonType.cancel, ButtonType.mainCruise)  # these end a speed lock (not blinkers or the distance button)
 CRUISE_INTERVAL_SIGN = {
   ButtonType.accelCruise: +1,
   ButtonType.decelCruise: -1,
@@ -42,11 +42,11 @@ class VCruiseHelper(VCruiseHelperSP):
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
     self.voice_speed = SpeedRequests()  # "Hey comma, set speed to 45" (selfdrive/voice/set_speed.py)
-    self.gas_hold = gas_hold.GasHold(self._gas_hold_settings, log=gas_hold.append_log)  # hold the gas 3 s (gas_hold.py)
+    self.speed_lock = speed_lock.SpeedLock(self._speed_lock_settings, log=speed_lock.append_log)  # hold the gas 3 s (speed_lock.py)
 
-  def _gas_hold_settings(self):
-    return (self.params.get_bool(gas_hold.PARAM), gas_hold.hold_time(self.params.get(gas_hold.TIME_PARAM, return_default=True)),
-            self.params.get_bool(gas_hold.ROUND5_PARAM))
+  def _speed_lock_settings(self):
+    return (self.params.get_bool(speed_lock.PARAM), speed_lock.hold_time(self.params.get(speed_lock.TIME_PARAM, return_default=True)),
+            self.params.get_bool(speed_lock.ROUND5_PARAM))
 
   @property
   def v_cruise_initialized(self):
@@ -69,9 +69,9 @@ class VCruiseHelper(VCruiseHelperSP):
         voiced = voice_kph is not None and _enabled
         if voiced:
           self.v_cruise_kph = float(np.clip(round(voice_kph, 1), self.v_cruise_min, V_CRUISE_MAX))
-        # the gas held 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down), and a hold (gas_hold.py)
+        # the gas held 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down), and a hold (speed_lock.py)
         button = voiced or any(b.pressed and b.type.raw in SPEED_BUTTONS for b in CS.buttonEvents)
-        hold_kph = self.gas_hold.update(_enabled, CS.vEgo, CS.gasPressed, CS.brakePressed, button, self.v_cruise_kph,
+        hold_kph = self.speed_lock.update(_enabled, CS.vEgo, CS.gasPressed, CS.brakePressed, button, self.v_cruise_kph,
                                         is_metric)
         if hold_kph is not None:
           self.v_cruise_kph = float(np.clip(round(hold_kph, 1), self.v_cruise_min, V_CRUISE_MAX))

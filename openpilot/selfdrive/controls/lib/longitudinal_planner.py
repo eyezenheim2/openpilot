@@ -10,7 +10,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.stop_line_assist import StopLineAssist
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
-from openpilot.selfdrive.car import gas_hold
+from openpilot.selfdrive.car import speed_lock
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -47,7 +47,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.curve_speed = CurveSpeed(dt)
     # the gas held 3 s to set the speed: the model's mild holding back is lifted, a car ahead that slowed us is
     # followed back up to the held speed (gently), never past it
-    self.gas_hold = gas_hold.PlannerHold(dt=dt)
+    self.speed_lock = speed_lock.PlannerHold(dt=dt)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -93,13 +93,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     prev_output_a_target = self.output_a_target  # the cruise law's lower bound, before update_targets reseeds it
     v_cruise, self.output_a_target = LongitudinalPlannerSP.update_targets(self, sm, self.v_desired_filter.x, self.output_a_target, v_cruise)
 
-    # a gas hold (selfdrive/car/gas_hold.py): on until the driver ends it or a real slowdown (not one a car ahead made)
+    # a speed lock (selfdrive/car/speed_lock.py): on until the driver ends it or a real slowdown (not one a car ahead made)
     if reset_state:
-      self.gas_hold.reset()
+      self.speed_lock.reset()
       v_hold = None
     else:
       lead = sm['radarState'].leadOne
-      v_hold = self.gas_hold.update(v_ego, sm['carState'].gasPressed, lead.present, lead.dRel)
+      v_hold = self.speed_lock.update(v_ego, sm['carState'].gasPressed, lead.present, lead.dRel)
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
@@ -131,14 +131,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
     if v_hold is not None:  # in hold the speeding up stays relaxed, gentler still with a car close ahead (it's the min)
-      self.a_cruise = min(self.a_cruise, self.gas_hold.a_max())
+      self.a_cruise = min(self.a_cruise, self.speed_lock.a_max())
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
-    # a gas hold (selfdrive/car/gas_hold.py): keep the held speed where the model only holds back; a lead, firm braking
+    # a speed lock (selfdrive/car/speed_lock.py): keep the held speed where the model only holds back; a lead, firm braking
     # or a real slowdown in the model's plan still win
     if v_hold is not None:
-      output_a_target_e2e = self.gas_hold.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
+      output_a_target_e2e = self.speed_lock.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)
     output_a_target_e2e = self.stop_line_assist.update(sm, v_ego, output_a_target_e2e)
 
@@ -155,12 +155,12 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
   @staticmethod
   def _plan_min_v(model, v_ego: float) -> float:
-    """The slowest speed in the model's plan over the next gas_hold.PLAN_S s (0 without a plan: nothing is lifted)."""
+    """The slowest speed in the model's plan over the next speed_lock.PLAN_S s (0 without a plan: nothing is lifted)."""
     v = np.asarray(model.velocity.x)
     t = np.asarray(ModelConstants.T_IDXS)
     if v.size != t.size or v.size == 0:
       return 0.0
-    return float(v[t <= gas_hold.PLAN_S].min())
+    return float(v[t <= speed_lock.PLAN_S].min())
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')

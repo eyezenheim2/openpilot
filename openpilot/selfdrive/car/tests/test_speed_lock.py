@@ -1,7 +1,7 @@
-"""Hold the gas 3 s to set the speed (gas_hold.py)."""
+"""Hold the gas 3 s to set the speed (speed_lock.py)."""
 import json
 
-from openpilot.selfdrive.car import gas_hold as gh
+from openpilot.selfdrive.car import speed_lock as gh
 
 MPH = 1 / gh.MS_TO_MPH
 DT = 0.01  # card's 100 Hz
@@ -17,7 +17,7 @@ class _Clock:
 
 def _hold(tmp_path, on=True, hold_s=3.0, round5=False, log=None):
   clock = _Clock()
-  return gh.GasHold(lambda: (on, hold_s, round5), tmp_path / 'hold.json', clock, log or (lambda e: None)), clock
+  return gh.SpeedLock(lambda: (on, hold_s, round5), tmp_path / 'hold.json', clock, log or (lambda e: None)), clock
 
 
 def _run(h, clock, seconds, v_mph, gas=False, brake=False, button=False, engaged=True, v_cruise=None):
@@ -299,7 +299,7 @@ def test_the_hold_log_has_why(tmp_path):
   assert done['ev'] == 'hold done' and 'real slowdown' in done['why'] and done['held_mph'] == 65
   assert done['lifted_s'] > 0 and done['firm_s'] > 0 and done['firm_model_a'] == {'-1.3': 0.05}
   # append_log writes JSON lines, and moves a full file aside
-  log_path = tmp_path / 'g' / 'holds.jsonl'
+  log_path = tmp_path / 'g' / 'locks.jsonl'
   gh.append_log({'ev': 'x'}, log_path)
   assert json.loads(log_path.read_text().splitlines()[-1])['ev'] == 'x'
 
