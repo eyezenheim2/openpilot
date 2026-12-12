@@ -88,6 +88,15 @@ RED_MEMORY = 2.5  # s: a red light confirmed this recently (the wide camera is c
 RED_SLOW_V = 4.5  # m/s (~10 mph): the model has to be planning to slow below this ...
 RED_MAX_DIST = 60.0  # m: ... with the slow point this close
 RED_SPEED = (2.0, 20.0)  # m/s: our speed range (up to ~45 mph)
+# Early red-light slowdown, like the stock camera's stop-line stops: once a red light of ours is confirmed (no lead
+# at all, city streets), ease down to RED_EASE_V at RED_EASE_DECEL straight away, instead of waiting for the model.
+# At night the model held speed until ~25 m out, then braked -2 m/s2 twice and stopped past the line (Dec 11 evening
+# drive). From RED_EASE_V the model's own stop (with the margin above) or the red-light stop below finish it gently.
+# It never stops the car by itself: with no stop planned by the model it only slows to (and holds) RED_EASE_V, and lets go
+# smoothly when the red is gone (green, or not seen for RED_MEMORY).
+RED_EASE_DECEL = -0.8  # m/s2
+RED_EASE_V = 5.0  # m/s (~11 mph): and held there (the model can't speed back up) until it plans the stop
+RED_EASE_HOLD_K = 0.8  # 1/s: how firmly ~RED_EASE_V is held
 FREEWAY_LIMIT = 50.0 / 2.23694  # m/s: with the map, a speed limit this high or more is a freeway (drive narrator's rule)
 FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)
 FREEWAY_NO_MAP_V = 45.0 / 2.23694  # m/s: without the map (no GPS fix, no map data), this fast counts as a freeway
@@ -357,14 +366,38 @@ class StopLineAssist:
     if self._red_confirmed():
       dist = self._red_light_dist(sm, v_ego, v, x)
       if dist is not None:  # latched and held like a stop sign: waits for the gas, not for the green
-        cloudlog.event("stop_line_assist: red light (YOLO)", v_ego=round(v_ego, 1), dist=round(dist, 1))
-        self.red_stops = getattr(self, 'red_stops', 0) + 1
-        write_red_note(self.red_stops)
+        cloudlog.event("stop_line_assist: red light", v_ego=round(v_ego, 1), dist=round(dist, 1))
+        self._red_note()
         self.sign_stop_at = self.odo + dist
         self.hold_t = self.latch_t = 0.0
         self.held = False
         return self._sign_accel(v_ego, dist)
+      if self._red_ease_ok(sm, v_ego):
+        if not getattr(self, 'red_easing', False):
+          cloudlog.event("stop_line_assist: red light, easing", v_ego=round(v_ego, 1))
+          self._red_note()
+        self.red_easing = True
+        if v_ego > RED_EASE_V + 0.5:
+          return RED_EASE_DECEL
+        return float(np.clip(RED_EASE_HOLD_K * (RED_EASE_V - v_ego), RED_EASE_DECEL, 0.0))  # hold ~RED_EASE_V
+    else:
+      self.red_easing = self.red_noted = False  # this red is over: the next one gets its own chime
     return None
+
+  def _red_ease_ok(self, sm, v_ego: float) -> bool:
+    """The early slowdown for a confirmed red: no lead at all, city streets only."""
+    if not (RED_SPEED[0] < v_ego < RED_SPEED[1]) or self.odo < self.cooldown_until:
+      return False
+    if sm['radarState'].leadOne.present:
+      return False
+    return not self._on_freeway(sm, v_ego)
+
+  def _red_note(self) -> None:
+    """The red light chime and caption, once per red light (easing, then the stop, is one red light)."""
+    if not getattr(self, 'red_noted', False):
+      self.red_noted = True
+      self.red_stops = getattr(self, 'red_stops', 0) + 1
+      write_red_note(self.red_stops)
 
   def _sign_accel(self, v_ego: float, remaining: float) -> float:
     curve = self.ref.curve('sign') if self.matching and self.ref is not None else None

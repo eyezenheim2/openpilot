@@ -34,7 +34,7 @@ def _assist(monkeypatch, red=True):
 
 
 def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, yolo_red=True, gas_at=None,
-           freeway_map=False, lead_d=None):
+           freeway_map=False, lead_d=None, late_from=None, stop_plan=False, red_from=40.0, log_a=None):
   """A red light `light_at` m ahead. The model slows to `slow_to` m/s at the light (never plans a full stop) and
   speeds up after it, asking to go whenever it's slower than that plan."""
   assist = _assist(monkeypatch, red)
@@ -48,6 +48,13 @@ def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, y
     lo = slow_to * slow_to
     plan_v = np.where(grid < slow, np.sqrt(np.maximum(lo, v * v - (v * v - lo) * grid / slow)),
                       np.minimum(12.0, np.sqrt(lo + 2 * 1.2 * np.maximum(grid - slow, 0.0))))
+    if late_from is not None and d > late_from:  # the model holds its speed until late_from m out (night)
+      plan_v = np.full_like(grid, v0)
+    if stop_plan:  # the model plans a full stop 2 m past the line (where it stopped at night)
+      stop_x = max(d + 2.0, 0.5)
+      plan_v = np.sqrt(np.maximum(v * v * (1.0 - grid / stop_x), 0.0))
+      if late_from is not None and d > late_from:
+        plan_v = np.full_like(grid, v0)
     a_model = float(np.clip((np.interp(v + 1.0, grid, plan_v) - v) / 0.5, -2.0, 1.5))
     gas = gas_at is not None and gas_at <= t < gas_at + 2.0
     mono += 1
@@ -56,10 +63,12 @@ def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, y
               'radarState': ns(leadOne=ns(present=lead_d is not None, dRel=lead_d or 0.0)),
               'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=gas),
               'liveMapDataSP': lmd, sla.TSR_SERVICE: b'',
-              sla.YOLO_SERVICE: RED if yolo_red and 0 < d < 40 else NONE,
+              sla.YOLO_SERVICE: RED if yolo_red and 0 < d < red_from else NONE,
               'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: mono}},
              alive={'liveMapDataSP': freeway_map})
     out = assist.update(sm, v, a_model)
+    if log_a is not None:
+      log_a.append(a_car)
     if gas:
       out = max(out, 1.0)
     a_car += (out - a_car) * DT / 0.3
@@ -99,9 +108,22 @@ def test_no_stop_without_yolo_or_with_the_switch_off(monkeypatch):
     assert vs.min() > 1.0  # the model's own slowdown only
 
 
-def test_never_starts_a_stop_when_the_model_isnt_slowing(monkeypatch):
-  ts, xs, vs = _drive(monkeypatch, 30, slow_to=8.0)  # the model hardly slows: YOLO's red alone does nothing
-  assert vs.min() > 5.0
+def test_never_stops_by_itself_when_the_model_isnt_slowing(monkeypatch):
+  ts, xs, vs = _drive(monkeypatch, 30, slow_to=8.0)  # the model hardly slows: the red alone only eases the speed
+  assert vs.min() > sla.RED_EASE_V - 0.5  # down to ~11 mph at most, never a stop
+
+
+def test_night_late_model_braking_becomes_an_early_gentle_stop_before_the_line(monkeypatch):
+  # like Dec 11 evening: the model holds 15 mph (6.7 m/s) until ~25 m out, then stops 2 m past the line
+  kw = dict(v0=6.7, light_at=60.0, late_from=25.0, stop_plan=True, red_from=55.0)
+  a_off, a_on = [], []
+  _, xs0, vs0 = _drive(monkeypatch, 40, red=False, log_a=a_off, **kw)
+  _, xs1, vs1 = _drive(monkeypatch, 40, log_a=a_on, **kw)
+  stop0, stop1 = np.nonzero(vs0 < 0.05)[0][0], np.nonzero(vs1 < 0.05)[0][0]
+  assert xs1[stop1] < 60.0 and xs1[stop1] <= xs0[stop0] + 0.5  # before the line, no further than without it
+  assert min(a_on) > min(a_off) + 0.5  # noticeably gentler at its firmest (about -0.9 against -1.8 m/s2)
+  first = lambda a: next(i for i, x in enumerate(a) if x < -0.3)
+  assert first(a_on) * DT < first(a_off) * DT - 3.0  # and starts slowing seconds earlier
 
 
 def test_never_on_a_freeway(monkeypatch):
