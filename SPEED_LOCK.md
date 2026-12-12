@@ -5,11 +5,12 @@ openpilot (sunnypilot) on a comma four, Honda Accord
 
 > Experimental. The driver is always in charge.
 
-## The problem
+## Why Speed Lock
 
-In Experimental Mode the driving model is one of the limits on the speed, and it often holds back below the traffic,
-even with the set speed well above it. Pressing the gas gets you up to speed, but the moment you let go the model
-drifts back down to its own, slower speed.
+Different driving models behave differently, so your mileage may vary. Some are very good, but some slow down on an
+open highway for no reason at all: no car ahead, no curve, the set speed well above. In Experimental Mode the model is
+one of the limits on the speed, so pressing the gas gets you back up, but the moment you let go it drifts right back
+down.
 
 ## The idea
 
