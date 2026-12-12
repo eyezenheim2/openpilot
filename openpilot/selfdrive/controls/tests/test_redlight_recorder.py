@@ -187,3 +187,11 @@ def test_the_watch_reads_the_file_again_when_it_changes(tmp_path):
   path.unlink()
   now[0] += rr.CURVE_RELOAD_S
   assert watch.get() is None  # deleted: back to the built-in curve
+
+
+def test_the_learner_switch_off_learns_nothing_but_records(tmp_path):
+  rec = rr.RedLightRecorder(tmp_path, context=lambda: {'model': 'test'}, learn=lambda: False)
+  _stops(rec, rr.TRAIN_MIN + 1)
+  assert len(rr.driver_stops(rr.load(tmp_path))) == rr.TRAIN_MIN + 1  # still recorded
+  assert not (tmp_path / rr.CURVE_FILE).exists()
+  assert rr.train(tmp_path) is not None  # switched on: learns from what was recorded

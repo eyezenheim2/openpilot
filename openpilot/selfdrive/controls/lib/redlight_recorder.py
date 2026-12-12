@@ -33,6 +33,7 @@ ahead) the curve is learned again from their last TRAIN_LAST such stops and save
 picks it up within a minute (DriverCurveWatch) and its red-light stops then brake like the driver; until there are
 TRAIN_MIN stops reaching TRAIN_MIN_TOP_V, or with a file that doesn't pass load_driver_curve's checks, it keeps its
 built-in curve. A learned curve never brakes firmer than TRAIN_MAX_BRAKE. Delete the file to go back to the built-in one.
+All of it only with the RedLightLearner switch on (off: nothing learned, the built-in curve; recording goes on).
 """
 import json
 import sys
@@ -56,6 +57,7 @@ AFTER_S = 8.0  # s of the move-off kept after a stop (how the driver or openpilo
 LEAD_CLOSE = 30.0  # m: a car this close ahead at the stop: the stop was probably behind it
 YOLO_VERSION = 1  # stopsignd.py's message: byte 4 is a confirmed red light, byte 5 its score in %
 MPH = 2.23694
+LEARNER_PARAM = 'RedLightLearner'  # the switch: off, nothing is learned and the built-in curve is used
 CURVE_FILE = 'driver_curve.json'  # in OUT_DIR: the learned curve
 TRAIN_LAST = 40  # the driver's newest clean red-light stops learned from (older ones age out: the style can change)
 TRAIN_MIN = 5  # stops needed before a learned curve is used
@@ -89,8 +91,9 @@ def parse_red(raw: bytes) -> bool:
 
 
 class RedLightRecorder:
-  def __init__(self, out_dir: Path = OUT_DIR, context=lambda: {}):
+  def __init__(self, out_dir: Path = OUT_DIR, context=lambda: {}, learn=lambda: True):
     self.out_dir = out_dir
+    self.learn = learn  # -> the RedLightLearner switch: learn the driver's curve after their stops
     self.context = context  # -> {'model', 'gps', 'speed_limit_mph', 'road'}: filled in when an event is saved
     self.buf: deque[Sample] = deque(maxlen=int((KEEP_S + STOPPED_MAX_S + AFTER_S) * SAMPLE_HZ))
     self.stop_i: int | None = None  # index (in samples seen) where the car came to a standstill
@@ -215,7 +218,7 @@ class RedLightRecorder:
         old.unlink(missing_ok=True)
     except OSError:
       return  # a full disk: the drive goes on
-    if driver_stops([ev]):
+    if driver_stops([ev]) and self.learn():
       try:
         train(self.out_dir)
       except Exception:
@@ -407,7 +410,8 @@ def main() -> None:
         ctx['road'] = str(m.roadName)
     return ctx
 
-  rec = RedLightRecorder(context=context)
+  learner = [params.get_bool(LEARNER_PARAM)]
+  rec = RedLightRecorder(context=context, learn=lambda: learner[0])
   n, red_t = 0, -1e9
   cloudlog.info("redlight_recorder: started")
   while True:
@@ -417,6 +421,11 @@ def main() -> None:
       now = sm.logMonoTime['carState'] / 1e9
       if sm.updated['customReservedRawData2'] and parse_red(bytes(sm['customReservedRawData2'])):
         red_t = now
+      if n % 500 == 0:  # ~5 s: the switch
+        on = params.get_bool(LEARNER_PARAM)
+        if on and not learner[0]:  # just turned on: learn from the stops recorded so far
+          train(rec.out_dir)
+        learner[0] = on
       if n % (100 // SAMPLE_HZ):
         continue
       cs, md, sd, lead = sm['carState'], sm['modelV2'], sm['selfdriveState'], sm['radarState'].leadOne

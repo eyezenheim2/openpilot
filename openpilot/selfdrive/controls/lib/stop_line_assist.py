@@ -226,6 +226,7 @@ class StopLineAssist:
     self.ref_watch = ReferenceWatch()
     self.red_curve_watch = DriverCurveWatch()  # the curve learned on the comma from the driver's own stops
     self.red_curve = RED_DRIVER_CURVE
+    self.red_learner = self.params.get_bool("RedLightLearner")  # off: always the built-in curve
     self.ref = None
     self.model_name = ''
     self.matching = False  # this model isn't the reference: its stops follow the reference
@@ -521,9 +522,9 @@ class StopLineAssist:
     self.matching = matching
 
   def _update_red_curve(self) -> None:
-    """The learned curve when there is one that passes its checks, else the built-in one (every ~2.5 s, the file
-    itself every minute)."""
-    learned = self.red_curve_watch.get()
+    """With RedLightLearner on, the learned curve when there is one that passes its checks, else the built-in one
+    (every ~2.5 s, the file itself every minute)."""
+    learned = self.red_curve_watch.get() if self.red_learner else None
     curve = learned if learned is not None else RED_DRIVER_CURVE
     if curve is not self.red_curve:
       cloudlog.event("stop_line_assist: red-light stops brake " +
@@ -537,6 +538,7 @@ class StopLineAssist:
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
       self.yolo_only = self.params.get_bool("YoloStopSign")
       self.red_enabled = self.params.get_bool("YoloRedLight")
+      self.red_learner = self.params.get_bool("RedLightLearner")
       try:
         self._update_reference(sm)
       except Exception:

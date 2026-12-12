@@ -2274,6 +2274,19 @@
               "description": "Experiment, small model only, city streets only (never on a freeway): the wide road camera spots the lit lamp of a red light in the top middle of the picture (no YOLO; red or amber for 4 s counts as red). Works with the model: only when Experimental Mode is already slowing down for the light, the slowdown becomes a full stop before the line, and the car waits there until you press the gas, also after the light turns green. A green light in front of you cancels it. Needs Stop-Line Assist. Every light it sees is logged on the comma in /data/media/0/yolo_lights."
             },
             {
+              "key": "RedLightLearner",
+              "widget": "toggle",
+              "title": "Learn My Red-Light Stops",
+              "description": "With the Red Light Detector: the comma learns how you brake for red lights from your own stops (you braking all the way, a red seen, no car close ahead), from your newest 40, and the car then brakes for a red light the same way. Needs 5 such stops from 20 mph or more first; until then, and while off, the built-in way. Never firmer than 2.5 m/s2. Kept on the comma in /data/media/0/red_light_rec; delete driver_curve.json there to start over.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "YoloRedLight",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "PassengerCarWarning",
               "widget": "toggle",
               "title": "Car On Your Right",

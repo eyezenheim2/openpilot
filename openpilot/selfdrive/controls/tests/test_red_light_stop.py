@@ -25,9 +25,9 @@ class _SM:
     return self.d[k]
 
 
-def _assist(monkeypatch, red=True):
+def _assist(monkeypatch, red=True, learner=True):
   monkeypatch.setattr(sla, 'write_red_note', lambda n: _NOTES.append(n))
-  on = {'StopLineAssist'} | ({'YoloRedLight'} if red else set())
+  on = {'StopLineAssist'} | ({'YoloRedLight'} if red else set()) | ({'RedLightLearner'} if learner else set())
   monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k in on, get=lambda k, **kw: None))
   monkeypatch.setattr(sla, 'ReferenceWatch', lambda: ns(get=lambda: ns(enabled=False, model='', curves={})))
   monkeypatch.setattr(sla, 'active_model_name', lambda params, big: '')
@@ -289,3 +289,18 @@ def test_no_learned_curve_or_a_broken_one_keeps_the_built_in_one(monkeypatch, tm
   watch.next_look = -1e9
   assist._update_red_curve()
   assert assist.red_curve is sla.RED_DRIVER_CURVE  # unreadable
+
+
+def test_the_learner_switch_off_keeps_the_built_in_curve(monkeypatch):
+  c = sla.RED_DRIVER_CURVE
+  gentle = sla.Curve(c.v.copy(), c.d / 0.7, c.a * 0.7, a_coast=c.a_coast, stops=12)
+  monkeypatch.setitem(_CURVE, 'learned', gentle)
+  off = _assist(monkeypatch, learner=False)
+  off._update_red_curve()
+  assert off.red_curve is c
+  on = _assist(monkeypatch)
+  on._update_red_curve()
+  assert on.red_curve is gentle
+  on.red_learner = False  # switched off on the way
+  on._update_red_curve()
+  assert on.red_curve is c
