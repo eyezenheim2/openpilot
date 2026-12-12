@@ -82,20 +82,11 @@ def test_the_brake_or_a_button_ends_it(tmp_path):
   assert not h.active
 
 
-def test_a_real_slowdown_ends_it_and_it_never_comes_back_by_itself(tmp_path):
+def test_card_keeps_the_hold_through_a_slowdown(tmp_path):
+  # the planner decides whether a slowdown ends it (it knows about the car ahead); card only ends it for the driver
   h, clock = _held(tmp_path)
-  _run(h, clock, 5.0, 58)  # 7 mph down (the model's mild hold back, a lead): still on
-  assert h.active
-  _run(h, clock, 0.1, 54)  # 11 mph down: traffic or an exit
-  assert not h.active
-  _run(h, clock, 5.0, 65)  # back up by itself: no hold
-  assert not h.active
-
-
-def test_under_40_ends_it_even_from_a_slow_hold(tmp_path):
-  h, clock = _held(tmp_path, mph=45)
-  _run(h, clock, 0.1, 39)
-  assert not h.active
+  _run(h, clock, 5.0, 45)
+  assert h.active and json.loads((tmp_path / 'hold.json').read_text())['active']
 
 
 def test_a_set_speed_changed_otherwise_ends_it(tmp_path):
@@ -163,43 +154,61 @@ def test_a_drive_the_model_would_take_at_60_stays_at_65():
   assert slowed[-1] < 45 * MPH  # the model's real slowdown wins
 
 
-def test_a_close_lead_going_faster_is_followed_up_to_10_over():
-  lf, v_hold = gh.LeadFollow(0.05), 65 * MPH
-  # the lead 30 m ahead at 70: followed at 70
-  assert abs(lf.update(v_hold, v_hold, True, 30.0, 70 * MPH) - 70 * MPH) < 1e-6
-  # the lead at 85: at most 75
-  assert abs(lf.update(v_hold, 70 * MPH, True, 30.0, 85 * MPH) - 75 * MPH) < 1e-6
+class _Hold:
+  """A stand-in HoldReader."""
+  def __init__(self, mph=65, since=1.0):
+    self.h = (mph * MPH, since)
+
+  def hold(self):
+    return self.h
 
 
-def test_a_slower_far_or_missing_lead_keeps_the_held_speed():
-  v_hold = 65 * MPH
-  assert gh.LeadFollow(0.05).update(v_hold, v_hold, True, 30.0, 60 * MPH) == v_hold  # slower: the MPC handles it
-  assert gh.LeadFollow(0.05).update(v_hold, v_hold, True, 120.0, 75 * MPH) == v_hold  # far ahead: not chased
-  assert gh.LeadFollow(0.05).update(v_hold, v_hold, False, 30.0, 75 * MPH) == v_hold  # no lead
+def _ph(mph=65, since=1.0):
+  return gh.PlannerHold(_Hold(mph, since))
 
 
-def test_once_the_lead_is_gone_it_eases_back_to_the_held_speed():
-  dt, v_hold = 0.05, 65 * MPH
-  lf = gh.LeadFollow(dt)
-  lf.update(v_hold, 72 * MPH, True, 30.0, 72 * MPH)
-  # 3.5 s gap at 72: still following (keeps on to 4 s)
-  assert abs(lf.update(v_hold, 72 * MPH, True, 3.5 * 72 * MPH, 72 * MPH) - 72 * MPH) < 1e-6
-  # the lead changes lanes: eases down, no step
-  v1 = lf.update(v_hold, 72 * MPH, False, 0.0, 0.0)
-  assert 72 * MPH - gh.COAST_A * dt - 1e-6 <= v1 < 72 * MPH
-  for _ in range(400):  # 20 s
-    v = lf.update(v_hold, 70 * MPH, False, 0.0, 0.0)
-  assert v == v_hold
+def test_a_car_ahead_that_slows_you_down_keeps_the_hold():
+  p = _ph()
+  for mph in range(65, 39, -1):  # a car ahead, 30 m, takes us down to 40
+    assert p.update(mph * MPH, False, True, 30.0) == 65 * MPH
+  assert p.close
+  for mph in range(40, 66):  # it speeds up and pulls away (we follow gently): still held, back up to 65
+    assert p.update(mph * MPH, False, True, 200.0) == 65 * MPH
+  assert not p.close
 
 
-def test_following_is_flagged_only_behind_a_close_faster_lead():
-  # the planner caps the speeding up (FOLLOW_A_MAX) only while this is set
-  lf, v_hold = gh.LeadFollow(0.05), 65 * MPH
-  lf.update(v_hold, v_hold, True, 30.0, 70 * MPH)
-  assert lf.following
-  lf.update(v_hold, v_hold, True, 30.0, 60 * MPH)
-  assert not lf.following
-  lf.update(v_hold, v_hold, True, 30.0, 70 * MPH)
-  lf.reset()
-  assert not lf.following
+def test_a_real_slowdown_ends_it_and_it_never_comes_back_by_itself():
+  p = _ph()
+  assert p.update(58 * MPH, False, False, 0.0) == 65 * MPH  # 7 mph down with no car: the model's mild hold back
+  assert p.update(54 * MPH, False, False, 0.0) is None  # 11 mph down with no car ahead: an exit, a curve
+  assert p.update(65 * MPH, False, False, 0.0) is None  # back up by itself: no hold
+  assert _ph(since=2.0).update(65 * MPH, False, False, 0.0) == 65 * MPH  # a new hold is a new hold
+
+
+def test_under_40_with_no_car_ahead_ends_it_even_from_a_slow_hold():
+  p = _ph(45)
+  assert p.update(41 * MPH, False, False, 0.0) == 45 * MPH
+  assert p.update(39 * MPH, False, False, 0.0) is None
+
+
+def test_the_gas_down_while_slow_doesnt_end_it_until_you_let_go():
+  p = _ph()
+  assert p.update(50 * MPH, True, False, 0.0) == 65 * MPH  # the gas is down: not yet
+  assert p.update(50 * MPH, False, False, 0.0) is None  # let go there, no car ahead: a real slowdown
+
+
+def test_the_held_speed_is_never_passed_and_close_only_behind_a_close_car():
+  # nothing raises the target over the held speed any more: a faster car ahead is let go
+  assert not hasattr(gh, 'LeadFollow') and not hasattr(gh, 'FOLLOW_MAX_MPH')
+  p = _ph()
+  assert p.update(65 * MPH, False, True, 30.0) == 65 * MPH and p.close  # close: the speeding up is capped
+  assert p.update(65 * MPH, False, True, 150.0) == 65 * MPH and not p.close  # past the 4 s gap
+  assert p.update(65 * MPH, False, False, 0.0) == 65 * MPH and not p.close
   assert 0.0 < gh.FOLLOW_A_MAX <= 1.0
+
+
+def test_the_planner_hold_needs_the_cards_hold():
+  class _NoHold:
+    def hold(self):
+      return None
+  assert gh.PlannerHold(_NoHold()).update(65 * MPH, False, False, 0.0) is None
