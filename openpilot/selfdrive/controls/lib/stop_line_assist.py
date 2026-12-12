@@ -97,6 +97,12 @@ RED_SPEED = (2.0, 20.0)  # m/s: our speed range (up to ~45 mph)
 RED_EASE_DECEL = -0.8  # m/s2
 RED_EASE_V = 5.0  # m/s (~11 mph): and held there (the model can't speed back up) until it plans the stop
 RED_EASE_HOLD_K = 0.8  # 1/s: how firmly ~RED_EASE_V is held
+RED_EASE_WAIT = 4.0  # s: the early slowdown only goes on if the model starts slowing too within this long (its
+                     # planned speed within RED_MAX_DIST at least RED_EASE_AGREE below ours); else it lets go for this red
+RED_EASE_AGREE = 1.0  # m/s
+RED_EASE_AGREE_A = -0.3  # m/s2: ... or the model's own desired acceleration this low. At the Dec 11 evening red light
+                         # the model wanted -0.5..-0.9 from ~2 s after the detector saw the red, while the planner held
+                         # the speed 3 s longer and then braked -2 m/s2: this is the model's slowdown being at hand
 FREEWAY_LIMIT = 50.0 / 2.23694  # m/s: with the map, a speed limit this high or more is a freeway (drive narrator's rule)
 FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)
 FREEWAY_NO_MAP_V = 45.0 / 2.23694  # m/s: without the map (no GPS fix, no map data), this fast counts as a freeway
@@ -372,16 +378,25 @@ class StopLineAssist:
         self.hold_t = self.latch_t = 0.0
         self.held = False
         return self._sign_accel(v_ego, dist)
-      if self._red_ease_ok(sm, v_ego):
+      if self._red_ease_ok(sm, v_ego) and not getattr(self, 'red_ease_off', False):
         if not getattr(self, 'red_easing', False):
           cloudlog.event("stop_line_assist: red light, easing", v_ego=round(v_ego, 1))
-          self._red_note()
+          self.red_ease_t = 0.0
         self.red_easing = True
+        if self._model_slowing(sm, v_ego, v, x):
+          self.red_ease_t = 0.0
+          self._red_note()  # the model agrees: this is a red light stop (chime, caption)
+        else:
+          self.red_ease_t = getattr(self, 'red_ease_t', 0.0) + self.dt
+          if self.red_ease_t > RED_EASE_WAIT:  # the model never joined in: not our red (or not yet), back to the model
+            cloudlog.event("stop_line_assist: red light, model not slowing, letting go", v_ego=round(v_ego, 1))
+            self.red_ease_off = True
+            return None
         if v_ego > RED_EASE_V + 0.5:
           return RED_EASE_DECEL
         return float(np.clip(RED_EASE_HOLD_K * (RED_EASE_V - v_ego), RED_EASE_DECEL, 0.0))  # hold ~RED_EASE_V
     else:
-      self.red_easing = self.red_noted = False  # this red is over: the next one gets its own chime
+      self.red_easing = self.red_noted = self.red_ease_off = False  # this red is over: the next one starts afresh
     return None
 
   def _red_ease_ok(self, sm, v_ego: float) -> bool:
@@ -391,6 +406,18 @@ class StopLineAssist:
     if sm['radarState'].leadOne.present:
       return False
     return not self._on_freeway(sm, v_ego)
+
+  @staticmethod
+  def _model_slowing(sm, v_ego: float, v, x) -> bool:
+    """The model wants to slow: its desired acceleration is RED_EASE_AGREE_A or lower, or its plan slows at least
+    RED_EASE_AGREE below our speed within RED_MAX_DIST."""
+    try:
+      if float(sm['modelV2'].action.desiredAcceleration) <= RED_EASE_AGREE_A:
+        return True
+    except (AttributeError, KeyError, TypeError):
+      pass
+    near = x < RED_MAX_DIST
+    return bool(near.any() and float(np.min(v[near])) < v_ego - RED_EASE_AGREE)
 
   def _red_note(self) -> None:
     """The red light chime and caption, once per red light (easing, then the stop, is one red light)."""

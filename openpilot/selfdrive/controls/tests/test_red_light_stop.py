@@ -34,7 +34,8 @@ def _assist(monkeypatch, red=True):
 
 
 def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, yolo_red=True, gas_at=None,
-           freeway_map=False, lead_d=None, late_from=None, stop_plan=False, red_from=40.0, log_a=None):
+           freeway_map=False, lead_d=None, late_from=None, stop_plan=False, red_from=40.0, log_a=None,
+           wants_from=None):
   """A red light `light_at` m ahead. The model slows to `slow_to` m/s at the light (never plans a full stop) and
   speeds up after it, asking to go whenever it's slower than that plan."""
   assist = _assist(monkeypatch, red)
@@ -59,7 +60,9 @@ def _drive(monkeypatch, seconds, slow_to=2.0, light_at=45.0, v0=9.0, red=True, y
     gas = gas_at is not None and gas_at <= t < gas_at + 2.0
     mono += 1
     lmd = ns(speedLimitValid=True, speedLimit=29.0, roadName='')  # 65 mph
-    sm = _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False),
+    wants = -0.6 if wants_from is not None and d < wants_from else a_model  # the model's own desired accel
+    sm = _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False,
+                            action=ns(desiredAcceleration=wants)),
               'radarState': ns(leadOne=ns(present=lead_d is not None, dRel=lead_d or 0.0)),
               'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=gas),
               'liveMapDataSP': lmd, sla.TSR_SERVICE: b'',
@@ -115,7 +118,8 @@ def test_never_stops_by_itself_when_the_model_isnt_slowing(monkeypatch):
 
 def test_night_late_model_braking_becomes_an_early_gentle_stop_before_the_line(monkeypatch):
   # like Dec 11 evening: the model holds 15 mph (6.7 m/s) until ~25 m out, then stops 2 m past the line
-  kw = dict(v0=6.7, light_at=60.0, late_from=25.0, stop_plan=True, red_from=55.0)
+  # the model wants to slow from ~45 m (its desired acceleration), its plan only follows from 25 m
+  kw = dict(v0=6.7, light_at=60.0, late_from=25.0, stop_plan=True, red_from=55.0, wants_from=45.0)
   a_off, a_on = [], []
   _, xs0, vs0 = _drive(monkeypatch, 40, red=False, log_a=a_off, **kw)
   _, xs1, vs1 = _drive(monkeypatch, 40, log_a=a_on, **kw)
@@ -134,3 +138,16 @@ def test_never_on_a_freeway(monkeypatch):
 def test_never_starts_with_a_lead_car_even_far_past_the_light(monkeypatch):
   ts, xs, vs = _drive(monkeypatch, 30, lead_d=90.0)  # a lead well past the light's line
   assert vs.min() > 1.0
+
+
+def test_early_slowdown_lets_go_when_the_model_never_slows(monkeypatch):
+  # a red the model ignores (another lane's, or the next intersection's): ease a little, then back to the model
+  ts, xs, vs = _drive(monkeypatch, 30, slow_to=9.0, light_at=200.0, red_from=1000.0)
+  assert vs.min() > sla.RED_EASE_V  # never down to the ~11 mph hold
+  assert vs[-1] > 8.5  # and back at the model's speed
+
+
+def test_early_slowdown_waits_for_the_model_to_want_it(monkeypatch):
+  # the red is seen far out; the model doesn't want to slow for 6 s: the early slowdown lets go before that
+  ts, xs, vs = _drive(monkeypatch, 12, v0=6.7, light_at=90.0, late_from=0.0, red_from=85.0)
+  assert vs.min() > sla.RED_EASE_V - 0.5 and vs[-1] > 6.0  # eased ~4 s at most, then back to the model
