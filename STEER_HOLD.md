@@ -49,9 +49,12 @@ still slip a little at full torque.
 
 ## Turning it on
 
-Steer Hold is part of **Planted steering**, for cars where openpilot steers with PID control, like many Hondas.
+Steer Hold comes with Planted steering, in one toggle: **Planted Steering + Steer Hold**. It's for cars where
+openpilot steers with PID control, like many Hondas.
 
 - On the comma: Settings → Developer → **planted + steer hold**
+- While driving: swipe down on the road view for **PLANTED + STEER HOLD - TAP TO TOGGLE**, then tap to switch it
+  on or off
 - In sunnylink: Developer → **Planted Steering + Steer Hold**
 
 ## How it did
