@@ -27,6 +27,11 @@ nothing and sends nothing.
   here): it only *confirms* a rolling stop the driving model already plans (slowing below ~2.6 m/s within 35 m).
   It never starts a stop by itself, only adds braking, and gas or disengaging cancels it as before.
 
+Without YOLO (StopSignShape, stopsign_shape.py): stop signs by their own look instead - a red octagon with a white rim
+and white letters across its middle, above the horizon - found with numpy on a bigger picture (SIGN_SIZE). No
+onnxruntime and no model download needed; the red light detector never used YOLO. Everything after (Confirm, the
+message, stop_line_assist) is the same. Still only with the small model, like YOLO.
+
 A stop sign counts when it's at least MIN_SCORE sure and big enough to be close (MIN_BOX_FRAC of the picture's
 height), seen in HITS_NEEDED of the frames checked within HIT_WINDOW s.
 
@@ -48,9 +53,11 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.selfdrive.dashcam import pedestrians
+from openpilot.selfdrive.dashcam.stopsign_shape import SIGN_SIZE, find_stop_signs_shape
 
 PARAM = "YoloStopSign"
 RED_PARAM = "YoloRedLight"
+SHAPE_PARAM = "StopSignShape"  # stop signs by their look (stopsign_shape.py) instead of YOLO: no onnxruntime, no model
 STATUS_PATH = Path('/dev/shm/stopsign_status.json')
 FRAME_PATH = Path('/dev/shm/stopsign_front.jpg')  # the USB front camera's newest frame, written by blindspotd
 SERVICE = 'customReservedRawData2'
@@ -512,7 +519,8 @@ class StopSignDetector:
   def detect(self, rgb: np.ndarray):
     return self.detect_all(rgb)[0]
 
-  def detect_all(self, rgb: np.ndarray, lights: bool = True, lamp_rgb: np.ndarray | None = None):
+  def detect_all(self, rgb: np.ndarray, lights: bool = True, lamp_rgb: np.ndarray | None = None,
+                 sign_rgb: np.ndarray | None = None):
     """One YOLO pass for stop signs, and the lamp finder for traffic lights: (stop signs, score of a red light of ours
   or None)."""
     self.last_lights, self.last_state = [], (None, None)
@@ -523,6 +531,31 @@ class StopSignDetector:
       return signs, None
     lamp_rgb = rgb if lamp_rgb is None else lamp_rgb  # the lamps: at SNAP_SIZE when given (YOLO stays at 640)
     found = find_lamps(lamp_rgb)  # red lights: the lamps themselves, not YOLO (it hardly ever found a red signal, Dec 11)
+    self.last_lights = found
+    self.last_state = light_state(found, lamp_rgb)
+    return signs, find_red_light(found, lamp_rgb)
+
+
+class ShapeDetector:
+  """StopSignDetector without YOLO (StopSignShape): stop signs by their look (stopsign_shape.py) on a bigger picture
+  (SIGN_SIZE: a far sign's letters need the pixels), traffic lights by the lamp finder as before. Boxes come back in
+  the DECODE_SIZE picture's pixels like YOLO's, so the status file and the message read the same."""
+  def __init__(self):
+    self.last_lights, self.last_state = [], (None, None)
+
+  def detect(self, rgb: np.ndarray):
+    return self.detect_all(rgb, lights=False)[0]
+
+  def detect_all(self, rgb: np.ndarray, lights: bool = True, lamp_rgb: np.ndarray | None = None,
+                 sign_rgb: np.ndarray | None = None):
+    self.last_lights, self.last_state = [], (None, None)
+    big = rgb if sign_rgb is None else sign_rgb
+    k = DECODE_SIZE[1] / big.shape[0] if big.shape[0] > DECODE_SIZE[1] else 1.0
+    signs = [(sc, tuple(int(round(v * k)) for v in box)) for sc, box in find_stop_signs_shape(big)]
+    if not lights:
+      return signs, None
+    lamp_rgb = rgb if lamp_rgb is None else lamp_rgb
+    found = find_lamps(lamp_rgb)
     self.last_lights = found
     self.last_state = light_state(found, lamp_rgb)
     return signs, find_red_light(found, lamp_rgb)
@@ -611,6 +644,7 @@ def main() -> None:
   streams = {'narrow': VisionStreamType.VISION_STREAM_NARROW_ROAD, 'wide': VisionStreamType.VISION_STREAM_WIDE_ROAD}
   clients = {c: VisionIpcClient("camerad", st, True) for c, st in streams.items()}  # conflate: the newest frame only
   shrink = {c: FrameShrinker() for c in streams}
+  sign_shrink = {c: FrameShrinker(SIGN_SIZE) for c in streams}  # StopSignShape: the bigger picture for the sign check
   snap_shrink, snaps, snap_due = FrameShrinker(SNAP_SIZE), StopSnaps(), None
   sm = messaging.SubMaster(['carState', 'radarState', 'selfdriveState'])
   last_frame_id = dict.fromkeys(streams, -1)
@@ -621,7 +655,7 @@ def main() -> None:
   mode = 'starting'
   confirm, red_tracker = Confirm(), RedTracker()
   next_params, small = 0.0, False
-  want_signs, want_red = True, False
+  want_signs, want_red, shape = True, False, False
   last_red = None
   tick = 0
   ms_avg, last_stop = None, None
@@ -637,21 +671,24 @@ def main() -> None:
     if now >= next_params:
       small = small_model(params)
       want_signs, want_red = params.get_bool(PARAM), params.get_bool(RED_PARAM)
+      shape = params.get_bool(SHAPE_PARAM)
+      if det is not None and isinstance(det, ShapeDetector) != shape:  # switched: the other detector
+        det, next_try = None, 0.0
       next_params = now + PARAMS_EVERY
     if not small:
       mode = 'chestnut (big model): off'
     elif det is None:
       if now >= next_try:
         try:
-          det = StopSignDetector()
-          cloudlog.info("stopsignd: model loaded")
+          det = ShapeDetector() if shape else StopSignDetector()
+          cloudlog.info("stopsignd: " + ("stop signs by their look (no YOLO)" if shape else "model loaded"))
         except Exception as e:  # no onnxruntime, or the model not downloaded yet (setup)
           mode = f'no detector: {e!r}'[:200]
           cloudlog.warning(f"stopsignd: {mode}")
           next_try = now + 60.0
     else:
       jpeg, usb_mtime, usb_live = read_frame(FRAME_PATH, usb_mtime, time.time())  # noqa: TID251
-      rgb, hi = None, None
+      rgb, hi, sign_rgb = None, None, None
       road = [] if usb_live and not want_red else [c for c, cl in clients.items() if cl.is_connected() or cl.connect(False)]
       tick += 1
       cam = pick_cam(want_signs, want_red, usb_live, road, turns, now, tick)
@@ -661,14 +698,18 @@ def main() -> None:
         if jpeg is not None:
           try:
             rgb = decode_jpeg(jpeg)
+            if shape:
+              sign_rgb = decode_jpeg(jpeg, SIGN_SIZE)
           except Exception:
             pass  # a frame caught mid-write: the next one
       elif cam is not None:
         buf = clients[cam].recv(timeout_ms=100)
         if buf is not None and clients[cam].frame_id != last_frame_id[cam]:
           last_frame_id[cam] = clients[cam].frame_id
-          rgb = shrink[cam](buf)
           hi = snap_shrink(buf) if cam == RED_CAM else None  # the lamps at full size, and the stop snapshots
+          if shape and want_signs:  # the sign check's bigger picture (the wide camera's is hi, the same size)
+            sign_rgb = hi if hi is not None and hi.shape[1] == SIGN_SIZE[0] else sign_shrink[cam](buf)
+          rgb = sign_rgb if sign_rgb is not None and cam != RED_CAM else shrink[cam](buf)  # the small one: YOLO and lamps
           if cam == RED_CAM and snap_due:  # stop snapshots, for tuning the red light detector (kept on the comma)
             save_snap(hi, snap_due, {'t': round(time.time(), 1),  # noqa: TID251
                       'v': round(sm['carState'].vEgo, 1), 'engaged': sm['selfdriveState'].enabled,
@@ -680,7 +721,7 @@ def main() -> None:
         mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found, red = det.detect_all(rgb, cam == RED_CAM, hi)  # traffic lights: the wide camera only, logged even with red lights off
+          found, red = det.detect_all(rgb, cam == RED_CAM, hi, sign_rgb)  # traffic lights: the wide camera only, logged even with red lights off
           if not want_signs:
             found = []
           ms = 1000 * (time.monotonic() - t0)
@@ -725,11 +766,15 @@ def _fit_rgb(rgb: np.ndarray, size: tuple[int, int] = DECODE_SIZE) -> np.ndarray
   return np.asarray(Image.fromarray(rgb).resize((max(2, int(w * r)), max(2, int(h * r))), Image.BILINEAR))
 
 
-def scan(video: Path, every: float = 0.25, model: Path = pedestrians.MODEL_PATH) -> list:
+def scan(video: Path, every: float = 0.25, model: Path = pedestrians.MODEL_PATH, shape: bool = False,
+         compare: bool = False) -> list:
   """Stop signs in a recorded video (a route's fcamera.hevc: the narrow camera): prints each, saves a picture with
-  the box (stopsigns/ next to it)."""
+  the box (stopsigns/ next to it). shape: by their look (StopSignShape) instead of YOLO. compare: both on every frame,
+  printing each frame where either sees one (YOLO / shape) and the totals."""
   from openpilot.selfdrive.dashcam import small
-  det = StopSignDetector(model)
+  if compare:
+    return _compare(video, every, model)
+  det = ShapeDetector() if shape else StopSignDetector(model)
   c = small._av().open(str(video))
   st = c.streams.video[0]
   fps = float(st.average_rate or 20)
@@ -742,9 +787,10 @@ def scan(video: Path, every: float = 0.25, model: Path = pedestrians.MODEL_PATH)
   for n, frame in enumerate(c.decode(st)):
     if n % step:
       continue
-    rgb = _fit_rgb(frame.to_ndarray(format='rgb24'))
+    full = frame.to_ndarray(format='rgb24')
+    rgb = _fit_rgb(full)
     t0 = time.monotonic()
-    found = det.detect(rgb)
+    found = det.detect_all(rgb, False, None, _fit_rgb(full, SIGN_SIZE))[0] if shape else det.detect(rgb)
     times.append(time.monotonic() - t0)
     t = n / fps
     if confirm.update(bool(found), t):
@@ -756,6 +802,31 @@ def scan(video: Path, every: float = 0.25, model: Path = pedestrians.MODEL_PATH)
   return hits
 
 
+def _compare(video: Path, every: float, model: Path) -> list:
+  from openpilot.selfdrive.dashcam import small
+  yolo, look = StopSignDetector(model), ShapeDetector()
+  c = small._av().open(str(video))
+  st = c.streams.video[0]
+  fps = 20.0 if video.suffix == '.hevc' else float(st.average_rate or 20)
+  step = max(1, round(fps * every))
+  rows, n_both, n_yolo, n_look = [], 0, 0, 0
+  for n, frame in enumerate(c.decode(st)):
+    if n % step:
+      continue
+    full = frame.to_ndarray(format='rgb24')
+    rgb = _fit_rgb(full)
+    a = yolo.detect(rgb)
+    b = look.detect_all(rgb, False, None, _fit_rgb(full, SIGN_SIZE))[0]
+    if a or b:
+      t = n / fps
+      n_both, n_yolo, n_look = n_both + bool(a and b), n_yolo + bool(a and not b), n_look + bool(b and not a)
+      rows.append((t, a, b))
+      f = lambda x: f"{x[0][0]:.2f} {x[0][1][3] - x[0][1][1]}px" if x else '-'  # noqa: E731
+      print(f"{int(t // 60):02d}:{t % 60:04.1f}  yolo {f(a):12}  shape {f(b)}")
+  print(f"frames with a stop sign: both {n_both}, only yolo {n_yolo}, only shape {n_look}")
+  return rows
+
+
 def cli(argv=None) -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   sub = ap.add_subparsers(dest='cmd')
@@ -763,11 +834,13 @@ def cli(argv=None) -> int:
   sc = sub.add_parser('scan', help="find stop signs in a recorded video (a route\'s fcamera.hevc)")
   sc.add_argument('video', type=Path)
   sc.add_argument('--every', type=float, default=0.25, help="seconds between checked frames")
+  sc.add_argument('--shape', action='store_true', help="stop signs by their look (no YOLO, StopSignShape)")
+  sc.add_argument('--compare', action='store_true', help="YOLO and the look side by side (needs the YOLO model)")
   args = ap.parse_args(argv)
   if args.cmd == 'setup':
     print(f"model at {pedestrians.setup()}")
   elif args.cmd == 'scan':
-    scan(args.video, args.every)
+    scan(args.video, args.every, shape=args.shape, compare=args.compare)
   else:
     main()
   return 0

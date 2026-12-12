@@ -356,6 +356,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
+    {"StopSignShape", {PERSISTENT | BACKUP, BOOL, "0"}},  // with YoloStopSign: stop signs found by their look (red octagon, white rim and letters, above the horizon; stopsign_shape.py) instead of YOLO, no onnxruntime or model needed
     {"YoloRedLight", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the red light detector (lamps on the wide camera, no YOLO) turns the model's slowdown into a full stop, city streets only (stopsignd)
     {"RedLightLearner", {PERSISTENT | BACKUP, BOOL, "0"}},  // learn the driver's red-light braking from their own stops (redlight_recorder) and brake that way at red lights (stop_line_assist); off: the built-in curve
     {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)

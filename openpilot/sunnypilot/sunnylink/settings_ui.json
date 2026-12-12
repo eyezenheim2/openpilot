@@ -2268,6 +2268,19 @@
               "description": "Experiment, small model only: the narrow road camera spots stop signs (YOLO) for the full stop, for cars whose camera only reads speed signs. Off while the chestnut is on the port. While on, the car's own stop signs are ignored. Needs onnxruntime and the model, once: python -m openpilot.selfdrive.dashcam.stopsignd setup."
             },
             {
+              "key": "StopSignShape",
+              "widget": "toggle",
+              "title": "Stop Signs Without YOLO",
+              "description": "Experiment, with YOLO Stop Signs on: the camera finds stop signs by their own look instead of YOLO - a red octagon with a white rim and white letters across its middle, on a post above the road. Tail lights, red cars, do-not-enter signs and red billboards don't count. No onnxruntime or model download needed, and less work for the comma. Reads a sign from about 35 m (30 in sign; 40 m for a 36 in one). The full stop works the same as with YOLO. Test a recorded drive first: python -m openpilot.selfdrive.dashcam.stopsignd scan --compare <segment>/fcamera.hevc",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "YoloStopSign",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "YoloRedLight",
               "widget": "toggle",
               "title": "Red Light Detector",

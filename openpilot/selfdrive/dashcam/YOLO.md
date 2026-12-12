@@ -93,6 +93,28 @@ nothing was sent for the whole drive and the stops were all the model's own. Fix
   light and checking the lit part. The driving model already stops for red lights by itself.
 - **A "why didn't it stop" check**: read a drive's log and say, for each sign YOLO saw, which condition blocked the stop.
 
+## Stop signs without YOLO (switch: stop signs without yolo, `StopSignShape`)
+
+With **yolo stop signs** on, this switch finds stop signs by their own look instead of YOLO (`stopsign_shape.py`):
+a red octagon with a thin white rim and white letters across its middle, whose bottom is above the horizon (a sign
+on a post is higher than the camera; tail lights, brake lights and red cars are lower). No onnxruntime and no model
+download needed, and only numpy: a few ms a check on a PC. The narrow camera is checked at full size (1280 x 724 on
+the comma four; YOLO got 640 x 362). A sign's letters need ~24 px, so a 30 in sign counts from ~34 m (36 in: ~41 m),
+about when the model starts slowing for it; stop-line assist only confirms a stop the model plans within 35 m anyway. Everything after (2 sightings within 2.5 s,
+the message, stop-line assist's full stop) is the same as with YOLO, and still only with the small model.
+
+Not counted: do-not-enter signs (one white bar), red traffic lights (a red ring round one white middle), red cars and
+billboards (red into their corners), a cross street's sign seen edge-on, a STOP below the horizon (on a truck).
+
+It's tuned on drawn scenes only so far. Check it on your own drives before driving with it:
+
+```
+python -m openpilot.selfdrive.dashcam.stopsignd scan --shape /data/media/0/realdata/<segment>/fcamera.hevc
+python -m openpilot.selfdrive.dashcam.stopsignd scan --compare /data/media/0/realdata/<segment>/fcamera.hevc
+```
+
+`--compare` runs YOLO (needs the model) and the look on every checked frame and prints where they disagree.
+
 ## Red lights (switch: yolo red lights, `YoloRedLight`)
 
 The same YOLO pass also finds traffic lights (COCO class 9), on the **wide road camera only**: it keeps the light in
