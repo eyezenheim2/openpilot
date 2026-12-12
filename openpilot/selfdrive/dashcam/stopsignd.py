@@ -81,6 +81,8 @@ NIGHT_GREEN_MAX_PX, NIGHT_GREEN_ASPECT = 2000, 4.0  # a night green is a tall st
 GREEN_WINS = 0.0  # a green cancels a red only if its lamp is at least this big next to the red's (0: any green). Higher
                  # catches a red with a tiny far green beyond it, but lets cross-street reds through: 0.2 gave 9 false
                  # reds on the Dec 11 clips against 2. A missed red is the model's as before; a false one can stop you
+GREEN_MAX_WIDE = 1.4  # a 'green' this much wider than tall is a street name sign lit by a street light (teal, hue ~180,
+                      # ~45x28 px), not a lamp: it cancelled a real red at night (Dec 11 evening drive)
 GREEN_HUE, GREEN_V = (140, 205), 235  # a lit green lamp (blue-green): only this bright, or the sky counts (Dec 11 video)
 LAMP_TOP = 0.43  # lamps only above this (share of the picture's height): the wide camera's horizon is ~0.47, and at
                  # night distant taillights sit at 0.43-0.50; a far-side red light read 0.40 (Dec 11 videos)
@@ -273,6 +275,8 @@ def find_lamps(rgb: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]
     bw, bh = x1 - x0, y1 - y0
     if max(bw, bh) > (NIGHT_GREEN_ASPECT if is_green else LAMP_MAX_ASPECT) * min(bw, bh) or n < LAMP_MIN_FILL * bw * bh:
       continue
+    if bw > GREEN_MAX_WIDE * bh and bw >= 6 and int(green[ys, xs].sum()) * 2 >= n:
+      continue  # a lit street name sign
     lamp_v = float(np.mean([mx[p] for p in blob]))
     ry0, ry1, rx0, rx1 = max(0, y0 - LAMP_RING), min(h, y1 + LAMP_RING), max(0, x0 - LAMP_RING), min(w, x1 + LAMP_RING)
     outer = v_full[ry0:ry1, rx0:rx1].astype(np.float32)
