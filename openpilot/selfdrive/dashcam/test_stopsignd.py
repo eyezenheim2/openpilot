@@ -399,3 +399,46 @@ def test_taillight_pairs_and_the_horizon_are_ignored():
   assert s.find_lamps(rgb) == []
   rgb = _scene([(500, 110, 4, (255, 40, 30))], bg=night)  # one red lamp up high: a traffic light
   assert s.light_state(s.find_lamps(rgb), rgb)[0] == 'red'
+
+
+# ---- which colour wins: the strongest lamp (Dec 11 night stop snapshots, SF)
+
+def _lamp_scene(*lamps):
+  """A dark 1280x722 wide-camera picture with lit lamps: (colour, centre x share, centre y share, width px, height px).
+  Returns the picture and the lamps as (score, box)."""
+  rgb = np.full((722, 1280, 3), 15, np.uint8)
+  col = {'red': (255, 40, 30), 'green': (40, 255, 170)}
+  out = []
+  for colour, cx, cy, bw, bh in lamps:
+    x0, y0 = int(cx * 1280 - bw / 2), int(cy * 722 - bh / 2)
+    rgb[y0:y0 + bh, x0:x0 + bw] = col[colour]
+    out.append((0.5, (x0, y0, x0 + bw, y0 + bh)))
+  return rgb, out
+
+
+def test_a_cross_streets_green_seen_from_the_side_doesnt_hide_our_red():
+  # 21:04:41: our red in the middle, the cross street's green from the side (0.78 across): it was called green
+  rgb, lamps = _lamp_scene(('red', 0.55, 0.41, 11, 12), ('green', 0.78, 0.35, 7, 10))
+  assert s.light_state(lamps, rgb)[0] == 'red'
+  assert s.find_red_light(lamps, rgb) == 0.5
+
+
+def test_our_red_on_a_right_pole_beats_a_small_green_further_down_the_road():
+  # 21:08:49-21:09:26: our red up on the right pole, the next intersection's green small in the middle: 36 checks green
+  rgb, lamps = _lamp_scene(('red', 0.84, 0.22, 7, 15), ('green', 0.52, 0.41, 6, 6))
+  assert s.light_state(lamps, rgb)[0] == 'red'
+
+
+def test_our_green_beats_a_cross_streets_red_at_the_side():
+  # 21:10:32 / 21:05:50: our green in the middle, the cross street's red from the side
+  rgb, lamps = _lamp_scene(('green', 0.52, 0.41, 9, 9), ('red', 0.80, 0.39, 8, 9))
+  assert s.light_state(lamps, rgb)[0] == 'green'
+  assert s.find_red_light(lamps, rgb) is None
+
+
+def test_a_tiny_far_red_dot_isnt_a_red_light():
+  # the Dec 11 freeway false reds: single far taillights, ~5x4 px
+  rgb, lamps = _lamp_scene(('red', 0.56, 0.40, 4, 3))
+  assert s.light_state(lamps, rgb)[0] is None
+  rgb, lamps = _lamp_scene(('red', 0.56, 0.40, 6, 5))  # 30 lit px: counts
+  assert s.light_state(lamps, rgb)[0] == 'red'
