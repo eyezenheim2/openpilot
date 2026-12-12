@@ -202,7 +202,17 @@ class WindInStop:
 # that afternoon (17-40 deg) were at the end of a turn, the model 24-140 deg less turn than the wheel and unwinding, the
 # driver's hands unwinding with it. Holding the wheel there, or ignoring the driver's push out, would keep the car
 # turning as the road straightens.
+# Locked in while helping (the driver: "on a stiff curve openpilot wants to turn but the torque prevents it, so I help it
+# and want it to stay there"). The same recorder: at 46 of 109 help starts the model wanted more turn than the wheel had
+# reached (31 at full torque), yet 69% of the time the driver pushed into a bend openpilot's torque was against them: once
+# the wheel passed the model's angle by any amount, it pulled back toward it, and that pull was the spring back on let go.
+# Now while the driver pushes into the turn the target is wherever they have the wheel, when that's further in than the
+# model's angle (during a hold too: the held angle moves in with them): openpilot never pulls against the push, and
+# holds the spot on let go. And 78 of 138 pushes into a bend were nudges under RELEASE_MIN_PRESS_S, too short to arm the
+# hold: a nudge of RELEASE_NUDGE_S arms it too while the model wants about the wheel's turn (within RELEASE_MODEL_GAP),
+# so a quick tap at the end of a curve or on a straight still doesn't hold the wheel.
 RELEASE_MIN_PRESS_S = 0.3  # s the driver must have helped for (a brush doesn't count)
+RELEASE_NUDGE_S = 0.1  # s: a nudge this long arms it while the model wants about the wheel's turn
 RELEASE_MIN_ANGLE = 10.0  # deg: only in a real bend (not a lane change nudge or a straight)
 RELEASE_TORQUE = 1.0  # share of steer_max: openpilot's torque into the turn while the wheel is short of the target
 RELEASE_TORQUE_RC = 0.3  # s: how gently that extra torque eases off
@@ -249,12 +259,14 @@ class ReleaseHold:
         if into < 0. and (into <= -RELEASE_IGNORE_TORQUE or self.t > RELEASE_IGNORE_S or not model_with):  # pushed out
           self._end()
           return request, 0.0
+        if into > 0. and self.side * wheel > self.side * self.held:  # pushed further in: the held spot moves in with it
+          self.held = wheel
         if into > max(RELEASE_REHELP * self.caught, RELEASE_IGNORE_TORQUE):  # helping again: wait for the next let go
           self.state, self.torque, self.caught = None, 0.0, 0.0
           self.help_for, self.peak = RELEASE_MIN_PRESS_S, into
           self.recent.clear()
           self.recent.append(wheel)
-          return request, 0.0
+          return self._follow(request, wheel, turn), 0.0
       else:
         into = driver_torque * turn
         if turn and into > 0.:
@@ -264,14 +276,16 @@ class ReleaseHold:
         else:
           self.help_for, self.peak = 0.0, 0.0
           self.recent.clear()
-        if (self.help_for >= RELEASE_MIN_PRESS_S and turn and rate * turn < -RELEASE_CATCH_RATE and
-            into < RELEASE_CATCH_FRAC * self.peak and turn * request >= turn * wheel - RELEASE_MODEL_GAP and
-            not self._other_bend(request, wheel)):
+        model_with = turn * request >= turn * wheel - RELEASE_MODEL_GAP
+        if (self.help_for >= RELEASE_NUDGE_S and turn and rate * turn < -RELEASE_CATCH_RATE and
+            into < RELEASE_CATCH_FRAC * self.peak and model_with and not self._other_bend(request, wheel)):
           self._start(wheel, turn, into, request)  # the hand is easing off and the wheel getting away: catch it now
         else:
-          return request, 0.0
+          return (self._follow(request, wheel, turn) if turn and into > 0. else request), 0.0
     else:
-      if self.state is None and self.help_for >= RELEASE_MIN_PRESS_S and turn and not self._other_bend(request, wheel):
+      armed = self.help_for >= RELEASE_MIN_PRESS_S or \
+        (self.help_for >= RELEASE_NUDGE_S and turn * request >= turn * wheel - RELEASE_MODEL_GAP)
+      if self.state is None and armed and turn and not self._other_bend(request, wheel):
         self._start(wheel, turn, 0.0)  # just let go
       self.help_for, self.peak = 0.0, 0.0
       self.recent.clear()
@@ -313,6 +327,12 @@ class ReleaseHold:
     self.torque, self.caught = RELEASE_TORQUE, into
     self.help_for, self.peak = 0.0, 0.0
     self.recent.clear()
+
+  def _follow(self, request: float, wheel: float, turn: float) -> float:
+    """While the driver pushes into the turn: their wheel angle if it's further in than the request (no pulling back)."""
+    if not turn or self._other_bend(request, wheel):
+      return request
+    return wheel if turn * wheel > turn * request else request
 
   def _end(self) -> None:
     self.state, self.torque, self.caught = None, 0.0, 0.0

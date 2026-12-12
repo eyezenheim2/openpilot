@@ -1,4 +1,5 @@
 """Release hold: the driver helps the low-torque car round a steep bend and lets go: no spring back out of the turn."""
+import pytest
 from openpilot.selfdrive.controls.lib.latcontrol_pid import (RELEASE_BLEND_S, RELEASE_HOLD_S, RELEASE_TORQUE,
                                                               ReleaseHold)
 
@@ -151,7 +152,8 @@ def test_not_caught_at_the_end_of_a_turn():
   """The model wants far less turn and both are unwinding: the driver is straightening up, let the wheel go."""
   hold = ReleaseHold(DT)
   helped(hold, request=60.0 - RELEASE_MODEL_GAP - 15.0, wheel=60.0)
-  assert easing(hold, 60.0 - RELEASE_MODEL_GAP - 15.0) == (35.0, 0.0) and hold.state is None
+  # no hold, and the target follows the wheel back down with the hand (no pulling against it either way)
+  assert easing(hold, 60.0 - RELEASE_MODEL_GAP - 15.0) == (60.0, 0.0) and hold.state is None
 
 
 def test_caught_holds_the_furthest_lately_not_far_past_the_model():
@@ -198,6 +200,55 @@ def test_helping_again_then_let_go_holds_the_new_angle():
   helped(hold, request=55.0, wheel=60.0)
   easing(hold, 55.0)
   assert hold.state == 'hold'
-  assert hold.update(55.0, 70.0, True, HELP, 8.0) == (55.0, 0.0) and hold.state is None  # pushing harder again
+  assert hold.update(55.0, 70.0, True, HELP, 8.0) == (70.0, 0.0) and hold.state is None  # pushing harder again
   hold.update(55.0, 72.0, False, 0.0, 8.0)
   assert hold.state == 'hold' and hold.held == 72.0
+
+
+# --- locked in while helping; nudges arm it ---
+from openpilot.selfdrive.controls.lib.latcontrol_pid import RELEASE_MIN_PRESS_S, RELEASE_NUDGE_S
+
+
+def test_follows_the_push_past_the_model():
+  hold = ReleaseHold(DT)
+  out = run(hold, 0.5, 50.0, lambda t: 50.0 + 20.0 * t, True, HELP)
+  assert out[-1] == (pytest.approx(50.0 + 20.0 * 0.49), 0.0)  # the target is the wheel: openpilot doesn't pull back
+
+
+def test_model_wanting_more_keeps_its_own_target_while_helping():
+  assert run(ReleaseHold(DT), 0.5, 70.0, 60.0, True, HELP)[-1] == (70.0, 0.0)
+
+
+def test_no_follow_when_pushing_out_of_the_turn():
+  assert run(ReleaseHold(DT), 0.5, 40.0, 60.0, True, -HELP)[-1] == (40.0, 0.0)
+
+
+def test_no_follow_into_the_other_bend():
+  assert run(ReleaseHold(DT), 0.5, -30.0, 20.0, True, HELP)[-1] == (-30.0, 0.0)
+
+
+def test_held_spot_moves_in_with_a_light_push():
+  hold = ReleaseHold(DT)
+  helped(hold, request=55.0, wheel=60.0)
+  run(hold, 0.1, 55.0, 60.0, False)
+  assert hold.state == 'hold'
+  run(hold, 0.2, 55.0, 64.0, True, 700.0)  # a light push further in, under the helping-again line
+  assert hold.state == 'hold' and hold.held == 64.0
+
+
+def test_a_nudge_arms_it_when_the_model_wants_the_turn():
+  hold = ReleaseHold(DT)
+  run(hold, RELEASE_NUDGE_S + 0.02, 58.0, 60.0, True, HELP)
+  run(hold, 0.1, 58.0, 60.0, False)
+  assert hold.state == 'hold' and hold.held == 60.0
+
+
+def test_a_nudge_doesnt_arm_it_when_the_model_wants_far_less():
+  hold = ReleaseHold(DT)
+  run(hold, RELEASE_NUDGE_S + 0.02, 60.0 - RELEASE_MODEL_GAP - 5.0, 60.0, True, HELP)
+  run(hold, 0.1, 60.0 - RELEASE_MODEL_GAP - 5.0, 60.0, False)
+  assert hold.state is None
+  hold = ReleaseHold(DT)  # a longer push still does, as before
+  run(hold, RELEASE_MIN_PRESS_S + 0.02, 30.0, 60.0, True, HELP)
+  run(hold, 0.1, 30.0, 60.0, False)
+  assert hold.state == 'hold'
