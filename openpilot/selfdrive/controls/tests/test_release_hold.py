@@ -112,3 +112,92 @@ def test_a_model_only_a_little_the_other_way_still_holds():
   helped(h, request=-8.5, wheel=23.5)
   tg, tq = run(h, 0.5, -8.5, 23.5, False)[-1]
   assert tg == 23.5 and tq == RELEASE_TORQUE
+
+
+# --- caught while the hand eases off; a light push back ignored at first (Dec 12 afternoon steering recorder) ---
+from openpilot.selfdrive.controls.lib.latcontrol_pid import (RELEASE_IGNORE_S, RELEASE_IGNORE_TORQUE,
+                                                              RELEASE_MODEL_GAP)
+
+
+def easing(hold, request, wheel=60.0, push=500.0, rate=-40.0, steps=1):
+  """Still pressed, the push down to `push` (from HELP) and the wheel unwinding at `rate` deg/s."""
+  return [hold.update(request, wheel, True, push, 8.0, rate) for _ in range(steps)][-1]
+
+
+def test_caught_while_the_hand_eases_off():
+  hold = ReleaseHold(DT)
+  helped(hold, request=55.0, wheel=60.0)
+  target, torque = easing(hold, 55.0)
+  assert hold.state == 'hold' and torque == RELEASE_TORQUE and target == 60.0
+  hold = ReleaseHold(DT)
+  helped(hold, request=62.0, wheel=60.0)
+  target, torque = easing(hold, 62.0)  # the model wants more: it has the wheel, with the torque
+  assert hold.state == 'model' and torque == RELEASE_TORQUE and target == 62.0
+
+
+def test_not_caught_while_still_pushing_firmly():
+  hold = ReleaseHold(DT)
+  helped(hold, request=62.0, wheel=60.0)
+  assert easing(hold, 62.0, push=1200.0) == (62.0, 0.0) and hold.state is None
+
+
+def test_not_caught_while_the_wheel_is_still():
+  hold = ReleaseHold(DT)
+  helped(hold, request=62.0, wheel=60.0)
+  assert easing(hold, 62.0, rate=-5.0) == (62.0, 0.0) and hold.state is None
+
+
+def test_not_caught_at_the_end_of_a_turn():
+  """The model wants far less turn and both are unwinding: the driver is straightening up, let the wheel go."""
+  hold = ReleaseHold(DT)
+  helped(hold, request=60.0 - RELEASE_MODEL_GAP - 15.0, wheel=60.0)
+  assert easing(hold, 60.0 - RELEASE_MODEL_GAP - 15.0) == (35.0, 0.0) and hold.state is None
+
+
+def test_caught_holds_the_furthest_lately_not_far_past_the_model():
+  hold = ReleaseHold(DT)
+  run(hold, 0.5, 62.0, 66.0, True, HELP)
+  run(hold, 0.3, 62.0, 60.0, True, HELP)  # last 0.3 s at 60, so 66 is too long ago
+  easing(hold, 62.0, wheel=58.0)
+  assert hold.held == 60.0
+  hold = ReleaseHold(DT)
+  run(hold, 1.0, 50.0, 75.0, True, HELP)  # the wheel at 75, the model at 50
+  easing(hold, 50.0, wheel=59.0)
+  assert hold.held == 50.0 + RELEASE_MODEL_GAP
+
+
+def test_light_push_back_ignored_at_first_when_the_model_agrees():
+  hold = ReleaseHold(DT)
+  helped(hold, request=62.0, wheel=60.0)
+  run(hold, 0.2, 62.0, 60.0, False)
+  light = -(RELEASE_IGNORE_TORQUE - 250.0)
+  assert hold.update(62.0, 58.0, True, light, 8.0, -30.0)[1] > 0.  # the wheel turning back against a resting hand
+  assert hold.state is not None
+  run(hold, RELEASE_IGNORE_S, 62.0, 60.0, False)
+  hold.update(62.0, 58.0, True, light, 8.0)  # later on, any push back ends it
+  assert hold.state is None and hold.torque == 0.0
+
+
+def test_firm_push_back_ends_it_at_once():
+  hold = ReleaseHold(DT)
+  helped(hold, request=62.0, wheel=60.0)
+  run(hold, 0.2, 62.0, 60.0, False)
+  assert hold.update(62.0, 58.0, True, -RELEASE_IGNORE_TORQUE, 8.0) == (62.0, 0.0) and hold.state is None
+
+
+def test_light_push_back_ends_it_when_the_model_wants_less():
+  hold = ReleaseHold(DT)
+  helped(hold, request=30.0, wheel=60.0)
+  run(hold, 0.2, 30.0, 60.0, False)
+  assert hold.state == 'hold'
+  assert hold.update(30.0, 58.0, True, -650.0, 8.0) == (30.0, 0.0) and hold.state is None
+
+
+def test_helping_again_then_let_go_holds_the_new_angle():
+  hold = ReleaseHold(DT)
+  helped(hold, request=55.0, wheel=60.0)
+  easing(hold, 55.0)
+  assert hold.state == 'hold'
+  assert hold.update(55.0, 70.0, True, HELP, 8.0) == (55.0, 0.0) and hold.state is None  # pushing harder again
+  hold.update(55.0, 72.0, False, 0.0, 8.0)
+  assert hold.state == 'hold' and hold.held == 72.0
