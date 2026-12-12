@@ -119,3 +119,71 @@ def test_the_detectors_message():
   assert rr.parse_red(bytes((rr.YOLO_VERSION, 0, 0, 0, 1, 70)))
   assert not rr.parse_red(bytes((rr.YOLO_VERSION, 0, 0, 0, 0, 0)))
   assert not rr.parse_red(bytes((rr.YOLO_VERSION, 1, 50, 10)))  # an old 4-byte message
+
+
+def _stops(rec, n, phases=None, t0=0.0):
+  for k in range(n):
+    _drive(rec, phases or DRIVER_STOP, red=lambda t, v: True, t0=t0 + k * 100.0)
+
+
+def test_the_comma_learns_the_drivers_curve_after_enough_stops(tmp_path):
+  rec = _rec(tmp_path)
+  _stops(rec, rr.TRAIN_MIN - 1)
+  assert not (tmp_path / rr.CURVE_FILE).exists()  # not yet
+  _stops(rec, 1, t0=1000.0)
+  data = json.loads((tmp_path / rr.CURVE_FILE).read_text())
+  assert data['stops'] == rr.TRAIN_MIN and rr.curve_problem(data) is None
+  c = rr.load_driver_curve(tmp_path / rr.CURVE_FILE)
+  assert c is not None and abs(float(c.a[len(c.a) // 2]) + 1.4) < 0.2  # the driver's -1.4 m/s2
+  assert not list(tmp_path.glob('*.tmp'))
+
+
+def test_openpilots_stops_and_slow_stops_dont_teach_it(tmp_path):
+  rec = _rec(tmp_path)
+  for k in range(rr.TRAIN_MIN + 2):
+    _drive(rec, OP_STOP, red=lambda t, v: True, engaged=True, t0=k * 100.0)
+  assert not (tmp_path / rr.CURVE_FILE).exists()  # openpilot's own stops: nothing of the driver's
+  slow = [(5, 0.0, True, False), (1, -0.3, False, False), (8, -1.4, False, True), (12, 0.0, False, True),
+          (10, 1.5, True, False)]
+  rec2 = _rec(tmp_path / 'slow')
+  for k in range(rr.TRAIN_MIN + 2):  # from ~15 mph only
+    _drive(rec2, [(2, -1.0, False, True)] + slow, red=lambda t, v: True, t0=k * 100.0)
+  assert rr.train(tmp_path / 'slow') is None and not (tmp_path / 'slow' / rr.CURVE_FILE).exists()
+
+
+def test_a_bad_curve_is_never_used(tmp_path):
+  good = {'v': [0, 2, 4, 6, 8, 10], 'd': [0, 1, 4, 9, 16, 25], 'a': [-1, -1.5, -1.5, -1.2, -1, -0.8], 'a_coast': -0.3,
+          'stops': 8}
+  assert rr.curve_problem(good) is None
+  for bad in ({**good, 'a': [-1, -3.5, -1.5, -1.2, -1, -0.8]},  # firmer than TRAIN_MAX_BRAKE
+              {**good, 'a': [-1, -1.5, -1.5, -0.1, -1, -0.8]},  # hardly braking
+              {**good, 'stops': 3},
+              {**good, 'v': [0, 1, 2, 3, 4, 5]},  # never fast
+              {**good, 'd': [0, 1, 4, 3, 16, 25]},  # not one curve
+              {**good, 'a_coast': 0.5},
+              {**good, 'v': 'x'}, {}):
+    assert rr.curve_problem(bad) is not None, bad
+    (tmp_path / 'c.json').write_text(json.dumps(bad))
+    assert rr.load_driver_curve(tmp_path / 'c.json') is None
+  assert rr.load_driver_curve(tmp_path / 'missing.json') is None
+
+
+def test_the_watch_reads_the_file_again_when_it_changes(tmp_path):
+  import os
+  now = [0.0]
+  path = tmp_path / rr.CURVE_FILE
+  watch = rr.DriverCurveWatch(path, clock=lambda: now[0])
+  assert watch.get() is None
+  good = {'v': [0, 2, 4, 6, 8, 10], 'd': [0, 1, 4, 9, 16, 25], 'a': [-1, -1.5, -1.5, -1.2, -1, -0.8], 'a_coast': -0.3,
+          'stops': 8}
+  path.write_text(json.dumps(good))
+  assert watch.get() is None  # not looked at again yet
+  now[0] += rr.CURVE_RELOAD_S
+  assert watch.get().stops == 8
+  path.write_text(json.dumps({**good, 'stops': 9}))
+  os.utime(path, ns=(1, 2 * 10**18))
+  now[0] += rr.CURVE_RELOAD_S
+  assert watch.get().stops == 9
+  path.unlink()
+  now[0] += rr.CURVE_RELOAD_S
+  assert watch.get() is None  # deleted: back to the built-in curve

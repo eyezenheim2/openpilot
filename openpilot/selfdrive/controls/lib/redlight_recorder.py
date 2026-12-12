@@ -26,6 +26,13 @@ Snapshots of the light are the detector's own (stopsignd.py: /data/media/0/yolo_
   python3 -m openpilot.selfdrive.controls.lib.redlight_recorder curve        the driver's braking curve from their
                                                                              red-light stops (stop_line_assist's
                                                                              RED_DRIVER_CURVE format)
+  python3 -m openpilot.selfdrive.controls.lib.redlight_recorder train        learn it now (it also learns by itself)
+
+The trainer: after every clean red-light stop of the driver's (they braked all the way, a red seen, no car close
+ahead) the curve is learned again from their last TRAIN_LAST such stops and saved in CURVE_FILE. stop_line_assist
+picks it up within a minute (DriverCurveWatch) and its red-light stops then brake like the driver; until there are
+TRAIN_MIN stops reaching TRAIN_MIN_TOP_V, or with a file that doesn't pass load_driver_curve's checks, it keeps its
+built-in curve. A learned curve never brakes firmer than TRAIN_MAX_BRAKE. Delete the file to go back to the built-in one.
 """
 import json
 import sys
@@ -49,6 +56,13 @@ AFTER_S = 8.0  # s of the move-off kept after a stop (how the driver or openpilo
 LEAD_CLOSE = 30.0  # m: a car this close ahead at the stop: the stop was probably behind it
 YOLO_VERSION = 1  # stopsignd.py's message: byte 4 is a confirmed red light, byte 5 its score in %
 MPH = 2.23694
+CURVE_FILE = 'driver_curve.json'  # in OUT_DIR: the learned curve
+TRAIN_LAST = 40  # the driver's newest clean red-light stops learned from (older ones age out: the style can change)
+TRAIN_MIN = 5  # stops needed before a learned curve is used
+TRAIN_MIN_TOP_V = 9.0  # m/s (~20 mph): ... and they must reach this fast (slower stops say nothing about a stop from 25)
+TRAIN_MAX_BRAKE = 2.5  # m/s2: a learned curve is never firmer than this (stop_line_assist's RED_DRIVER_MAX)
+TRAIN_MIN_BRAKE = 0.3  # m/s2: nor softer than this anywhere (a curve that hardly brakes can't stop the car)
+CURVE_RELOAD_S = 60.0  # s between stop_line_assist's looks at the file
 COLS = ['t', 'v', 'a', 'odo', 'model_a', 'sent_a', 'model_stop_x', 'model_min_v', 'model_min_x', 'lead_d', 'red',
         'engaged', 'gas', 'brake']
 
@@ -200,7 +214,12 @@ class RedLightRecorder:
       for old in sorted(self.out_dir.glob('*.jsonl'))[:-MAX_FILES]:
         old.unlink(missing_ok=True)
     except OSError:
-      pass  # a full disk: the drive goes on
+      return  # a full disk: the drive goes on
+    if driver_stops([ev]):
+      try:
+        train(self.out_dir)
+      except Exception:
+        pass  # learning never gets in the way of recording
 
 
 def _r(x: float | None, n: int = 3) -> float | None:
@@ -280,6 +299,83 @@ def curve_report(evs: list[dict]) -> str:
   return '\n'.join(lines)
 
 
+def train(out_dir: Path = OUT_DIR) -> dict | None:
+  """Learn the driver's curve from their newest TRAIN_LAST clean red-light stops and save it (CURVE_FILE), if it passes
+  the checks; returns what was saved, or None (not enough stops yet, or a curve that doesn't pass: the file is left)."""
+  stops = driver_stops(load(out_dir))[-TRAIN_LAST:]
+  if len(stops) < TRAIN_MIN:
+    return None
+  c = curve_from(stops)
+  if c is None:
+    return None
+  data = {'v': [round(float(x), 2) for x in c.v], 'd': [round(float(x), 2) for x in c.d],
+          'a': [round(min(max(float(x), -TRAIN_MAX_BRAKE), -TRAIN_MIN_BRAKE), 2) for x in c.a],
+          'a_coast': round(float(c.a_coast), 2), 'stops': int(c.stops),
+          'time': round(time.time())}  # noqa: TID251
+  if curve_problem(data) is not None:
+    return None
+  out_dir.mkdir(parents=True, exist_ok=True)
+  tmp = out_dir / (CURVE_FILE + '.tmp')
+  tmp.write_text(json.dumps(data))
+  tmp.replace(out_dir / CURVE_FILE)
+  return data
+
+
+def curve_problem(data: dict) -> str | None:
+  """Why a learned curve mustn't be used, or None if it's fine."""
+  try:
+    v, d, a = (list(map(float, data[k])) for k in ('v', 'd', 'a'))
+    if not (len(v) == len(d) == len(a) >= 6):
+      return 'too few points'
+    if int(data.get('stops', 0)) < TRAIN_MIN:
+      return f"from {data.get('stops')} stops (needs {TRAIN_MIN})"
+    if v[-1] < TRAIN_MIN_TOP_V:
+      return f'only up to {v[-1] * MPH:.0f} mph'
+    if any(q < p for p, q in zip(v, v[1:], strict=False)) or any(q < p for p, q in zip(d, d[1:], strict=False)):
+      return 'not one curve (speed or distance falls)'
+    if min(a) < -TRAIN_MAX_BRAKE - 1e-6 or max(a) > -TRAIN_MIN_BRAKE + 1e-6:
+      return f'braking {min(a):.2f}..{max(a):.2f} m/s2 outside {-TRAIN_MAX_BRAKE}..{-TRAIN_MIN_BRAKE}'
+    if not -1.0 <= float(data.get('a_coast', 0.0)) <= 0.0:
+      return 'coast out of range'
+  except (KeyError, TypeError, ValueError):
+    return 'unreadable'
+  return None
+
+
+def load_driver_curve(path: Path):
+  """The learned curve (stop_reference.Curve) from the file, or None (none yet, or it doesn't pass curve_problem)."""
+  try:
+    data = json.loads(path.read_text())
+  except (OSError, ValueError):
+    return None
+  if curve_problem(data) is not None:
+    return None
+  import numpy as np
+  from openpilot.selfdrive.controls.lib.stop_reference import Curve
+  return Curve(np.array(data['v'], float), np.array(data['d'], float), np.array(data['a'], float),
+               a_coast=float(data['a_coast']), stops=int(data['stops']))
+
+
+class DriverCurveWatch:
+  """stop_line_assist's view of the learned curve: the file looked at every CURVE_RELOAD_S, read again when it changes."""
+  def __init__(self, path: Path = OUT_DIR / CURVE_FILE, clock=time.monotonic):
+    self.path, self.clock = path, clock
+    self.next_look, self.mtime, self.curve = -1e9, None, None
+
+  def get(self):
+    now = self.clock()
+    if now >= self.next_look:
+      self.next_look = now + CURVE_RELOAD_S
+      try:
+        mtime = self.path.stat().st_mtime_ns
+      except OSError:
+        mtime = None
+      if mtime != self.mtime:
+        self.mtime = mtime
+        self.curve = load_driver_curve(self.path) if mtime is not None else None
+    return self.curve
+
+
 def _f(x, n: int = 2) -> str:
   return '-' if x is None else f"{x:.{n}f}"
 
@@ -349,6 +445,12 @@ if __name__ == "__main__":
     main()
   elif len(sys.argv) > 1 and sys.argv[1] == 'curve':
     print(curve_report(load()))
+  elif len(sys.argv) > 1 and sys.argv[1] == 'train':
+    saved = train()
+    have = load_driver_curve(OUT_DIR / CURVE_FILE)
+    print(f"learned from {saved['stops']} stops: stop_line_assist uses it within a minute" if saved else
+          f"not learned: {len(driver_stops(load()))} clean driver red-light stops (needs {TRAIN_MIN} reaching "
+          f"{TRAIN_MIN_TOP_V * MPH:.0f} mph). In use: {'the learned curve' if have else 'the built-in curve'}")
   elif len(sys.argv) > 1:
     print(report(load(), int(sys.argv[1])))
   else:

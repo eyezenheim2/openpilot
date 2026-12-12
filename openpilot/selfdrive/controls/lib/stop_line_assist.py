@@ -43,6 +43,7 @@ import numpy as np
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.redlight_recorder import DriverCurveWatch
 from openpilot.selfdrive.controls.lib.stop_reference import Curve, ReferenceWatch, active_model_name, match_accel
 
 STOP_V = 0.3  # m/s: model speed treated as a planned full stop
@@ -223,6 +224,8 @@ class StopLineAssist:
     self.red_enabled = self.params.get_bool("YoloRedLight")
     self.red_seen_t = -1e9
     self.ref_watch = ReferenceWatch()
+    self.red_curve_watch = DriverCurveWatch()  # the curve learned on the comma from the driver's own stops
+    self.red_curve = RED_DRIVER_CURVE
     self.ref = None
     self.model_name = ''
     self.matching = False  # this model isn't the reference: its stops follow the reference
@@ -461,16 +464,17 @@ class StopLineAssist:
     near = x < RED_MAX_DIST
     return bool(near.any() and float(np.min(v[near])) < v_ego - RED_EASE_AGREE)
 
-  @staticmethod
-  def _red_accel(v_ego: float, remaining: float) -> float:
-    """A red-light stop's braking: the driver's own (RED_DRIVER_CURVE), never more than RED_DRIVER_MAX. At a crawl
+  def _red_accel(self, v_ego: float, remaining: float) -> float:
+    """A red-light stop's braking: the driver's own (the curve learned on the comma from their stops, else the built-in
+    RED_DRIVER_CURVE), never more than RED_DRIVER_MAX. At a crawl
     with much more room than the driver had at this speed (the model slowed early), just enough to reach the point
     (the curve's ending there would stop metres short), but at least RED_CRAWL_MIN: a crawl that slow could outlast
     RED_LATCH_TIMEOUT and roll through the red; a little short of the line is the better miss."""
     remaining = max(remaining, MIN_TARGET_DIST)
-    if v_ego <= TAIL_V and remaining > RED_DRIVER_CURVE.at(v_ego)[0] + RED_CRAWL_ROOM:
+    curve = getattr(self, 'red_curve', RED_DRIVER_CURVE)
+    if v_ego <= TAIL_V and remaining > curve.at(v_ego)[0] + RED_CRAWL_ROOM:
       return min(max(-v_ego * v_ego / (2.0 * (remaining - RED_CRAWL_ROOM / 2)), -RED_DRIVER_MAX), -RED_CRAWL_MIN)
-    return max(match_accel(RED_DRIVER_CURVE, v_ego, remaining), -RED_DRIVER_MAX, _floor(v_ego))
+    return max(match_accel(curve, v_ego, remaining), -RED_DRIVER_MAX, _floor(v_ego))
 
   @staticmethod
   def _model_going(sm, v_ego: float, v, x) -> bool:
@@ -516,6 +520,16 @@ class StopLineAssist:
                      model=self.model_name, reference=self.ref.model)
     self.matching = matching
 
+  def _update_red_curve(self) -> None:
+    """The learned curve when there is one that passes its checks, else the built-in one (every ~2.5 s, the file
+    itself every minute)."""
+    learned = self.red_curve_watch.get()
+    curve = learned if learned is not None else RED_DRIVER_CURVE
+    if curve is not self.red_curve:
+      cloudlog.event("stop_line_assist: red-light stops brake " +
+                     (f"like the driver's learned curve ({learned.stops} stops)" if learned is not None else "the built-in way"))
+    self.red_curve = curve
+
   def update(self, sm, v_ego: float, a_e2e: float) -> float:
     """Returns the e2e acceleration with the assist applied (never higher than a_e2e)."""
     if self.counter % 50 == 0:
@@ -528,6 +542,11 @@ class StopLineAssist:
       except Exception:
         cloudlog.exception("stop_line_assist: reference not loaded")
         self.matching = False
+      try:
+        self._update_red_curve()
+      except Exception:
+        cloudlog.exception("stop_line_assist: learned red-light curve not loaded")
+        self.red_curve = RED_DRIVER_CURVE
     self.counter += 1
     self.t += self.dt
     self.odo += max(v_ego, 0.0) * self.dt

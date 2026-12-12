@@ -11,6 +11,7 @@ ns = types.SimpleNamespace
 _NOTES: list = []
 RED = bytes((sla.YOLO_VERSION, 0, 0, 0, 1, 70))
 NONE = bytes((sla.YOLO_VERSION, 0, 0, 0, 0, 0))
+_CURVE: dict = {'learned': None}  # the curve learned on the comma (none: the built-in one)
 
 
 class _SM:
@@ -30,6 +31,9 @@ def _assist(monkeypatch, red=True):
   monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k in on, get=lambda k, **kw: None))
   monkeypatch.setattr(sla, 'ReferenceWatch', lambda: ns(get=lambda: ns(enabled=False, model='', curves={})))
   monkeypatch.setattr(sla, 'active_model_name', lambda params, big: '')
+  learned = _CURVE['learned']  # a curve, or a recorder's DriverCurveWatch
+  watch = learned if hasattr(learned, 'get') else ns(get=lambda: learned)
+  monkeypatch.setattr(sla, 'DriverCurveWatch', lambda: watch)
   return sla.StopLineAssist(DT)
 
 
@@ -236,3 +240,52 @@ def test_a_model_crawling_far_out_still_ends_in_a_stop(monkeypatch):
   stop = np.nonzero(vs < 0.05)[0]
   assert stop.size and xs[stop[0]] < 80.0
   assert vs[stop[0]:].max() < 0.05
+
+
+def test_a_curve_learned_on_the_comma_is_followed(monkeypatch):
+  # a driver who brakes more gently than the built-in curve (70% as firm, starting further out)
+  c = sla.RED_DRIVER_CURVE
+  gentle = sla.Curve(c.v.copy(), c.d / 0.7, c.a * 0.7, a_coast=c.a_coast, stops=12)
+  built_in = _assist(monkeypatch)
+  monkeypatch.setitem(_CURVE, 'learned', gentle)
+  learned = _assist(monkeypatch)
+  learned._update_red_curve()
+  assert learned.red_curve is gentle and built_in.red_curve is c
+  for v in (8.0, 6.0, 4.0):  # on each curve at its own distance: braking the way that curve does
+    assert abs(learned._red_accel(v, float(gentle.at(v)[0])) - 0.7 * built_in._red_accel(v, float(c.at(v)[0]))) < 0.15
+  for v, d in ((8.0, 30.0), (5.0, 12.0)):  # same speed and distance: the gentle driver's curve brakes later / less
+    assert learned._red_accel(v, d) != built_in._red_accel(v, d)
+
+
+def test_a_curve_trained_from_recorded_stops_is_used(monkeypatch, tmp_path):
+  from openpilot.selfdrive.controls.lib import redlight_recorder as rr
+  from openpilot.selfdrive.controls.tests.test_redlight_recorder import DRIVER_STOP, _drive as _rec_drive, _rec
+  rec = _rec(tmp_path)
+  for k in range(rr.TRAIN_MIN):
+    _rec_drive(rec, DRIVER_STOP, red=lambda t, v: True, t0=k * 100.0)
+  watch = rr.DriverCurveWatch(tmp_path / rr.CURVE_FILE)
+  assert watch.get() is not None
+  monkeypatch.setitem(_CURVE, 'learned', watch)
+  assist = _assist(monkeypatch)
+  assist._update_red_curve()
+  assert assist.red_curve is watch.get() and assist.red_curve.stops == rr.TRAIN_MIN
+  a_log = []
+  ts, xs, vs = _drive(monkeypatch, 40, v0=11.2, light_at=80.0, red_from=75.0, slow_to=1.0, late_from=65.0, log_a=a_log,
+                      exact=True)
+  stop = np.nonzero(vs < 0.05)[0]
+  assert stop.size and 74.0 < xs[stop[0]] < 80.0
+  assert min(a_log) >= -sla.RED_DRIVER_MAX - 0.05
+
+
+def test_no_learned_curve_or_a_broken_one_keeps_the_built_in_one(monkeypatch, tmp_path):
+  from openpilot.selfdrive.controls.lib import redlight_recorder as rr
+  path = tmp_path / rr.CURVE_FILE
+  watch = rr.DriverCurveWatch(path)
+  monkeypatch.setitem(_CURVE, 'learned', watch)
+  assist = _assist(monkeypatch)
+  assist._update_red_curve()
+  assert assist.red_curve is sla.RED_DRIVER_CURVE  # no file
+  path.write_text('{"v": [0, 1], "d": [0, 1]')
+  watch.next_look = -1e9
+  assist._update_red_curve()
+  assert assist.red_curve is sla.RED_DRIVER_CURVE  # unreadable
