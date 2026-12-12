@@ -89,6 +89,19 @@ def test_card_keeps_the_hold_through_a_slowdown(tmp_path):
   assert h.active and json.loads((tmp_path / 'hold.json').read_text())['active']
 
 
+def test_it_only_raises_the_set_speed(tmp_path):
+  # set 65, the car only at 30 (the model holding back): the gas up to 51 and let go: the set speed stays 65
+  h, clock = _hold(tmp_path)
+  set65 = 65 * gh.MPH_TO_KPH
+  assert _run(h, clock, 4.0, 51, gas=True, v_cruise=set65) == []
+  assert _run(h, clock, 0.5, 51, v_cruise=set65) == []
+  assert h.active and abs(h.hold_kph - set65) < 1e-6  # held at 65: openpilot keeps going up to it
+  assert abs(json.loads((tmp_path / 'hold.json').read_text())['kph'] - set65) < 1e-6
+  # let go over it (70): raised
+  got = _run(h, clock, 3.2, 70, gas=True, v_cruise=set65) + _run(h, clock, 0.1, 70, v_cruise=set65)
+  assert len(got) == 1 and abs(got[0] - 70 * gh.MPH_TO_KPH) < 1e-6
+
+
 def test_a_set_speed_changed_otherwise_ends_it(tmp_path):
   h, clock = _held(tmp_path)
   _run(h, clock, 0.1, 65, v_cruise=55 * gh.MPH_TO_KPH)  # speed limit assist, say

@@ -170,8 +170,9 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "gta: GTA VI-style color grade with your car, the lead and a blue path.\n" +
                                                                 "top view: bird's-eye 3D scene built from what the camera sees.")
     self._gas_hold_toggle = BigParamControl("hold gas to set speed", "GasHoldSetSpeed",
-                                            description="At 40 mph or more, hold the gas 3 s and let go: openpilot keeps " +
-                                                        "that speed even where the model would go slower, never over it. " +
+                                            description="At 40 mph or more, hold the gas 3 s and let go: the set speed " +
+                                                        "goes up to that speed (never down), and openpilot keeps it even " +
+                                                        "where the model would go slower, never over it. " +
                                                         "A car ahead that slows you is followed back up gently. The brake " +
                                                         "or a cruise button end it.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",

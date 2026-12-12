@@ -2,8 +2,9 @@
 and openpilot keeps the speed you let go at, even where the driving model would rather go slower.
 
 card's side (GasHold, from selfdrive/car/cruise.py, openpilot's own cruise only): while engaged at MIN_MPH or more,
-the gas held HOLD_S seconds or longer and then let go sets the set speed to the speed at that moment (to the nearest
-mph, or km/h), and starts a hold. The hold ends (the set speed stays; the model drives as before) on:
+the gas held HOLD_S seconds or longer and then let go raises the set speed to the speed at that moment (to the
+nearest mph, or km/h), and starts a hold. It only ever raises it: let go under the set speed (the gas used to get up
+to it) and the set speed stays, with the hold at it. The hold ends (the set speed stays; the model drives as before) on:
 - the brake, disengaging, or any cruise button (or a set speed by voice)
 - the set speed changed by anything else (speed limit assist)
 Holding the gas again for HOLD_S while a hold is on sets a new speed when you let go.
@@ -93,8 +94,10 @@ class GasHold:
           self.gas_since = now
       else:
         if gas is False and self.gas_since is not None and now - self.gas_since >= HOLD_S and mph >= MIN_MPH:
-          new_kph = round(v_ego * 3.6) if is_metric else round(mph) * MPH_TO_KPH
-          self.active, self.hold_kph, self.since = True, float(new_kph), now
+          let_go_kph = float(round(v_ego * 3.6) if is_metric else round(mph) * MPH_TO_KPH)
+          if let_go_kph > v_cruise_kph + 0.6:
+            new_kph = let_go_kph  # raised
+          self.active, self.hold_kph, self.since = True, new_kph if new_kph is not None else v_cruise_kph, now  # never lowered
           self._write(now)
         self.gas_since = None
       if self.active and new_kph is None and abs(v_cruise_kph - self.hold_kph) > 0.6:  # set by something else since
