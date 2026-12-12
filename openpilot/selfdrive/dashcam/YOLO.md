@@ -106,7 +106,7 @@ later, from about 30 m. YOLO doesn't know the colour, so the light's own lit pix
 - **City streets only.** Never on a freeway: by the map's speed limit (50 mph or more) or road name, or without the
   map by speed (45 mph or more).
 - **It waits for you**, also after the light turns green: press the gas to go.
-- Only lights near the middle of the picture count, and a green one there cancels a red (a red arrow beside your green).
+- Only lights near the middle of the picture count, and the strongest lamp there (bigger, nearer the middle) decides red or green: a cross street's green seen from the side doesn't hide your red, and your green still beats a red arrow beside it. Tiny far red dots (single taillights) don't count.
 - Small model only, like stop signs. Stop signs and red lights are separate switches; with both on, the wide camera
   takes turns with the narrow one (or the USB front camera).
 - Status: `last_red` in /dev/shm/stopsign_status.json.

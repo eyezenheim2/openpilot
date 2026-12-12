@@ -20,7 +20,7 @@ nothing and sends nothing.
   red light 0/1, red light score %). The first four are as before, so older readers still read the stop sign
 - red lights (YoloRedLight): the wide road camera only (RED_CAM). The same YOLO pass also finds traffic lights (COCO class 9). YOLO doesn't know the colour,
   so the light's own lit pixels decide red / yellow / green (red_yellow_green). Only lights near the middle of the
-  picture count (ours, not a cross street's), and a green one there cancels a red (a red arrow next to our green).
+  picture count (ours, not a cross street's), and the strongest lamp there wins (light_state): a cross street's green seen from the side doesn't hide our red.
   A red light counts once seen in RED_IN_A_ROW wide-camera checks in a row (one without it starts over). stop_line_assist
   only uses it on city streets, and only when the model is already slowing down: it never starts a stop by itself
 - stop_line_assist.py takes a stop there like the car's own sign recognition (and with YoloStopSign on, only from
@@ -78,9 +78,16 @@ NIGHT_GREEN_V, NIGHT_GREEN_S = 140, 60  # at night a green lamp's halo is dimmer
 NIGHT_RING_DARK = 1.0  # and its starburst covers the housing: at night the ring check is off for greens
 NIGHT_GREEN_MAX_PX, NIGHT_GREEN_ASPECT = 2000, 4.0  # a night green is a tall starburst streak (~25x75 px). Greens
                                                    # only ever cancel a red, so a looser green can't start a stop
-GREEN_WINS = 0.0  # a green cancels a red only if its lamp is at least this big next to the red's (0: any green). Higher
-                 # catches a red with a tiny far green beyond it, but lets cross-street reds through: 0.2 gave 9 false
-                 # reds on the Dec 11 clips against 2. A missed red is the model's as before; a false one can stop you
+# Which colour our lights show: the strongest lamp wins, not any green. When our light is red the cross street's is
+# green, and its lamps are often seen from the side (0.77-0.80 across on the Dec 11 SF stops), so 'any green cancels a
+# red' called 12 of 23 real reds green on the Dec 11 stop snapshots (and 0-50% of the checks at each red stop). Each
+# lamp counts its lit pixels, less the further its middle is from LIGHT_CENTRE across (LIGHT_CENTRE_K a picture-width);
+# the strongest red against the strongest green, a tie to green. Dec 11 snapshots: 21/37 -> 32/37 right; at red stops
+# red in 60-100% of the checks
+LIGHT_CENTRE, LIGHT_CENTRE_K = 0.55, 2.0
+RED_MIN_PX = 20  # a red lamp with fewer lit red pixels doesn't count: single far taillights at night (the Dec 11 freeway
+                 # false reds were ~5x4 px, ~10 red px; real reds close enough to matter ~10x10, ~48). Freeway false
+                 # reds on Dec 11: 14 -> 4
 GREEN_MAX_WIDE = 1.4  # a 'green' this much wider than tall is a street name sign lit by a street light (teal, hue ~180,
                       # ~45x28 px), not a lamp: it cancelled a real red at night (Dec 11 evening drive)
 GREEN_HUE, GREEN_V = (140, 205), 235  # a lit green lamp (blue-green): only this bright, or the sky counts (Dec 11 video)
@@ -307,42 +314,42 @@ def in_our_box(box, w: int, h: int) -> bool:
   return LIGHT_MID[0] * w <= cx <= LIGHT_MID[1] * w and cy <= LIGHT_TOP * h and box[3] - box[1] <= LIGHT_MAX_H * h
 
 
+def lamp_weight(box, w: int, counts: dict, colour: str) -> float:
+  """How much a lamp of ours counts: its lit pixels of its colour, less the further it is from LIGHT_CENTRE across."""
+  cx = (box[0] + box[2]) / 2 / w
+  return counts[colour] * max(0.0, 1.0 - LIGHT_CENTRE_K * abs(cx - LIGHT_CENTRE))
+
+
 def light_state(lights, rgb: np.ndarray) -> tuple[str | None, float | None]:
-  """What our lights show, for the red light tracker: ('green', score) if any light in our box is green (a red arrow
-  next to our green isn't ours to stop for), else ('red', best red score), else ('yellow', best yellow score) (a red
-  that reads orange, or a real yellow), else (None, None)."""
+  """What our lights show, for the red light tracker: the strongest lamp in our box decides (lamp_weight) between red
+  and green, a tie to green (a red arrow next to our green isn't ours to stop for); reds under RED_MIN_PX lit pixels
+  don't count. ('green' or 'red', that colour's best score), else ('yellow', best yellow score) (a red that reads
+  orange, or a real yellow), else (None, None)."""
   h, w = rgb.shape[:2]
   best: dict[str, float] = {}
-  size: dict[str, int] = {}
+  weight: dict[str, float] = {}
   for score, box in lights:
     if not in_our_box(box, w, h):
       continue
-    colour = red_yellow_green(rgb, box)
-    if colour is not None:
-      best[colour] = max(best.get(colour, 0.0), float(score))
-      size[colour] = max(size.get(colour, 0), (box[2] - box[0]) * (box[3] - box[1]))
-  if 'green' in best and size['green'] >= GREEN_WINS * max(size.get('red', 0), size.get('yellow', 0)):
-    return 'green', best['green']  # a green about as near as the red: the red is another lane's (a red arrow)
-  for colour in ('red', 'yellow', 'green'):
+    counts, n_px = colour_counts(rgb, box)
+    colour = colour_from_counts(counts, n_px)
+    if colour is None or (colour == 'red' and counts['red'] < RED_MIN_PX):
+      continue
+    best[colour] = max(best.get(colour, 0.0), float(score))
+    weight[colour] = max(weight.get(colour, 0.0), lamp_weight(box, w, counts, colour))
+  if 'green' in best and weight['green'] >= weight.get('red', 0.0):
+    return 'green', best['green']
+  for colour in ('red', 'yellow'):
     if colour in best:
       return colour, best[colour]
   return None, None
 
 
 def find_red_light(lights, rgb: np.ndarray) -> float | None:
-  """Of YOLO's traffic lights, the best score of a red one in our box (the top half, near the middle), or None. A green
-  one there means none: with a red arrow next to our green, it's not ours to stop for."""
-  h, w = rgb.shape[:2]
-  red = None
-  for score, box in lights:
-    if not in_our_box(box, w, h):
-      continue
-    colour = red_yellow_green(rgb, box)
-    if colour == 'green':
-      return None
-    if colour == 'red' and (red is None or score > red):
-      red = score
-  return red
+  """The best score of a red light of ours, or None: light_state's call (the strongest lamp, so a cross street's green
+  seen from the side doesn't hide our red, and our own green beats a red arrow beside it)."""
+  state, score = light_state(lights, rgb)
+  return score if state == 'red' else None
 
 
 def payload(found, red: float | None = None) -> bytes:
