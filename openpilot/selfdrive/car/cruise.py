@@ -69,7 +69,7 @@ class VCruiseHelper(VCruiseHelperSP):
         voiced = voice_kph is not None and _enabled
         if voiced:
           self.v_cruise_kph = float(np.clip(round(voice_kph, 1), self.v_cruise_min, V_CRUISE_MAX))
-        # the gas held 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down), and a hold (speed_lock.py)
+        # the gas held 3 s at 25 mph+ and let go: the set speed goes up to that speed (never down), and a hold (speed_lock.py)
         button = voiced or any(b.pressed and b.type.raw in SPEED_BUTTONS for b in CS.buttonEvents)
         hold_kph = self.speed_lock.update(_enabled, CS.vEgo, CS.gasPressed, CS.brakePressed, button, self.v_cruise_kph,
                                         is_metric)
