@@ -173,7 +173,7 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "gta: GTA VI-style color grade with your car, the lead and a blue path.\n" +
                                                                 "top view: bird's-eye 3D scene built from what the camera sees.")
     self._speed_lock_toggle = BigParamControl("speed lock", "GasHoldSetSpeed",
-                                              description="At 25 mph or more, hold the gas (3 s) and let go: the set speed " +
+                                              description="At 30 mph or more, hold the gas (3 s) and let go: the set speed " +
                                                           "goes up to that speed (never down, never over 80), and openpilot " +
                                                           "keeps it even where the model would go slower, never over it. " +
                                                           "A car ahead that slows you is followed back up gently. The brake " +

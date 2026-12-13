@@ -56,8 +56,8 @@ def test_a_short_press_doesnt_hold(tmp_path):
 
 def test_not_in_town_or_disengaged_or_switched_off(tmp_path):
   h, clock = _hold(tmp_path)
-  _run(h, clock, 4.0, 23, gas=True)
-  assert _run(h, clock, 0.1, 23) == [] and not h.active  # under 25 mph
+  _run(h, clock, 4.0, 28, gas=True)
+  assert _run(h, clock, 0.1, 28) == [] and not h.active  # under 30 mph
   _run(h, clock, 4.0, 65, gas=True, engaged=False)
   assert _run(h, clock, 0.1, 65, engaged=False) == []
   off, clock2 = _hold(tmp_path, on=False)
@@ -199,10 +199,10 @@ def test_a_real_slowdown_ends_it_and_it_never_comes_back_by_itself():
   assert _ph(since=2.0).update(65 * MPH, False, False, 0.0) == 65 * MPH  # a new hold is a new hold
 
 
-def test_under_25_with_no_car_ahead_ends_it_even_from_a_slow_hold():
-  p = _ph(30)
-  assert p.update(26 * MPH, False, False, 0.0) == 30 * MPH
-  assert p.update(24 * MPH, False, False, 0.0) is None
+def test_under_30_with_no_car_ahead_ends_it_even_from_a_slow_hold():
+  p = _ph(35)
+  assert p.update(31 * MPH, False, False, 0.0) == 35 * MPH
+  assert p.update(29 * MPH, False, False, 0.0) is None
 
 
 def test_the_gas_down_while_slow_doesnt_end_it_until_you_let_go():
@@ -230,11 +230,11 @@ def test_the_planner_hold_needs_the_cards_hold():
   assert gh.PlannerHold(_NoHold(), log=lambda e: None, ended_path=None).update(65 * MPH, False, False, 0.0) is None
 
 
-def test_city_streets_from_25_mph(tmp_path):
+def test_city_streets_from_30_mph(tmp_path):
   h, clock = _hold(tmp_path)
-  _run(h, clock, 3.2, 26, gas=True, v_cruise=20 * gh.MPH_TO_KPH)
-  got = _run(h, clock, 0.01, 26, v_cruise=20 * gh.MPH_TO_KPH)
-  assert len(got) == 1 and abs(got[0] - 26 * gh.MPH_TO_KPH) < 1e-6 and h.active
+  _run(h, clock, 3.2, 35, gas=True)
+  got = _run(h, clock, 0.1, 35)
+  assert len(got) == 1 and abs(got[0] - 35 * gh.MPH_TO_KPH) < 1e-6 and h.active
 
 
 def test_never_over_80(tmp_path):
