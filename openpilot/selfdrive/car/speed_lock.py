@@ -19,7 +19,7 @@ accel toward the held speed. Everything else still slows the car: a lead car (ra
 firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held speed: a
 curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
-- Speeding up stays relaxed all through the hold (HOLD_A_MAX), gentler still with a car close ahead (FOLLOW_A_MAX):
+- Speeding up stays gentle all through the hold (HOLD_A_MAX, grandpa-like), gentler still with a car close ahead (FOLLOW_A_MAX):
   a car ahead that slowed you is followed back up to the held speed without chasing it, at the driver's own follow
   distance.
 - Falling DROP_MPH below the held speed, or under MIN_MPH, with no car close ahead (within FOLLOW_GAP_S of following
@@ -70,8 +70,9 @@ PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
 FOLLOW_GAP_M = 5.0
-FOLLOW_A_MAX = 0.5  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
-HOLD_A_MAX = 0.8  # m/s2: ... and with no car close ahead: getting back up to the held speed stays relaxed too
+FOLLOW_A_MAX = 0.25  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
+HOLD_A_MAX = 0.3  # m/s2: ... and with no car close ahead: back up to the held speed like a grandpa (50 to 65 mph in
+                  # ~22 s). Was 0.8, felt aggressive when a car ahead moved over. It caps everything (the model too)
 
 LOG_PATH = Path('/data/media/0/speed_lock/locks.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
 LOG_MAX_BYTES = 2_000_000  # then it's moved to locks.jsonl.1 (one old file kept)

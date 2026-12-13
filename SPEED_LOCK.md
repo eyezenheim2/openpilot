@@ -49,7 +49,8 @@ off, the videos stay green.
 - openpilot keeps the held speed where the model would only drift slower.
 - It **never goes over** the held speed: a faster car ahead is let go.
 - A car ahead that slows you keeps the speed lock. When it speeds up again you follow it back up to the held speed,
-  **gently** (no chasing, at your follow distance). Getting back up to the held speed is relaxed too.
+  **gently** (no chasing, at your follow distance). Getting back up to the held speed is gentle too, like a
+  grandpa: about 22 seconds from 50 to 65 mph (at most 0.3 m/s², and 0.25 m/s² with a car close ahead).
 - Everything that really slows the car still does: a car ahead (radar), the model braking firmly or planning a real
   slowdown (a curve, a turn, an exit), curve speed and stop-line assist.
 
