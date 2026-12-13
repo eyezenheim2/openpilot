@@ -50,6 +50,8 @@ DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 WEBCAM_STATUS = '/dev/shm/webcam.json'  # webcam.py's state
 RECORD_BUTTON_R = 34  # px: the selfie view's record button
 SWITCH_S = 2.0  # s the recorder is off while it restarts for a new camera (the manager looks twice a second)
+OFFSET_BAR_S = 5.0  # s the camera offset bar stays open after a tap (the top view's)
+OFFSET_LIMIT = 0.35  # m, either way
 SMART_CAMERA_ORDER = (3, 0, 1, 2)  # a tap in smart camera mode: all, road, wide, selfie (SmartCameraView)
 
 
@@ -223,6 +225,10 @@ class AugmentedRoadView(CameraView):
     self._smart_camera_since: float | None = None  # smart camera mode: when the REC started
     self._switch_until: float | None = None  # the recorder restarting for a new camera until then
     self._smart_camera_views: dict = {}  # its own plain camera views (no color grade), made the first time they're shown
+    # the camera offset bar, as on the top view: a tap opens it for OFFSET_BAR_S, a tap on either half steps the offset
+    self._control_press: tuple[float, float] | None = None
+    self._offset_controls_until = 0.0
+    self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -245,7 +251,11 @@ class AugmentedRoadView(CameraView):
       self._offroad_label.set_font_size(46)
       self._offroad_sublabel.set_text("to use sunnypilot")
 
+  def _handle_mouse_press(self, mouse_pos: MousePos):
+    self._control_press = (mouse_pos.x, mouse_pos.y)
+
   def _handle_mouse_release(self, mouse_pos: MousePos):
+    start, self._control_press = self._control_press, None
     # Don't trigger click callback if bookmark was triggered
     if self._bookmark_icon.interacting():
       return
@@ -255,6 +265,20 @@ class AugmentedRoadView(CameraView):
         self._toggle_selfie_recording()  # the selfie view's record button
       else:
         self._next_smart_camera()
+      return
+    # a tap while driving: the camera offset bar, as on the top view (a swipe still goes on to the home screen)
+    if ui_state.started and start is not None and abs(mouse_pos.x - start[0]) <= 30 and abs(mouse_pos.y - start[1]) <= 30:
+      now = rl.get_time()
+      if now < self._offset_controls_until:  # the left half -0.01, the right half +0.01
+        step = -0.01 if mouse_pos.x < self.rect.x + self.rect.width / 2 else 0.01
+        value = float(ui_state.params.get("CameraOffset", return_default=True))
+        value = round(max(-OFFSET_LIMIT, min(OFFSET_LIMIT, value + step)), 2)
+        ui_state.params.put("CameraOffset", value)
+        self._camera_offset_value = value
+        self._model_renderer._camera_offset = value
+      else:
+        self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
+      self._offset_controls_until = now + OFFSET_BAR_S
       return
     super()._handle_mouse_release(mouse_pos)
 
@@ -392,7 +416,28 @@ class AugmentedRoadView(CameraView):
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
 
+    self._draw_offset_controls()
     self._bookmark_icon.render(self.rect)
+
+  def _draw_offset_controls(self) -> None:
+    """The camera offset bar, as on the top view: the value, - and + on either side, CAMERA OFFSET under it."""
+    now = rl.get_time()
+    if now >= self._offset_controls_until:
+      self._offset_controls_until = 0.0
+      return
+    rect = self.rect
+    height = min(rect.height * 0.80, max(160.0, rect.height * 0.40))
+    top = rect.y + (rect.height - height) / 2
+    rl.draw_rectangle_rec(rl.Rectangle(rect.x, top, rect.width, height), rl.BLACK)
+    font = gui_app.font(FontWeight.DISPLAY)
+    value = f"{self._camera_offset_value:+.2f}"
+    measured = measure_text_cached(font, value, 82, 0)
+    rl.draw_text_ex(font, value, rl.Vector2(rect.x + (rect.width - measured.x) / 2, top + height * 0.24), 82, 0, rl.WHITE)
+    for symbol, x in (("-", rect.x + rect.width * 0.16), ("+", rect.x + rect.width * 0.84)):
+      m = measure_text_cached(font, symbol, 68, 0)
+      rl.draw_text_ex(font, symbol, rl.Vector2(x - m.x / 2, top + (height - m.y) / 2), 68, 0, rl.Color(0, 220, 80, 255))
+    m = measure_text_cached(font, "CAMERA OFFSET", 22, 0)
+    rl.draw_text_ex(font, "CAMERA OFFSET", rl.Vector2(rect.x + (rect.width - m.x) / 2, top + height * 0.72), 22, 0, rl.WHITE)
 
   def _render_smart_camera(self) -> None:
     """Smart camera mode (SmartCameraMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the
