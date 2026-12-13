@@ -357,6 +357,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"GasHoldSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // hold the gas 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down, never over 80) and the model's mild holding back is lifted until the brake, a button or a real slowdown (selfdrive/car/speed_lock.py)
     {"GasHoldTime", {PERSISTENT | BACKUP, INT, "1"}},  // how long the gas has to stay down for a speed lock: 0-3 = 2, 3, 4, 5 s
     {"GasHoldRound5", {PERSISTENT | BACKUP, BOOL, "0"}},  // a speed lock rounds the speed to 5 mph (km/h)
+    {"SpeedLockBorder", {PERSISTENT | BACKUP, BOOL, "1"}},  // a purple border round the driving view while a speed lock is on
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
     {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)

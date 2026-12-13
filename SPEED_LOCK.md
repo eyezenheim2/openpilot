@@ -26,6 +26,14 @@ even where the model would rather go slower.
 
 Hold the gas again during a speed lock to raise it again.
 
+In the normal driving view the screen's edge glows **purple** while a speed lock is on (*speed lock border*):
+
+- **Purple:** locked, keeping your speed.
+- **Dimmer purple:** a car close ahead is holding you under the locked speed. You'll follow it back up.
+- **Fades out:** the speed lock ended.
+
+It shows only while engaged, and hides while openpilot shows an alert.
+
 - It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
   stays, locked at it.
 - Never over **80 mph** (the most the driving model handles): let go faster and the set speed is 80.
@@ -56,6 +64,7 @@ The set speed stays where it was; only the speed lock ends. The screen shows **S
 | **speed lock** | Speed Lock | On / off (off by default) |
 | **speed lock time** | Speed Lock Time | 2, 3 (default), 4 or 5 s |
 | **speed lock rounds to 5** | Speed Lock Rounds to 5 | Let go at 63 and it holds 65 |
+| **speed lock border** | Speed Lock Border | The purple border in the normal driving view (on by default) |
 
 It needs openpilot's own longitudinal control and works best in Experimental Mode.
 
@@ -92,4 +101,7 @@ Read it over SSH, e.g. `tail -20 /data/media/0/speed_lock/locks.jsonl`.
   lifts the model's holding back
 - [openpilot/selfdrive/ui/mici/onroad/drive_narrator.py](openpilot/selfdrive/ui/mici/onroad/drive_narrator.py):
   "Speed lock 65" and "Speed lock off" on screen and in the narrator's voice
-- Tests: [openpilot/selfdrive/car/tests/test_speed_lock.py](openpilot/selfdrive/car/tests/test_speed_lock.py)
+- [openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py](openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py):
+  the purple border in the normal driving view
+- Tests: [openpilot/selfdrive/car/tests/test_speed_lock.py](openpilot/selfdrive/car/tests/test_speed_lock.py),
+  [openpilot/selfdrive/ui/tests/test_speed_lock_border.py](openpilot/selfdrive/ui/tests/test_speed_lock_border.py)

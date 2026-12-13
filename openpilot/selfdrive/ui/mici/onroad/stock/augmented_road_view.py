@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import REAR_PREVIEW_PATH, RIGHT_PREVIEW_PATH, BlindspotIndicator
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
+from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
 from openpilot.selfdrive.ui.mici.onroad.net_badge import NetBadge
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
@@ -205,6 +206,7 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._pothole_sign = PotholeSign()  # a known pothole coming up (the narrator says it; this view has no captions)
     self._temp_badge = TempBadge()  # the comma's temperature, top right
+    self._speed_lock_border = SpeedLockBorder()
     self._net_badge = NetBadge()  # Wi-Fi and the dashcam uploading, left of the temperature
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._status = StatusFade(0.1)
@@ -373,6 +375,9 @@ class AugmentedRoadView(CameraView):
     if not show_navigation:
       self._confidence_ball.set_hidden(alert_to_render is not None and not not_animating_out)
       self._confidence_ball.render(self._content_rect)
+
+    # a speed lock on: a purple edge (speed_lock_border.py), under openpilot's alerts
+    self._speed_lock_border.render(self._content_rect, hidden=alert_to_render is not None)
 
     # Draw fake rounded border
     rl.draw_rectangle_rounded_lines_ex(self._content_rect, 0.2 * 1.02, 10, 50, rl.BLACK)
