@@ -19,9 +19,9 @@ accel toward the held speed. Everything else still slows the car: a lead car (ra
 firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held speed: a
 curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
-- Speeding up stays gentle all through the hold (HOLD_A_MAX, grandpa-like), gentler still with a car close ahead (FOLLOW_A_MAX):
-  a car ahead that slowed you is followed back up to the held speed without chasing it, at the driver's own follow
-  distance.
+- The model speeding up on its own is left as it is: the same pickup as without a lock. Where the model holds back,
+  it's lifted gently toward the held speed (HOLD_A_MAX, gentler still with a car close ahead: FOLLOW_A_MAX), so a car
+  ahead that slowed you is followed back up without chasing it, at the driver's own follow distance.
 - Falling DROP_MPH below the held speed, or under MIN_MPH, with no car close ahead (within FOLLOW_GAP_S of following
   distance), is a real slowdown (a stop, a turn, an exit, traffic the radar hasn't got): the hold ends there
   (ENDED_PATH tells the screen), and it never pulls the car back up after one. Decided when the speed falls past
@@ -70,9 +70,9 @@ PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
 FOLLOW_GAP_M = 5.0
-FOLLOW_A_MAX = 0.25  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
-HOLD_A_MAX = 0.3  # m/s2: ... and with no car close ahead: back up to the held speed like a grandpa (50 to 65 mph in
-                  # ~22 s). Was 0.8, felt aggressive when a car ahead moved over. It caps everything (the model too)
+FOLLOW_A_MAX = 0.25  # m/s2: the most the lift speeds up while a car is close ahead (no chasing) ...
+HOLD_A_MAX = 0.3  # m/s2: ... and with no car close ahead. Only the lift (the model's holding back): the model's own
+                  # speeding up is never capped, so it picks up the same as without a lock
 
 LOG_PATH = Path('/data/media/0/speed_lock/locks.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
 LOG_MAX_BYTES = 2_000_000  # then it's moved to locks.jsonl.1 (one old file kept)
@@ -244,7 +244,7 @@ def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float) -> f
 
 class PlannerHold:
   """The planner's side of a hold. update() every planner cycle: the held speed (m/s) while it's on, else None.
-  close: a car is close ahead (the speeding up is capped at FOLLOW_A_MAX then, HOLD_A_MAX otherwise).
+  close: a car is close ahead (the lift speeds up at most FOLLOW_A_MAX then, HOLD_A_MAX otherwise).
   lift(): the model's accel lifted (lift()), with the numbers for the hold log kept. Each hold's numbers go in the
   hold log when it ends: how much of it was lifted, and how the model braked where it wasn't (to tune MODEL_FIRM_A)."""
   def __init__(self, reader: HoldReader | None = None, dt: float = 0.05, log=append_log,

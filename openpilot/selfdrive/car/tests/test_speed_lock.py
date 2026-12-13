@@ -312,9 +312,13 @@ def test_relaxed_all_through_the_hold():
   assert p.a_max() == gh.FOLLOW_A_MAX < gh.HOLD_A_MAX
 
 
-def test_back_up_to_the_locked_speed_like_a_grandpa():
-  # the cap bounds the planner's whole output in hold: 50 to 65 mph takes 20 s or more, even with no car ahead
-  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 20.0
+def test_back_up_to_the_locked_speed_follows_the_model():
+  p = _ph()
+  p.update(55 * MPH, False, False, 0.0)
+  a_lift = min(2.0, p.a_max())  # the planner: the cruise accel, capped for the lift only
+  v_hold = 65 * MPH
+  assert p.lift(1.0, a_lift, v_hold, v_hold) == 1.0  # the model speeding up on its own: as it is, not capped
+  assert p.lift(-0.3, a_lift, v_hold, v_hold) == gh.HOLD_A_MAX  # the model holding back: lifted, gently
   assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= 0.3
 
 
