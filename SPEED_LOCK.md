@@ -50,9 +50,15 @@ off, the videos stay green.
 - It **never goes over** the held speed: a faster car ahead is let go.
 - A car ahead that slows you keeps the speed lock. When it speeds up again you follow it back up to the held speed,
   **gently** (no chasing, at your follow distance).
-- Speeding up back to the held speed **follows the model**: when the model speeds up on its own, it's the same
-  pickup as without a lock. Only where the model holds back does the speed lock pull you up, gently (at most
-  0.3 m/s², 0.25 m/s² with a car close ahead).
+- All speeding up while locked is **gentle**, the model's own too: at most 0.3 m/s² (0.25 m/s² with a car close
+  ahead), about 22 seconds from 50 to 65 mph. It **builds up gradually** (0 to 0.3 m/s² over about 2 seconds),
+  never in one step: as smooth as the smoothest pickup of the Dec 13 drive (6:51:35, behind a car: 0 to 0.36 in
+  about 2.4 s, and the car followed it exactly).
+- Why, from the Dec 13 drive (6:38:04, 47 to 51 mph): a car ahead moved over and the old cap (0.8 m/s²) was asked
+  for at once, from a light brake to 0.8 in 0.3 s. The Accord overshot to **1.58 m/s²**, about double what was
+  asked, and the driver took over. The same at 6:51:52 on the highway (59 to 68 mph): 0.8 asked at once, 1.28
+  actual. The one city pickup with a lock on (6:34:49, 23 to 27 mph) asked for 0.61 and
+  got 0.68.
 - Everything that really slows the car still does: a car ahead (radar), the model braking firmly or planning a real
   slowdown (a curve, a turn, an exit), curve speed and stop-line assist.
 

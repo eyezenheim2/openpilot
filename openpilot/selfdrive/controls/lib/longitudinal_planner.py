@@ -130,16 +130,16 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
+    if v_hold is not None:  # in hold all speeding up stays gentle and rises gradually (a_cruise is one of the min()
+      # candidates below, so this caps the model too): speed_lock.HOLD_A_MAX, FOLLOW_A_MAX behind a close car, HOLD_JERK
+      self.a_cruise = min(self.a_cruise, self.speed_lock.a_max(prev_output_a_target))
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
     # a speed lock (selfdrive/car/speed_lock.py): keep the held speed where the model only holds back; a lead, firm braking
     # or a real slowdown in the model's plan still win
-    # The model speeding up on its own is left as it is (the same pickup as without a lock); only its holding back is
-    # lifted, gently (speed_lock.HOLD_A_MAX, FOLLOW_A_MAX behind a close car)
     if v_hold is not None:
-      a_lift = min(self.a_cruise, self.speed_lock.a_max())
-      output_a_target_e2e = self.speed_lock.lift(output_a_target_e2e, a_lift, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
+      output_a_target_e2e = self.speed_lock.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)
     output_a_target_e2e = self.stop_line_assist.update(sm, v_ego, output_a_target_e2e)
 
