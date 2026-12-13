@@ -19,7 +19,7 @@ even where the model would rather go slower.
 
 ## Using it
 
-1. Engaged, at **30 mph or more** (city streets too), press the gas to the speed you want.
+1. Engaged, at **25 mph or more** (city streets too), press the gas to the speed you want.
 2. Keep it down for **3 seconds** (or the speed lock time you picked), then let go.
 3. The set speed goes up to the speed you let go at (to the nearest mph, or 5 mph with *rounds to 5*), and the screen
    shows **Speed lock 65** while it's on. The narrator says it too.
@@ -46,7 +46,7 @@ The set speed stays where it was; only the speed lock ends. The screen shows **S
 
 - The **brake**, **disengaging**, any **cruise button**, or a set speed by voice
 - The set speed changed by anything else (speed limit assist)
-- A **real slowdown** with no car close ahead: 10 mph below the held speed, or under 30 mph (a stop, a turn, an exit,
+- A **real slowdown** with no car close ahead: 10 mph below the held speed, or under 25 mph (a stop, a turn, an exit,
   traffic the radar hasn't got). It never speeds back up after one.
 
 ## Settings
