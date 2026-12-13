@@ -69,12 +69,6 @@ sections:
     description: "A speed lock rounds the speed to the nearest 5 mph (or km/h): let go at 63 and it holds 65."
     enablement:
     - $ref: '#/macros/longitudinal'
-  - key: SpeedLockBorder
-    widget: toggle
-    title: Speed Lock Border
-    description: "A purple border round the normal driving view while a speed lock is on: dimmer while a car ahead holds you under the locked speed, fading out when the speed lock ends. Hidden under openpilot's alerts."
-    enablement:
-    - $ref: '#/macros/longitudinal'
   - key: IntelligentCruiseButtonManagement
     widget: toggle
     title: Intelligent Cruise Button Management (ICBM) (Alpha)

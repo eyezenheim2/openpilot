@@ -184,10 +184,6 @@ class DeveloperLayoutMici(NavScroller):
     self._speed_lock_round5_toggle = BigParamControl("speed lock rounds to 5", "GasHoldRound5",
                                                      description="A speed lock rounds the speed to the nearest 5 mph " +
                                                                  "(km/h): let go at 63 and it holds 65.")
-    self._speed_lock_border_toggle = BigParamControl("speed lock border", "SpeedLockBorder",
-                                                     description="A purple border round the normal driving view while " +
-                                                                 "a speed lock is on: dimmer while a car ahead holds " +
-                                                                 "you under the locked speed, fading out when it ends.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",
                                                     description="Experimental Mode: stop a few metres earlier for red lights " +
                                                                 "and stop lines, braking firmer if needed. Only adds braking.")
@@ -302,7 +298,6 @@ class DeveloperLayoutMici(NavScroller):
       self._speed_lock_toggle,
       self._speed_lock_time_toggle,
       self._speed_lock_round5_toggle,
-      self._speed_lock_border_toggle,
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._yolo_stop_toggle,
@@ -338,7 +333,6 @@ class DeveloperLayoutMici(NavScroller):
       ("UsbAudioOutput", self._usb_audio_toggle),
       ("GasHoldSetSpeed", self._speed_lock_toggle),
       ("GasHoldRound5", self._speed_lock_round5_toggle),
-      ("SpeedLockBorder", self._speed_lock_border_toggle),
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("YoloStopSign", self._yolo_stop_toggle),

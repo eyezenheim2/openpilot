@@ -326,12 +326,3 @@ def test_the_screen_hears_of_start_and_end(tmp_path):
   ended.write_text(json.dumps({'since': 2.0}))  # the planner ended it: a real slowdown
   assert w.update() == (None, [('end', 'slowdown')])
   assert w.update() == (None, [])
-
-
-def test_the_border_purple_dim_or_off():
-  held = 65 * gh.MPH_TO_KPH
-  assert gh.border_level(None, 65 * MPH, False, 0.0) == 0.0  # no lock
-  assert gh.border_level(held, 64 * MPH, False, 0.0) == 1.0  # locked, keeping your speed
-  assert gh.border_level(held, 64 * MPH, True, 200.0) == 1.0  # a car ahead, but far
-  assert gh.border_level(held, 50 * MPH, True, 30.0) == gh.BORDER_DIM  # a close car holding you under it: dimmer
-  assert gh.border_level(held, 65 * MPH, True, 30.0) == 1.0  # close, but at the locked speed: you're keeping it

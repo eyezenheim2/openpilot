@@ -32,9 +32,7 @@ planner's numbers for each hold: how long the model's holding back was lifted, a
 wasn't (firm_model_a: seconds per 0.1 m/s2), to tune MODEL_FIRM_A from real drives.
 
 The screen and the narrator (HoldWatch, drive_narrator.py): "Speed lock 65" while a lock is on, said when it starts,
-"Speed lock off" with the reason when it ends. The border (border_level, ui/mici/onroad/speed_lock_border.py, BORDER_PARAM):
-the stock driving view's edge glows purple while a lock is on, dimmer while a car ahead holds you under the locked
-speed, and fades out when it ends.
+"Speed lock off" with the reason when it ends.
 
 Kept free of openpilot imports: card runs it at 100 Hz.
 """
@@ -318,20 +316,6 @@ class PlannerHold:
     st = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.stats.items()}
     self.log({'ev': 'hold done', 'why': why, **st})
     self.current, self.stats = None, {}
-
-
-BORDER_PARAM = "SpeedLockBorder"  # a purple border round the driving view while a speed lock is on (speed_lock_border.py)
-BORDER_DIM = 0.4  # the border's brightness while a car close ahead holds you under the locked speed
-BORDER_SLOWED = 1.0  # m/s (~2 mph): this far under the locked speed behind a close car counts as held back by it
-
-
-def border_level(held_kph: float | None, v_ego: float, lead: bool, d_rel: float) -> float:
-  """The border's brightness: 0 = no lock, BORDER_DIM = locked but a car close ahead (same gap as the planner's,
-  FOLLOW_GAP_S) is holding you under the locked speed, 1 = locked and keeping your speed."""
-  if held_kph is None:
-    return 0.0
-  close = lead and d_rel <= FOLLOW_GAP_S * max(v_ego, 0.0) + FOLLOW_GAP_M
-  return BORDER_DIM if close and v_ego < held_kph / 3.6 - BORDER_SLOWED else 1.0
 
 
 class HoldWatch:
