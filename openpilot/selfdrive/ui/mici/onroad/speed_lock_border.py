@@ -2,11 +2,14 @@
   - locked, keeping your speed: purple
   - locked, a car close ahead holding you under the locked speed: dimmer purple (you'll follow it back up)
   - the lock ended: it fades out (the caption and the narrator say why)
-A soft glowing edge just inside the view's rounded corners. Only while engaged, and hidden under openpilot's alerts."""
+A soft glowing edge just inside the view's rounded corners. Only while engaged, and hidden under openpilot's alerts.
+It can never take the screen down: any error turns the border off (logged once) and the drive goes on (the Dec 13 drive:
+a wrong field name crashed the whole UI the moment a lock started, and openpilot disengaged)."""
 import time
 
 import raylib_nb as rl
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car import speed_lock
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 
@@ -29,6 +32,7 @@ class SpeedLockBorder:
     self._next_param = 0.0
     self._alpha = 0.0
     self._last = time.monotonic()
+    self._broken = False  # an error turned it off
 
   def _update(self, now: float, hidden: bool) -> float:
     if now >= self._next_param:
@@ -44,14 +48,23 @@ class SpeedLockBorder:
     if self._on and not hidden and ui_state.status != UIStatus.DISENGAGED and self._kph is not None:
       sm = ui_state.sm
       lead = sm['radarState'].leadOne
-      target = speed_lock.border_level(self._kph, sm['carState'].vEgo, bool(lead.status), lead.dRel)
+      target = speed_lock.border_level(self._kph, sm['carState'].vEgo, bool(lead.present), lead.dRel)
     dt, self._last = min(now - self._last, 0.1), now
     step = dt / (FADE_IN_S if target > self._alpha else FADE_OUT_S)
     self._alpha = min(self._alpha + step, target) if target > self._alpha else max(self._alpha - step, target)
     return self._alpha
 
   def render(self, rect: rl.Rectangle, hidden: bool = False) -> None:
-    """hidden: an alert is showing (its colors win)."""
+    """hidden: an alert is showing (its colors win). Never raises: an error turns the border off."""
+    if self._broken:
+      return
+    try:
+      self._render(rect, hidden)
+    except Exception:
+      self._broken = True
+      cloudlog.exception("speed lock border: turned off after an error")
+
+  def _render(self, rect: rl.Rectangle, hidden: bool) -> None:
     alpha = self._update(time.monotonic(), hidden)
     if alpha <= 0.01:
       return

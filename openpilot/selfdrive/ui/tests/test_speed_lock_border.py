@@ -5,10 +5,7 @@ from pathlib import Path
 import types
 from unittest.mock import MagicMock
 
-
-class _Lead:
-  def __init__(self, status=False, d_rel=0.0):
-    self.status, self.dRel = status, d_rel
+from openpilot.cereal import log
 
 
 def _border(status='engaged', on=True):
@@ -39,9 +36,14 @@ def _border(status='engaged', on=True):
   return b, state, mod
 
 
-def _set(state, mph, lead=None):
-  lead = lead or _Lead()
-  state.sm = {'carState': types.SimpleNamespace(vEgo=mph / 2.23694), 'radarState': types.SimpleNamespace(leadOne=lead)}
+def _set(state, mph, lead_d=None):
+  """carState and radarState as the comma sends them (the real message format: a wrong field name fails here too)."""
+  cs = log.Event.new_message().init('carState')
+  cs.vEgo = mph / 2.23694
+  rs = log.Event.new_message().init('radarState')
+  if lead_d is not None:
+    rs.leadOne.present, rs.leadOne.dRel = True, lead_d
+  state.sm = {'carState': cs, 'radarState': rs}
 
 
 def _run(b, kph, seconds, t0, hidden=False):
@@ -59,7 +61,7 @@ def test_fades_in_dims_and_fades_out():
   b._last = 0.0
   t, a = _run(b, 104.6, mod.FADE_IN_S + 0.1, 0.0)
   assert a == 1.0  # locked: purple, faded in
-  _set(state, 50, _Lead(True, 30.0))
+  _set(state, 50, 30.0)
   t, a = _run(b, 104.6, 1.0, t)
   assert abs(a - 0.4) < 1e-6  # a close car holding you under the locked speed: dimmer
   _set(state, 65)
@@ -75,3 +77,20 @@ def test_hidden_under_alerts_disengaged_or_switched_off():
     _set(state, 65)
     b._last = 0.0
     assert _run(b, 104.6, 1.0, 0.0, hidden)[1] == 0.0
+
+
+def test_draws_and_an_error_never_reaches_the_screen():
+  b, state, mod = _border()
+  _set(state, 65)
+  b._last = 0.0
+  b._watch.update = lambda: (104.6, [])
+  rect = mod.rl.Rectangle(144, 0, 928, 480)
+  for _ in range(30):
+    b.render(rect)
+  assert mod.rl.draw_rectangle_rounded_lines_ex.call_count > 0 and not b._broken
+  state.sm = {}  # anything going wrong inside (here: no messages at all)
+  b.render(rect)  # doesn't raise ...
+  assert b._broken
+  calls = mod.rl.draw_rectangle_rounded_lines_ex.call_count
+  b.render(rect)
+  assert mod.rl.draw_rectangle_rounded_lines_ex.call_count == calls  # ... and the border stays off
