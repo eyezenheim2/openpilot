@@ -497,6 +497,9 @@ class DriveNarrator(Widget):
     self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
     self._camper_said: str | None = None  # id of the last passenger-side car warning handled (passengerd)
     self._hold_watch = speed_lock.HoldWatch()  # the speed lock (selfdrive/car/speed_lock.py)
+    self._lock_level = 0.0  # the speed lock border's level, logged with the caption for the dashcam videos
+    self._lock_setting, self._lock_setting_at = True, -1e9
+    self._lock_warned = False
     self._hold_shown: int | None = None  # the held speed, display units, while a hold is on
     self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
@@ -789,13 +792,35 @@ class DriveNarrator(Widget):
     self._time_caption, self._time_caption_until = CAR_ON_RIGHT_CAPTION, now + CAR_ON_RIGHT_CAPTION_S
     cloudlog.info(f"narrator: {w['kind']} camping on the right")
 
+  def _speed_lock_level(self, now: float, kph: float | None) -> float:
+    """The speed lock border's level (speed_lock.border_level), for the drive's log: the dashcam videos draw it
+    (qcam_overlay.py). 0 with the "speed lock border" setting off (read every 2 s)."""
+    if now - self._lock_setting_at > 2.0:
+      self._lock_setting_at = now
+      try:
+        self._lock_setting = Params().get_bool(speed_lock.BORDER_PARAM)
+      except Exception:
+        self._lock_setting = True
+    if kph is None or not self._lock_setting:
+      return 0.0
+    sm = ui_state.sm
+    lead = sm['radarState'].leadOne
+    return speed_lock.border_level(kph, sm['carState'].vEgo, bool(lead.present), lead.dRel)
+
   def _update_speed_lock(self, now: float) -> None:
     """The speed lock: "Speed lock 65." when one starts (with "Speed lock 65 · Locked in" up while it's on and nothing else
     is), "Speed lock off." and "Speed lock off · <why>" when it ends. A chime until make_clips.py has made the words."""
     if not ui_state.started:
-      self._hold_shown = None
+      self._hold_shown, self._lock_level = None, 0.0
       return
     kph, events = self._hold_watch.update()
+    try:
+      self._lock_level = self._speed_lock_level(now, kph)
+    except Exception:  # only the dashcam videos' border: never in the way of the narrator
+      self._lock_level = 0.0
+      if not self._lock_warned:
+        self._lock_warned = True
+        cloudlog.exception("narrator: speed lock border not logged")
     self._hold_shown = None if kph is None else round(kph if ui_state.is_metric else kph / 1.609344)
     have = lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()  # noqa: E731
     for kind, value in events:
@@ -1079,14 +1104,15 @@ class DriveNarrator(Widget):
     self._draw(rect, *self._shown, self._alpha)
 
   def _log_caption(self, now: float, shown: tuple | None, stop_sign: bool) -> None:
-    """The caption on screen (and whether the car sees a stop sign) into the drive's log, so the dashcam's qcamera
+    """The caption on screen (whether the car sees a stop sign, the speed lock border's level) into the drive's log, so the dashcam's qcamera
     videos show the same box (qcam_overlay.py). On every change, and once a second so each minute's log has it."""
-    state = (shown, stop_sign)
+    state = (shown, stop_sign, self._lock_level)
     if state == self._logged and now - self._logged_at < 1.0:
       return
     try:
       title, sub, accent = shown if shown else ('', '', (0, 0, 0))
-      self._publish({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign}, raise_=True)
+      self._publish({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign,
+                     'lock': self._lock_level}, raise_=True)
       self._logged, self._logged_at = state, now
     except Exception as e:  # never in the way of driving
       if now - getattr(self, '_log_warned', -1e9) > 60.0:  # once a minute, not every frame

@@ -33,6 +33,7 @@ BORDER_RGB = (172, 182, 184)
 # the border's colour by openpilot's state, like the driving screen: green engaged, white-grey while the driver
 # overrides (gas or steering), openpilot's dark blue disengaged
 BORDER_COLORS = {'engaged': (23, 134, 68), 'override': (215, 218, 220), 'off': (23, 51, 73)}
+SPEED_LOCK_RGB = (170, 80, 255)  # the speed lock border's purple (ui/mici/onroad/speed_lock_border.py)
 OVERRIDE_HOLD_NS = int(0.3e9)  # override shown this long after it ends, so a flapping override shows steady (status.py)
 DEVICES = {'mici': 'mici (comma 4)', 'tizi': 'tizi (comma 3X)', 'tici': 'tici (comma 3)'}
 MS_TO_MPH = 2.23694
@@ -86,6 +87,7 @@ class Sample:
   confidence: float | None = None  # 0..1, the driving screen's confidence ball (modelDataV2SP.modelConfidence)
   caption: tuple = ()  # the narrator's caption on screen: (title, sub, accent rgb), empty when none (customReservedRawData0)
   stop_sign: bool = False  # the car's sign recognition sees a stop sign (via the narrator's log)
+  lock: float = 0.0  # the speed lock border: 0 none, 0.4 locked but a car ahead holds you under it, 1 locked (narrator's log)
   dm_seen: bool = False  # driver monitoring (driverMonitoringState)
   dm_active: bool = False  # watching the face (not only the hands on the wheel)
   dm_face: bool = False
@@ -170,6 +172,7 @@ def read_track(msgs, name: str = '') -> Track:
         else:
           cur.caption = (c['title'], c.get('sub', ''), tuple(c.get('accent', WHITE))) if c.get('title') else ()
           cur.stop_sign = bool(c.get('stop_sign'))
+          cur.lock = min(max(float(c.get('lock', 0.0)), 0.0), 1.0)
       except (ValueError, KeyError, TypeError):
         pass
     elif w == 'driverMonitoringState':
@@ -778,6 +781,15 @@ def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB, b: int | None = None, r
   return ys, xs, a[ys, xs, :3]
 
 
+def frame_rgb(s: Sample) -> tuple:
+  """The frame's colour: by openpilot's state (BORDER_COLORS), purple while a speed lock is on and openpilot engaged, like
+  the driving screen's border; mostly green again (lock 0.4) while a car close ahead holds you under the locked speed."""
+  rgb = BORDER_COLORS.get(s.status, BORDER_RGB)
+  if s.status == 'engaged' and s.lock > 0.0:
+    rgb = tuple(int(round(g + (p - g) * s.lock)) for g, p in zip(rgb, SPEED_LOCK_RGB, strict=True))
+  return rgb
+
+
 def _key(s: Sample) -> tuple:
   return tuple(round(v, 1) if isinstance(v, float) else v for k, v in vars(s).items() if k != 'wall')
 
@@ -892,7 +904,7 @@ class Layout:
         cd = cd.resize((self.vw, self.cards_h), Image.LANCZOS)
       c[self.cy:self.cy + self.cards_h, p:p + self.vw] = np.asarray(cd)
     c[p:p + self.vh, p:p + self.vw] = img[:self.vh]
-    fy, fx, fc = video_frame(self.vw, self.vh, BORDER_COLORS.get(s.status, BORDER_RGB), self.fb, self.fr)
+    fy, fx, fc = video_frame(self.vw, self.vh, frame_rgb(s), self.fb, self.fr)
     c[p + fy, p + fx] = fc
     for y0, y1, x0, x1, rgb_a, al in cache['regions']:
       view = c[p + y0:p + y1, p + x0:p + x1]

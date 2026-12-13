@@ -34,6 +34,11 @@ In the normal driving view the screen's edge glows **purple** while a speed lock
 
 It shows only while engaged, and hides while openpilot shows an alert.
 
+The dashcam videos show it too: the video's frame turns purple instead of green, both in comma connect's qcamera video
+and in the Drive video that goes to Google Drive. The narrator writes the border's state into the drive's log once a
+second, and the videos read it from there. Drives recorded before this update have no purple frame. With the setting
+off, the videos stay green.
+
 - It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
   stays, locked at it.
 - Never over **80 mph** (the most the driving model handles): let go faster and the set speed is 80.
@@ -103,5 +108,7 @@ Read it over SSH, e.g. `tail -20 /data/media/0/speed_lock/locks.jsonl`.
   "Speed lock 65" and "Speed lock off" on screen and in the narrator's voice
 - [openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py](openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py):
   the purple border in the normal driving view
+- [openpilot/selfdrive/dashcam/qcam_overlay.py](openpilot/selfdrive/dashcam/qcam_overlay.py): the purple frame
+  in the dashcam videos
 - Tests: [openpilot/selfdrive/car/tests/test_speed_lock.py](openpilot/selfdrive/car/tests/test_speed_lock.py),
   [openpilot/selfdrive/ui/tests/test_speed_lock_border.py](openpilot/selfdrive/ui/tests/test_speed_lock_border.py)

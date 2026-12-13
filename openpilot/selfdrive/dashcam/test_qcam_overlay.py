@@ -312,3 +312,31 @@ def test_a_minute_starts_with_its_slower_values_not_dashes():
   assert [(s.stiffness, s.steer_ratio, s.confidence) for s in tr.samples] == [
     (0.997, 16.6, 0.3), (0.997, 16.6, 0.3), (0.997, 16.6, 0.3), (1.001, 16.5, 0.3)]  # no "--" at the start
   assert q.read_track([_msg('carState', 1, **state)], 'r--2').samples[0].stiffness is None  # none in the minute: "--"
+
+
+def test_a_speed_lock_turns_the_frame_purple_in_both_videos():
+  import json
+  ns = types.SimpleNamespace
+  state = {'vEgo': 30.0, 'steeringAngleDeg': 0.0, 'aEgo': 0.0, 'vCruise': 0.0, 'cruiseState': ns(speed=0.0), 'steeringPressed': False,
+           'gasPressed': False, 'brakePressed': False}
+  logs = []
+  for t, lock in ((5, 1.0), (150, 0.4), (250, 0.0)):
+    m = _msg('customReservedRawData0', t, x=0)
+    m.customReservedRawData0 = json.dumps({'v': 1, 'title': '', 'sub': '', 'accent': [0, 0, 0], 'stop_sign': False, 'lock': lock}).encode()
+    logs.append(m)
+  old = _msg('customReservedRawData0', 350, x=0)  # a log from before the speed lock was logged: no lock
+  old.customReservedRawData0 = json.dumps({'v': 1, 'title': '', 'sub': '', 'accent': [0, 0, 0], 'stop_sign': False}).encode()
+  tr = q.read_track([logs[0], _msg('carState', 100, **state), logs[1], _msg('carState', 200, **state), logs[2],
+                     _msg('carState', 300, **state), old, _msg('carState', 400, **state)], 'seg--1')
+  assert [tr.at(t).lock for t in (100, 200, 300, 400)] == [1.0, 0.4, 0.0, 0.0]
+  green = q.BORDER_COLORS['engaged']
+  assert q.frame_rgb(q.Sample(status='engaged', lock=1.0)) == q.SPEED_LOCK_RGB
+  dim = q.frame_rgb(q.Sample(status='engaged', lock=0.4))
+  assert dim not in (green, q.SPEED_LOCK_RGB) and dim[2] > green[2]  # part way: a car ahead holds you under it
+  assert q.frame_rgb(q.Sample(status='engaged', lock=0.0)) == green
+  for st in ('override', 'off'):  # purple only while engaged, like the screen
+    assert q.frame_rgb(q.Sample(status=st, lock=1.0)) == q.BORDER_COLORS[st]
+  s = q.Sample(v_ego=30.0, status='engaged', lock=1.0)
+  for lay in (q.Layout(q.QCAM_SIZE), q.Layout(q.QCAM_SIZE, q.CONNECT_SCALE)):  # the Drive video and comma connect's
+    img = lay.frame(np.full((lay.full_h, lay.vw, 3), 90, np.uint8), s, 'r--1', {'steer': 'TORQUE'})
+    assert img[lay.pad, lay.pad + lay.vw // 2].tolist() == list(q.SPEED_LOCK_RGB)
