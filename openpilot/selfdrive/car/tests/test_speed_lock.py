@@ -158,6 +158,30 @@ def test_a_planned_full_stop_is_never_lifted():
   assert p.lift(-0.4, 0.3, v_hold - 2.0, v_hold, True) == -0.4
 
 
+def test_the_model_slows_for_a_car_the_moment_its_seen():
+  """Dec 14 9:29:26: at 70 mph the camera saw a ~50 mph car 117 m ahead (judged at 65-70 mph). DTRv6 eased off -0.14
+  to -0.53 and the hold lifted it to ~0 until the driver braked hard 35-46 m behind it."""
+  log = []
+  p = _ph(70, log=log.append)
+  v = 70 * MPH
+  assert p.update(v, False, False, 0.0) == 70 * MPH
+  assert p.lift(-0.3, 0.0, v, v) == 0.0  # no car seen: the mild holding back is lifted, as before
+  assert p.update(v, False, True, 117.0) == 70 * MPH  # a car far ahead (not close): the hold stays on ...
+  assert not p.close and p.lead_seen
+  assert p.lift(-0.14, 0.0, v, v) == -0.14  # ... and the model's easing off goes through
+  assert p.lift(-0.53, 0.0, v, v) == -0.53
+  for mph in range(70, 49, -1):  # it slows to the car's 50 mph: not a "real slowdown", the hold stays on
+    assert p.update(mph * MPH, False, True, 60.0) == 70 * MPH
+  # the car moves over: still the model's own for LEAD_KEEP_S (no flicker), then lifted again
+  for _ in range(int(gh.LEAD_KEEP_S / p.dt)):
+    p.update(50 * MPH, False, False, 0.0)
+    assert p.lift(-0.2, 0.3, 50 * MPH, 70 * MPH) == -0.2
+  p.update(50 * MPH, False, False, 0.0)
+  p.update(50 * MPH, False, False, 0.0)
+  assert not p.lead_seen and p.lift(-0.2, 0.3, 69 * MPH, 70 * MPH) == pytest.approx(0.3)
+  assert p.stats['lead_s'] > 0  # the hold log says how long the model slowed for a car on its own
+
+
 def test_a_drive_the_model_would_take_at_60_stays_at_65():
   """The model wants 60 mph (traffic at 65); planner: min(model, cruise toward the set speed). Without a hold the car
   drops to 60; with one it stays at 65. Then the model plans a real slowdown: the car slows with it."""
