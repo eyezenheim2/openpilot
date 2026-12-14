@@ -15,14 +15,16 @@ started and why the last one ended; the planner (HoldReader) only believes a fre
 
 The planner's side (PlannerHold, lift): in Experimental Mode the driving model is one of the limits on the speed, and
 it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the cruise
-accel toward the held speed. Everything else still slows the car: a lead car (radar, the MPC), the model braking
+accel toward the held speed, but never while a car ahead is seen (LEAD_KEEP_S; radar or camera, any distance: the
+model slows for it as it likes, the hold stays on and picks back up once it's gone). Everything else still slows the
+car: a lead car (radar, the MPC), the model braking
 firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held speed: a
 curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
 - Speeding up stays gentle all through the hold, the model's own too (HOLD_A_MAX, gentler still with a car close
   ahead: FOLLOW_A_MAX), and it rises to that gradually (HOLD_JERK), not in one step: a car ahead that slowed you is
   followed back up to the held speed without chasing it, at the driver's own follow distance.
-- Falling DROP_MPH below the held speed, or under MIN_MPH, with no car close ahead (within FOLLOW_GAP_S of following
+- Falling DROP_MPH below the held speed, or under MIN_MPH, with no car seen ahead and none close (within FOLLOW_GAP_S of following
   distance), is a real slowdown (a stop, a turn, an exit, traffic the radar hasn't got): the hold ends there
   (ENDED_PATH tells the screen), and it never pulls the car back up after one. Decided when the speed falls past
   that line; under it, the hold stays as it was until the speed is back over it.
@@ -84,6 +86,10 @@ STOP_V = 0.3  # m/s: a planned speed under this is a planned full stop
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
 FOLLOW_GAP_M = 5.0
+LEAD_KEEP_S = 2.0  # s: a car ahead seen (radar or camera, any distance) this recently: the model's slowing isn't lifted.
+                   # Dec 14 9:29:26: at 70 mph the camera saw a ~50 mph car 117 m ahead, but judged it at 65-70 mph;
+                   # DTRv6 eased off (-0.14 to -0.53) from 9:29:34 and the hold lifted that to ~0 until the driver
+                   # braked hard at 9:29:40, 35-46 m behind it. Now the model slows for a car the moment it's seen
 FOLLOW_A_MAX = 0.3  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
 HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
@@ -300,6 +306,7 @@ class PlannerHold:
     self.pending: dict | None = None  # a hold a slowdown ended that may come back (resume)
     self.resumed = False  # back on, still under the slowdown line
     self.close = False
+    self.lead_age = 1e9  # s since a car ahead (radar or camera) was last seen (lead_seen)
     self.ended: float | None = None  # the hold (its start) a real slowdown ended
     self.below = False  # under the slowdown line, kept through it (a car ahead made it)
     self.current: float | None = None  # the hold (its start) the numbers are for
@@ -374,6 +381,7 @@ class PlannerHold:
              plan_stops: bool = False, speed_limit: float | None = None) -> float | None:
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
     self.close = bool(lead_present) and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
+    self.lead_age = 0.0 if lead_present else self.lead_age + self.dt
     h = self.reader.hold()
     if h is None:
       self.below = self.resumed = False
@@ -404,7 +412,7 @@ class PlannerHold:
       else:
         line = RESUME_AGAIN_MPH
     below = mph < line
-    if below and not self.below and not gas and not self.close:
+    if below and not self.below and not gas and not self.close and not self.lead_seen:
       self.ended, self.below, self.resumed = since, False, False  # a real slowdown: an exit, a curve, a stop, traffic
       self._finish(f'real slowdown, no car close ahead ({mph:.0f} mph)')
       self._note_ended(since, 'slowdown')
@@ -413,6 +421,11 @@ class PlannerHold:
       return None
     self.below = below and (self.below or not gas)  # crossed with a car close ahead (or the gas down): kept
     return v_hold
+
+  @property
+  def lead_seen(self) -> bool:
+    """A car ahead (radar or camera) now or in the last LEAD_KEEP_S: the model's braking is its own (lift())."""
+    return self.lead_age <= LEAD_KEEP_S
 
   def a_max(self, a_prev: float | None = None) -> float:
     """The most speeding up in hold: FOLLOW_A_MAX behind a close car, else HOLD_A_MAX. With a_prev (the planner's
@@ -423,10 +436,12 @@ class PlannerHold:
     return min(cap, max(a_prev, 0.0) + HOLD_JERK * self.dt)
 
   def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
-    out = lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops)
+    out = a_model if self.lead_seen else lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
-      if plan_stops:
+      if self.lead_seen:
+        st['lead_s'] = round(st.get('lead_s', 0.0) + self.dt, 2)  # a car ahead: the model slowed for it as it liked
+      elif plan_stops:
         st['stop_s'] = round(st.get('stop_s', 0.0) + self.dt, 2)  # slowing for a planned stop (a red light)
       elif out > a_model + 0.5 * (a_cruise - a_model):
         st['lifted_s'] += self.dt
