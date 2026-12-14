@@ -1,5 +1,6 @@
-"""Red lights: with a steady stop point, stop-line assist ends ~5 m short of the model's stop (never past it). On the road
-the model's point moves ahead as the car nears it, so real stops end closer (Fairy Tale, Dec 8-13: ~1.9 m)."""
+"""Red lights: stop-line assist ends ~1 m short of the model's own stop point, and never brakes harder than a comfortable
+stop for a light (Dec 14 2026: it aimed ~5 m short, a car length behind the line, braking up to 2.5 m/s2 more than
+Chronos to get there)."""
 import types
 
 import numpy as np
@@ -19,11 +20,11 @@ class _SM:
     return self.d[k]
 
 
-def _stop_short(monkeypatch, v0=13.4):
+def _stop_short(monkeypatch, v0=13.4, model_decel=0.7, peaks=None):
   """A red light far enough ahead for the model to stop on it gently (0.7 m/s2); it plans its stop there and brakes
   just enough to stop on it. The car follows the planner with a 0.3 s lag. Returns how far short of the model's stop
   point the car stopped (m)."""
-  light_at = v0 * v0 / (2.0 * 0.7)
+  light_at = v0 * v0 / (2.0 * model_decel)
   monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k == 'StopLineAssist', get=lambda k, **kw: None))
   assist = sla.StopLineAssist(DT)
   x, v, a_car = 0.0, v0, 0.0
@@ -38,6 +39,8 @@ def _stop_short(monkeypatch, v0=13.4):
               'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
               sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: b'', 'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: 0}})
     out = assist.update(sm, v, a_model)
+    if peaks is not None:
+      peaks.append((a_model, out))
     a_car += (out - a_car) * DT / 0.3
     v = max(0.0, v + a_car * DT)
     x += v * DT
@@ -47,10 +50,19 @@ def _stop_short(monkeypatch, v0=13.4):
   return light_at - x
 
 
-def test_stops_about_five_metres_short_of_a_steady_stop_point(monkeypatch):
+def test_stops_about_a_metre_short_of_the_models_stop_point(monkeypatch):
   for v0 in (8.9, 13.4, 17.9):  # 20, 30, 40 mph
     short = _stop_short(monkeypatch, v0=v0)
-    assert 4.0 < short < 6.0, (v0, short)  # well before the model's point: it can be past the line at night
+    assert 0.3 < short < 2.0, (v0, short)  # just short of the model's point, never past it
+
+
+def test_never_brakes_harder_than_a_comfortable_stop_for_a_light(monkeypatch):
+  """A model that leaves its stop late (stops at 2.4 m/s2 by itself): the assist adds braking only up to
+  LIGHT_COMFORT_DECEL; anything firmer is the model's own."""
+  for v0, decel in ((13.4, 0.7), (13.4, 1.2), (17.9, 2.4)):
+    peaks = []
+    _stop_short(monkeypatch, v0=v0, model_decel=decel, peaks=peaks)
+    assert all(out >= min(a_model, -sla.LIGHT_COMFORT_DECEL) - 1e-6 for a_model, out in peaks), (v0, decel)
 
 
 def test_the_models_braking_for_a_light_is_never_eased(monkeypatch):
