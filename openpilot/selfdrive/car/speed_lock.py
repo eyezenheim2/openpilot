@@ -136,7 +136,9 @@ PICKUP_JERK = 1.0  # m/s3: back on after a light, the speeding up rises to the d
 PICKUP_DONE_MPH = 1.0  # ... until this close to the locked speed (then the usual gentle hold)
 PICKUP_LEAD_S, PICKUP_LEAD_M = 4.0, 15.0  # picking up, a car ahead within this (time gap + m) has the model slow for it;
 # one further up the road doesn't stop the driver's pickup (the car-following logic still handles it)
-SPEED_LIMIT_MARGIN = 0.5  # m/s: a held speed more than this over the map's speed limit doesn't come back
+SPEED_LIMIT_MARGIN = LIMIT_MARGIN  # a held speed more than this (10 mph) over the map's speed limit doesn't come back.
+# Was 0.5 m/s: Dec 14 2026 every comeback after a light was refused (30 held in a 25, 50 in a 45), so Chronos's own
+# pull-away eased off at 22-25 mph (sitting at 24.6 with the set speed 30) and the driver had cars behind about to honk
 PEOPLE_CLEAR_S = 5.0  # s with no person or bike seen before it comes back
 PEOPLE_RECENT_S = 1.0  # s a sighting counts for (stopsignd sends ~2 a second)
 PEOPLE_SERVICE = 'customReservedRawData2'  # stopsignd (selfdrive/dashcam/stopsignd.py)
