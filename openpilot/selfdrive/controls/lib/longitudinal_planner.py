@@ -10,6 +10,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.stop_line_assist import StopLineAssist
+from openpilot.selfdrive.controls.lib.launch_assist import LaunchAssist
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.car import speed_lock
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -45,6 +46,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.stop_line_assist = StopLineAssist(dt)
+    self.launch_assist = LaunchAssist(dt)
     self.curve_speed = CurveSpeed(dt)
     # the gas held 3 s to set the speed: the model's mild holding back is lifted, a car ahead that slowed us is
     # followed back up to the held speed (gently), never past it
@@ -84,6 +86,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self.launch_assist.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -138,8 +141,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
     if v_hold is not None:  # in hold all speeding up stays gentle and rises gradually (a_cruise is one of the min()
       # candidates below, so this caps the model too): speed_lock.HOLD_A_MAX, FOLLOW_A_MAX behind a close car, HOLD_JERK;
-      # twice that (PICKUP_A_MAX, PICKUP_JERK) picking back up after a red light
-      self.a_cruise = min(self.a_cruise, self.speed_lock.a_max(prev_output_a_target))
+      # Chronos's push (pickup_a, PICKUP_JERK) picking back up after a red light
+      self.a_cruise = min(self.a_cruise, self.speed_lock.a_max(prev_output_a_target, v_ego))
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, curve_offset)
@@ -148,6 +151,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     if v_hold is not None:
       output_a_target_e2e = self.speed_lock.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold,
                                                  self._plan_stops(sm['modelV2']))
+    # pulling away from a stop at Chronos's pace where the model is already going (never starts the car, never brakes)
+    output_a_target_e2e = self.launch_assist.update(sm, v_ego, output_a_target_e2e, prev_output_a_target)
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)
     output_a_target_e2e = self.stop_line_assist.update(sm, v_ego, output_a_target_e2e)
 
