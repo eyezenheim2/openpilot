@@ -96,6 +96,7 @@ _services: dict[str, tuple] = {
   "liveMapDataSP": (True, 1., 1),
   "modelDataV2SP": (True, 20., 10, QueueSize.BIG),
   "gpsLocationSP": (True, 20., 20),
+  "blackBox": (True, 0., 1),  # selfdrive/blackbox: one clip a message, every one in the qlog (comma connect)
 
   # debug
   "uiDebug": (True, 0., 1),

@@ -43,7 +43,7 @@ VOCABULARY = sorted({
   "reset", "calibration", "calibrate", "recalibrate", "restore", "send", "upload", "google", "drive", "all",
   "good", "night", "weather", "today", "forecast", "chestnut", "four", "device", "sd", "free", "pan", "center",
   "straight", "ahead", "speaker", "doing", "how's", "hows", "sentry",
-  "live", "stream", "streaming", "youtube", "grid", "selfie", "forward", "view",
+  "live", "stream", "streaming", "youtube", "grid", "selfie", "forward", "view", "mark", "that",
 } | ON | OFF | MIC | GREET | TEMPERATURE | STORAGE | VOLUME | SPEED | MIC_LEVEL | MORE | LESS | set(NUMBER_WORDS)
   | set(TIMER_UNITS))
 
@@ -118,6 +118,10 @@ def parse(tokens: list[str]) -> Command | None:
   # greetings: "good morning", "good evening", "hello"
   if w & GREET or ("good" in w and "night" in w):
     return Command("greet")
+
+  # the black box: "mark that", "mark it", "mark" (selfdrive/blackbox)
+  if "mark" in w:
+    return Command("mark")
 
   # the weather: "weather today", "what's the weather", "forecast"
   if w & {"weather", "forecast"}:

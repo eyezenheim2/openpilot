@@ -4,6 +4,8 @@
            cell type ("LTE", "5G") on cellular, a grey crossed-out Wi-Fi with no connection.
   upload   a green arrow going up, pulsing, while a dashcam video goes up to Google Drive (dashcam.py writes
            /dev/shm/dashcam_uploading.json for as long as rclone runs).
+  black box  the black box recorder (selfdrive/blackbox, /dev/shm/blackbox.json): a grey box while it watches, white
+           with a red dot while it saves a clip, amber for a few seconds after "Hey comma, mark that".
 
 The file is read at most twice a second, and only count while the process that wrote them is alive (a crash
 never leaves an icon up)."""
@@ -21,6 +23,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
 UPLOADING_PATH = '/dev/shm/dashcam_uploading.json'
+BLACKBOX_PATH = '/dev/shm/blackbox.json'
 CHECK_S = 0.5
 MARGIN = 18
 GAP = 14
@@ -28,6 +31,7 @@ ICON = 26  # the icons' height, like the temperature's text
 SHADOW = rl.Color(0, 0, 0, 150)
 WHITE, GREY = rl.Color(240, 240, 240, 230), rl.Color(150, 150, 150, 200)
 GREEN, RED = rl.Color(60, 220, 110, 255), rl.Color(255, 70, 60, 255)
+AMBER = rl.Color(239, 159, 39, 255)
 NT = log.DeviceState.NetworkType
 CELL = {NT.cell2G: '2G', NT.cell3G: '3G', NT.cell4G: 'LTE', NT.cell5G: '5G', NT.ethernet: 'ETH'}
 STRENGTH_ARCS = {0: 3, 1: 1, 2: 2, 3: 3, 4: 3}  # networkStrength unknown, poor, moderate, good, great
@@ -44,6 +48,20 @@ def alive(path: str) -> bool:
     return True  # someone else's process, but alive
   except (OSError, ValueError, KeyError, TypeError):
     return False
+
+
+def blackbox_state(path: str = BLACKBOX_PATH, now: float | None = None) -> str | None:
+  """'idle', 'saving' or 'marked' while the black box runs; None when it doesn't."""
+  if not alive(path):
+    return None
+  try:
+    with open(path) as f:
+      d = json.load(f)
+  except (OSError, ValueError):
+    return None
+  if (time.time() if now is None else now) < float(d.get('marked_until') or 0):
+    return 'marked'
+  return 'saving' if d.get('saving') else 'idle'
 
 
 def network(sm) -> tuple[str, int]:
@@ -65,6 +83,7 @@ class NetBadge(Widget):
     self.right: float | None = None  # where the temperature starts (None: the screen's right edge)
     self._next_check = 0.0
     self.uploading = False
+    self.blackbox: str | None = None
 
   def _check(self) -> None:
     now = time.monotonic()
@@ -72,6 +91,7 @@ class NetBadge(Widget):
       return
     self._next_check = now + CHECK_S
     self.uploading = alive(UPLOADING_PATH)
+    self.blackbox = blackbox_state()
 
   def _render(self, content: rl.Rectangle) -> None:
     self._check()
@@ -81,6 +101,8 @@ class NetBadge(Widget):
     x = self._draw_network(x - GAP, y, kind, arcs)
     if self.uploading:
       x = self._draw_upload(x - GAP, y)
+    if self.blackbox is not None:
+      x = self._draw_blackbox(x - GAP, y, self.blackbox)
 
   # each draws with its right edge at x and returns its left edge
 
@@ -121,4 +143,21 @@ class NetBadge(Widget):
     rl.draw_rectangle_rec(rl.Rectangle(x - w, y + ICON - 5, w, 3), color)
     rl.draw_rectangle_rec(rl.Rectangle(x - w, y + ICON - 10, 3, 6), color)
     rl.draw_rectangle_rec(rl.Rectangle(x - 3, y + ICON - 10, 3, 6), color)
+    return x - w
+
+  @staticmethod
+  def _draw_blackbox(x: float, y: float, state: str) -> float:
+    """A small box with a lid line (rectangles only); a red dot on its corner while it saves a clip."""
+    w, h, t = ICON - 2, ICON - 6, 3
+    color = {'idle': GREY, 'saving': WHITE, 'marked': AMBER}[state]
+    left, top = x - w, y + 4
+    for c, o in ((SHADOW, 1), (color, 0)):
+      rl.draw_rectangle_rec(rl.Rectangle(left + o, top + o, w, t), c)  # top
+      rl.draw_rectangle_rec(rl.Rectangle(left + o, top + h - t + o, w, t), c)  # bottom
+      rl.draw_rectangle_rec(rl.Rectangle(left + o, top + o, t, h), c)  # left
+      rl.draw_rectangle_rec(rl.Rectangle(x - t + o, top + o, t, h), c)  # right
+      rl.draw_rectangle_rec(rl.Rectangle(left + o, top + 6 + o, w, 2), c)  # the lid
+    if state == 'saving':
+      rl.draw_circle(int(x - 1), int(top), 5, SHADOW)
+      rl.draw_circle(int(x - 1), int(top), 4, RED)
     return x - w
