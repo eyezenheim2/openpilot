@@ -14,8 +14,8 @@ Two triggers, both only with no lead car at or before the stop:
     otherwise pull the car along. Once stopped, the car stays stopped until the driver presses the gas (or
     disengages): it never drives on from a stop sign by itself. The braking tapers off over the last
     ~7 mph (TAIL_V) so the stop settles gently instead of ending with a dip-and-rebound.
-Full stops (lights) use the same tapered profile, aiming STOP_MARGIN short of the model's stop only up to a comfortable
-decel (see LIGHT_COMFORT_DECEL) and never letting the car reach the model's own stop point.
+Full stops (lights) use the same tapered profile, aiming LIGHT_GAP short of the model's own stop point, and the assist
+never brakes harder than LIGHT_COMFORT_DECEL for a light (the model's own braking still counts: min(model, assist)).
 
 Every model stops its own way. (A "match the reference" mode, which made other models copy Fairy Tale's coast and
 braking, was removed Dec 14 2026: it eased DTRv6's braking at lights from -1.1 to -0.1 m/s2, so the car coasted
@@ -31,21 +31,18 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
 STOP_V = 0.3  # m/s: model speed treated as a planned full stop
-STOP_FRACTION = 0.90  # aim for 90% of the model's stopping distance ...
-STOP_MARGIN = 4.5  # ... minus this many metres: converges ~5 m short of the model's stop. Drive video (night, faint
-                   # line) showed the model's stop point 3-5 m too far: the car stopped on the crosswalk.
-                   # On the road the model's stop point keeps moving ahead as the car nears it, so the real gap is
-                   # less: the stop recorder's Fairy Tale light stops (Dec 8-13) ended ~1.9 m short of the model's
-                   # point (3-10 m out). Kept as is.
+# Lights: aim LIGHT_GAP short of the model's own stop point. Dec 14 2026: the driver found light stops ending a car
+# length short of the line and braking hard. Before (90% of the model's stopping distance - 4.5 m, set for an older model
+# that stopped on the crosswalk at night) the car ended ~3.6 m short of Chronos's point, the assist adding up to
+# 1.8-2.5 m/s2 on top of Chronos's own braking. Chronos with the assist before the speed lock (stop recorder, Dec 10-12,
+# 17 light stops, when the assist followed a reference stop) ended ~0.8 m short of its point, the assist adding ~0.6.
+LIGHT_GAP = 1.0  # m
 MIN_TARGET_DIST = 0.3  # m
 MIN_SPEED = 1.0  # m/s: below this the normal stopping logic finishes a full-stop plan
 ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required decel is at least this firm
 # Lights: the model's stop point often keeps moving ahead as we approach (drive log: still 8 m out at 9 mph, 4 m at
-# 7 mph), so aiming a fixed STOP_MARGIN short of it chased a receding target and braked up to -2.2 m/s2 near the line.
-# The margin is now only pursued up to LIGHT_COMFORT_DECEL; beyond that we only brake as hard as needed to stop
-# LIGHT_HARD_GAP before the model's own stop point (the model would stop there anyway).
-LIGHT_COMFORT_DECEL = 1.6  # m/s2
-LIGHT_HARD_GAP = 1.0  # m
+# 7 mph), so chasing a point well short of it braked up to -2.2 m/s2 near the line: the assist is capped gentle instead.
+LIGHT_COMFORT_DECEL = 1.6  # m/s2: the most the assist brakes for a light (tapering at the end, TAIL_V)
 
 # rolling stops (stop signs): the model slows below ROLL_V close ahead and drives on
 ROLL_V = 2.6  # m/s: planned minimum speed that counts as a rolling stop
@@ -167,19 +164,14 @@ class StopLineAssist:
     stop_x = float(x[stopped[0]])
     if self._lead_before(sm, stop_x):
       return None
-    target = max(MIN_TARGET_DIST, STOP_FRACTION * stop_x - STOP_MARGIN)
+    target = max(MIN_TARGET_DIST, stop_x - LIGHT_GAP)
     if -v_ego * v_ego / (2.0 * target) > ENGAGE_DECEL:
       return None
-    comfort = min(LIGHT_COMFORT_DECEL, _tail_a(v_ego))  # eases off in the last ~7 mph like the stop-sign tail
-    a_margin = max(_sign_decel(v_ego, target), -comfort)  # aim short of the model, comfortably
-    a_bound = _sign_decel(v_ego, stop_x - LIGHT_HARD_GAP)  # but always stop before the model's own stop point
-    a = min(a_margin, a_bound)
-    if v_ego <= TAIL_V:
-      # last ~7 mph: the model's stop point jumps around at walking pace (log 0000021b/6: "1.5 m ahead" at 3 mph while
-      # the model itself braked 0.9 m/s2 and stopped fine), so chasing it gave a 1.8 m/s2 jab at the end. Cap at the
-      # gentle tail; the output is still min(model, assist), so we never stop later than the model would.
-      a = max(a, -_tail_a(v_ego))
-    return a
+    # never firmer than a comfortable stop, easing off in the last ~7 mph like the stop-sign tail. At walking pace the
+    # model's stop point jumps around (log 0000021b/6: "1.5 m ahead" at 3 mph while the model itself braked 0.9 m/s2 and
+    # stopped fine): chasing it gave a jab at the end. The output is min(model, assist): never a later stop than the model's.
+    comfort = min(LIGHT_COMFORT_DECEL, _tail_a(v_ego))
+    return max(_sign_decel(v_ego, target), -comfort)
 
   def _rolling_stop_dist(self, sm, v_ego: float, v, x) -> float | None:
     """Distance to stop at if the model is planning a rolling stop (stop sign), else None."""
