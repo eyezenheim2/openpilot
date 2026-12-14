@@ -198,6 +198,7 @@ procs = [
   PythonProcess("stop_recorderd", "openpilot.selfdrive.controls.lib.stop_recorder", and_(only_onroad, not_home), enabled=not PC),  # saves clean stops
   PythonProcess("steer_recorderd", "openpilot.selfdrive.controls.lib.steer_recorder", and_(only_onroad, not_home), enabled=not PC),  # let-gos in bends
   PythonProcess("blackboxd", "openpilot.selfdrive.blackbox.blackbox", and_(only_onroad, not_home), enabled=not PC),  # clips around takeovers and marks
+  PythonProcess("blackbox_syncd", "openpilot.selfdrive.blackbox.sync", only_offroad, enabled=not PC),  # its clips to Google Drive once parked
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run),
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview),
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", and_(only_onroad, not_home)),
