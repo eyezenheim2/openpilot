@@ -3,7 +3,7 @@
 In Experimental Mode the driving model decides where to stop. Drive logs and video showed two problems:
   - red lights: the model's stopping point can be a few metres past the line (stopped on the crosswalk at night)
   - stop signs: the model plans a rolling stop, slowing to ~2 m/s and driving on, never planning zero speed
-This aims ~5 m short of the model's stopping point and, at stop signs, turns the rolling stop into a full stop.
+This aims ~2.5 m short of the model's stopping point and, at stop signs, turns the rolling stop into a full stop.
 
 Two triggers, both only with no lead car at or before the stop:
   - full stop: the model's planned speed reaches ~0 within its horizon (lights, lines)
@@ -34,9 +34,12 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.stop_reference import ReferenceWatch, active_model_name, match_accel
 
 STOP_V = 0.3  # m/s: model speed treated as a planned full stop
-STOP_FRACTION = 0.90  # aim for 90% of the model's stopping distance ...
-STOP_MARGIN = 4.5  # ... minus this many metres: converges ~5 m short of the model's stop. Drive video (night, faint
-                   # line) showed the model's stop point 3-5 m too far: the car stopped on the crosswalk.
+STOP_FRACTION = 0.95  # aim for 95% of the model's stopping distance ...
+STOP_MARGIN = 2.25  # ... minus this many metres: converges ~2.4 m short of the model's stop. Drive video (night, faint
+                    # line) showed the model's stop point 3-5 m too far: the car stopped on the crosswalk, so this was
+                    # 90% - 4.5 m (~5 m short). Dec 13: the driver found red-light stops ending well behind the line, so
+                    # halved like the stop signs were (SIGN_STOP_*); a model that stops past the line gets an offset in
+                    # stop_reference's reference.json instead.
 MIN_TARGET_DIST = 0.3  # m
 MIN_SPEED = 1.0  # m/s: below this the normal stopping logic finishes a full-stop plan
 ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required decel is at least this firm
@@ -74,8 +77,8 @@ YOLO_SIGN_MEMORY = 6.0  # s: the same for YOLO: the narrow camera sees the sign 
                         # second on the comma), often well before the model starts slowing for it
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
-# stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
-# Driver feedback: stops ended too far back from the sign; this halves that gap to ~4 m.
+# stop signs aim half as far short of the model's slow point as lights did (lights were 90% - 4.5 m, ~8 m short at
+# 35 m). Driver feedback: stops ended too far back from the sign; this halves that gap to ~4 m. Lights now match.
 SIGN_STOP_FRACTION = 0.95
 SIGN_STOP_MARGIN = 2.25  # m
 # stop-sign stops ease off at the end, like a driver feathering the brake, instead of holding ~2 m/s2 down to walking

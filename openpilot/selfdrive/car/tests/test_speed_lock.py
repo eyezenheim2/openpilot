@@ -1,6 +1,8 @@
 """Hold the gas 3 s to set the speed (speed_lock.py)."""
 import json
 
+import pytest
+
 from openpilot.selfdrive.car import speed_lock as gh
 
 MPH = 1 / gh.MS_TO_MPH
@@ -143,6 +145,17 @@ def test_lift_only_lifts_a_mild_hold_back():
   # blended in between: no step
   mid = gh.lift(-0.8, 0.3, v_hold - 2.0, v_hold)
   assert -0.8 < mid < 0.3
+
+
+def test_a_planned_full_stop_is_never_lifted():
+  # a red light far ahead: the model plans a stop and starts with gentle slowing, its plan still near the held speed
+  # over the next PLAN_S s. Without a planned stop that's its holding back (lifted); with one it goes through.
+  v_hold = 45 * MPH
+  assert gh.lift(-0.4, 0.3, v_hold - 2.0, v_hold) == pytest.approx(0.3)
+  assert gh.lift(-0.4, 0.3, v_hold - 2.0, v_hold, plan_stops=True) == -0.4
+  assert gh.lift(0.2, 0.3, v_hold, v_hold, plan_stops=True) == 0.2  # never below the model either way
+  p = gh.PlannerHold(reader=None, dt=0.05, log=lambda e: None, ended_path=None)
+  assert p.lift(-0.4, 0.3, v_hold - 2.0, v_hold, True) == -0.4
 
 
 def test_a_drive_the_model_would_take_at_60_stays_at_65():
