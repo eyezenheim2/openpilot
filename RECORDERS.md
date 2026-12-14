@@ -46,10 +46,13 @@ python3 -m openpilot.selfdrive.controls.lib.stop_recorder 12      # stop 12 in d
 | Recorder | What it saves | On the comma |
 |---|---|---|
 | **Tap recorder** | Knock on the comma and see what the knock detector sees (how hard, how long, whether it counts as a double knock). You start it yourself. | `/data/media/0/knock_rec/knock_<time>.csv` |
+| **Scroll wheel recorder** | Finds which CAN message the steering wheel's left scroll wheel sends (for a future toggle): car on, parked, roll it up, down and press it in turns; it lists the bytes that changed in those bursts. You start it yourself. | `/data/media/0/scroll_rec/scroll_<time>.jsonl` |
 
 ```
 python3 -m openpilot.selfdrive.locationd.knock_rec              # record until Ctrl+C
 python3 -m openpilot.selfdrive.locationd.knock_rec FILE.csv     # play a recording back
+python3 -m openpilot.selfdrive.car.scroll_rec                   # record until Ctrl+C, then list the candidates
+python3 -m openpilot.selfdrive.car.scroll_rec FILE.jsonl        # list them again from a recording
 ```
 
 ## Where they live
