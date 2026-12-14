@@ -15,29 +15,27 @@ started and why the last one ended; the planner (HoldReader) only believes a fre
 
 The planner's side (PlannerHold, lift): in Experimental Mode the driving model is one of the limits on the speed, and
 it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the cruise
-accel toward the held speed, but never while a car ahead is seen (LEAD_KEEP_S; radar or camera, any distance: the
-model slows for it as it likes, the hold stays on and picks back up once it's gone). Everything else still slows the
-car: a lead car (radar, the MPC), the model braking
+accel toward the held speed. Everything else still slows the car: a lead car (radar, the MPC), the model braking
 firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held speed: a
 curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
 - Speeding up stays gentle all through the hold, the model's own too (HOLD_A_MAX, gentler still with a car close
   ahead: FOLLOW_A_MAX), and it rises to that gradually (HOLD_JERK), not in one step: a car ahead that slowed you is
   followed back up to the held speed without chasing it, at the driver's own follow distance.
-- Falling DROP_MPH below the held speed, or under MIN_MPH, with no car seen ahead and none close (within FOLLOW_GAP_S of following
+- Falling DROP_MPH below the held speed, or under MIN_MPH, with no car close ahead (within FOLLOW_GAP_S of following
   distance), is a real slowdown (a stop, a turn, an exit, traffic the radar hasn't got): the hold ends there
   (ENDED_PATH tells the screen), and it never pulls the car back up after one. Decided when the speed falls past
   that line; under it, the hold stays as it was until the speed is back over it.
-- Safety pass (Dec 14 2026, so a lock never keeps the car going toward something):
-  - firm braking at speed: the model's braking counts as firm earlier on the freeway (firm_a(): MODEL_FIRM_A in town,
-    MODEL_FIRM_A_FAST from FIRM_FAST_MPH), so it's lifted less there.
-  - slowing for a while: at SUSTAIN_MPH or more, the model slowing SUSTAIN_A or more for SUSTAIN_S without a break
-    (stopped traffic too far ahead to be seen as a car) is not lifted until it eases back to SUSTAIN_CLEAR_A.
-  - cut-ins: a car appearing within CUTIN_GAP_S ahead: no speeding up in hold for CUTIN_S.
-  - the speed limit: a held speed more than LIMIT_MARGIN over a known speed limit: the model's slowing isn't lifted
-    (the lock stays; it just stops overriding the model there).
-  - the closing guard (selfdrive/controls/lib/closing_guard.py, in the planner, lock or not): brakes for a car ahead
-    whose speed was misjudged, from how fast the gap really shrinks.
+- People ahead (PEOPLE_PARAM): a person, a bicycle or a motorcycle near the road ahead, seen by the comma's camera
+  (stopsignd's YOLO, with YoloStopSign on: people_ahead()), ends the hold for good (the brake's way, not a slowdown's).
+- Back on after a red light (RESUME_PARAM): a hold a real slowdown ended comes back by itself once the car is going
+  again, only when all of these hold: openpilot made the stop itself (the brake, a button or disengaging end the hold
+  in card, and nothing comes back), the car stood still (STOPPED_V) and no stop was longer than RESUME_STOP_MAX_S,
+  no turn signal and no turn of the wheel past RESUME_TURN_DEG since it ended (a turn onto another street), it's
+  back to RESUME_MPH, no car close ahead, the model isn't slowing (its plan stays within RESUME_PLAN_SLACK of the
+  speed now, no planned stop), no person or bike seen for PEOPLE_CLEAR_S, the held speed isn't over the map's speed
+  limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up as gently as any hold; until the speed is
+  back over the slowdown line a fall under RESUME_AGAIN_MPH ends it again (the next light).
 
 The hold log (LOG_PATH, one JSON a line): every let go (held or not, and why), every hold's end and why, and the
 planner's numbers for each hold: how long the model's holding back was lifted, and how firmly it braked where it
@@ -63,8 +61,8 @@ HOLD_PATH = Path('/dev/shm/speed_lock.json')
 ENDED_PATH = Path('/dev/shm/speed_lock_ended.json')  # the planner's note: the hold a real slowdown ended (for the screen)
 HOLD_S = 3.0  # s the gas has to stay down (the default; TIME_PARAM)
 MIN_MPH = 25.0  # a hold only starts at this speed or more (city streets too), and a real slowdown under it ends it
-CEILING_MPH = 70  # never held over this: let go faster and the set speed is 70 (Dec 14, the driver's cap; was 80)
-CEILING_KPH = 112  # ... the same in km/h (70 mph is 112.7: never over 70)
+CEILING_MPH = 80  # never held over this (the most the driving model handles): let go faster and the set speed is 80
+CEILING_KPH = 128  # ... the same in km/h
 COAST_MPH = 1.0  # the car slowing more than this while the gas is "down" is a foot resting on the pedal: no hold
 DROP_MPH = 10.0  # ... as does a real slowdown this far below the held speed (not one a car ahead made)
 REFRESH_S = 0.5  # s between card's writes while a hold is on
@@ -75,16 +73,6 @@ PARAM_S = 2.0  # s between card's looks at the settings
 MODEL_FIRM_A = -1.0  # m/s2: the model braking this firmly is braking for something: not lifted. Its holding back
                      # (drifting down to its own, slower speed) is gentler; a real slowdown also shows in its plan
 MODEL_FIRM_BAND = 0.4  # m/s2: ... fully lifted from this much above it, -0.6 (blended in between)
-MODEL_FIRM_A_FAST = -0.7  # m/s2: ... at freeway speed (firm_a()): fully lifted only from -0.3 (Dec 14 safety pass)
-FIRM_SLOW_MPH, FIRM_FAST_MPH = 35.0, 60.0  # MODEL_FIRM_A up to the first, MODEL_FIRM_A_FAST from the second
-SUSTAIN_MPH = 40.0  # at this speed or more ...
-SUSTAIN_A = -0.4  # m/s2: ... the model slowing at least this much ...
-SUSTAIN_S = 2.0  # s: ... this long without a break is slowing for something (stopped traffic too far to be seen as a
-SUSTAIN_CLEAR_A = -0.1  # car): not lifted until it eases back to this
-CUTIN_GAP_S = 2.0  # s: a car appearing this close (time gap at our speed, + FOLLOW_GAP_M) is a cut-in ...
-CUTIN_S = 3.0  # s: ... no speeding up in hold for this long after it
-CUTIN_JUMP_M = 10.0  # m: a car ahead this much closer than the last one (from one cycle to the next) is a new car
-LIMIT_MARGIN = 4.47  # m/s (10 mph): a held speed more than this over a known speed limit: the model's slowing isn't lifted
 PLAN_S = 6.0  # s of the model's plan looked at ...
 PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the held one is a real slowdown: not lifted
 PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
@@ -96,19 +84,35 @@ STOP_V = 0.3  # m/s: a planned speed under this is a planned full stop
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
 FOLLOW_GAP_M = 5.0
-LEAD_KEEP_S = 2.0  # s: a car ahead seen (radar or camera, any distance) this recently: the model's slowing isn't lifted.
-                   # Dec 14 9:29:26: at 70 mph the camera saw a ~50 mph car 117 m ahead, but judged it at 65-70 mph;
-                   # DTRv6 eased off (-0.14 to -0.53) from 9:29:34 and the hold lifted that to ~0 until the driver
-                   # braked hard at 9:29:40, 35-46 m behind it. Now the model slows for a car the moment it's seen
-FOLLOW_A_MAX = 0.3  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
-HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
+FOLLOW_A_MAX = 0.25  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
+HOLD_A_MAX = 0.3  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
-                  # m/s2 (about double what was asked); the driver took over. Then 0.3 (0.25 following): 50 to 65 mph
-                  # took ~22 s. Dec 14, the driver: "a tad bit faster" when a car moves away: 0.4 (0.3), ~17 s
-HOLD_JERK = 0.2  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.4 in 2 s), not
-                 # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
-                 # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
-                 # and the car followed it without overshooting
+                  # m/s2 (about double what was asked); the driver took over. 50 to 65 mph now takes ~22 s
+HOLD_JERK = 0.15  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.3 in 2 s), not
+                  # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
+                  # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
+                  # and the car followed it without overshooting
+
+RESUME_PARAM = "SpeedLockResume"  # a hold a red-light stop ended comes back on when the car goes again
+PEOPLE_PARAM = "SpeedLockPedestrian"  # a person or bike ahead ends the hold
+STOPPED_V = 0.3  # m/s: standing still
+RESUME_STOP_MAX_S = 120.0  # s: a longer stop and it doesn't come back
+RESUME_WINDOW_S = 60.0  # s after moving off: not back on by then, it stays off
+RESUME_MPH = 15.0  # back on at this speed or more ...
+RESUME_TURN_DEG = 30.0  # ... unless the wheel turned this far (or a turn signal was on) since it ended
+RESUME_PLAN_SLACK = 2.0  # m/s: ... or the model plans slowing more than this in the next PLAN_S s
+RESUME_AGAIN_MPH = 10.0  # back on and still under the slowdown line: falling under this ends it again
+SPEED_LIMIT_MARGIN = 0.5  # m/s: a held speed more than this over the map's speed limit doesn't come back
+PEOPLE_CLEAR_S = 5.0  # s with no person or bike seen before it comes back
+PEOPLE_RECENT_S = 1.0  # s a sighting counts for (stopsignd sends ~2 a second)
+PEOPLE_SERVICE = 'customReservedRawData2'  # stopsignd (selfdrive/dashcam/stopsignd.py)
+YOLO_VERSION = 1  # stopsignd's message: (version, stop 0/1, score %, box height / 4, people flags)
+
+
+def people_ahead(raw: bytes) -> bool:
+  """stopsignd's message says a person, bicycle or motorcycle is ahead near the road (confirmed)."""
+  return len(raw) >= 5 and raw[0] == YOLO_VERSION and raw[4] != 0
+
 
 LOG_PATH = Path('/data/media/0/speed_lock/locks.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
 LOG_MAX_BYTES = 2_000_000  # then it's moved to locks.jsonl.1 (one old file kept)
@@ -269,24 +273,13 @@ def _clip01(x: float) -> float:
   return min(1.0, max(0.0, x))
 
 
-def firm_a(v_ego: float | None) -> float:
-  """How firmly the model must brake to not be lifted at all: MODEL_FIRM_A in town, MODEL_FIRM_A_FAST on the freeway
-  (FIRM_SLOW_MPH to FIRM_FAST_MPH in between): at speed, milder braking already means something's up."""
-  if v_ego is None:
-    return MODEL_FIRM_A
-  f = _clip01((v_ego * MS_TO_MPH - FIRM_SLOW_MPH) / (FIRM_FAST_MPH - FIRM_SLOW_MPH))
-  return MODEL_FIRM_A + f * (MODEL_FIRM_A_FAST - MODEL_FIRM_A)
-
-
-def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False,
-         v_ego: float | None = None) -> float:
+def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
   """The model's accel with its mild holding back lifted toward the cruise accel (a_cruise, toward the held speed).
   plan_min_v: the slowest speed in the model's plan over the next PLAN_S s. plan_stops: the model plans a full stop
-  anywhere in its plan (a red light, a stop line): never lifted, so its early, gentle slowing for it goes through.
-  v_ego: our speed, for the firm-braking line (firm_a())."""
+  anywhere in its plan (a red light, a stop line): never lifted, so its early, gentle slowing for it goes through."""
   if a_cruise <= a_model or plan_stops:
     return a_model
-  w = _clip01((a_model - firm_a(v_ego)) / MODEL_FIRM_BAND) * _clip01((plan_min_v - (v_hold - PLAN_SLACK)) / PLAN_BAND)
+  w = _clip01((a_model - MODEL_FIRM_A) / MODEL_FIRM_BAND) * _clip01((plan_min_v - (v_hold - PLAN_SLACK)) / PLAN_BAND)
   return a_model + w * (a_cruise - a_model)
 
 
@@ -296,17 +289,16 @@ class PlannerHold:
   lift(): the model's accel lifted (lift()), with the numbers for the hold log kept. Each hold's numbers go in the
   hold log when it ends: how much of it was lifted, and how the model braked where it wasn't (to tune MODEL_FIRM_A)."""
   def __init__(self, reader: HoldReader | None = None, dt: float = 0.05, log=append_log,
-               ended_path: Path | None = ENDED_PATH):
+               ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True)):
     self.reader = reader if reader is not None else HoldReader()
-    self.dt, self.log, self.ended_path = dt, log, ended_path
+    self.dt, self.log, self.ended_path, self.settings = dt, log, ended_path, settings
+    self.t = 0.0
+    self.next_param = 0.0
+    self.resume_on, self.people_on = True, True
+    self.people_t = -1e9  # when a person or bike ahead was last seen
+    self.pending: dict | None = None  # a hold a slowdown ended that may come back (resume)
+    self.resumed = False  # back on, still under the slowdown line
     self.close = False
-    self.lead_age = 1e9  # s since a car ahead (radar or camera) was last seen (lead_seen)
-    self.prev_d: float | None = None  # last cycle's car-ahead distance (cut-ins)
-    self.cutin_age = 1e9  # s since a car last cut in close ahead (a_max())
-    self.v_ego = 0.0
-    self.slow_s = 0.0  # s the model has been slowing SUSTAIN_A or more without a break (at SUSTAIN_MPH or more)
-    self.sustained = False  # ... for SUSTAIN_S: not lifted until it eases to SUSTAIN_CLEAR_A
-    self.over_limit = False  # the held speed is more than LIMIT_MARGIN over a known speed limit: nothing lifted
     self.ended: float | None = None  # the hold (its start) a real slowdown ended
     self.below = False  # under the slowdown line, kept through it (a car ahead made it)
     self.current: float | None = None  # the hold (its start) the numbers are for
@@ -316,20 +308,78 @@ class PlannerHold:
     self.close = self.below = False
     self._finish(self.reader.why or 'disengaged')
 
-  def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float,
-             speed_limit: float | None = None) -> float | None:
+  def _read_settings(self) -> None:
+    if self.t < self.next_param:
+      return
+    self.next_param = self.t + PARAM_S
+    try:
+      resume_on, people_on = self.settings()
+      self.resume_on, self.people_on = bool(resume_on), bool(people_on)
+    except Exception:
+      self.resume_on, self.people_on = False, True  # can't read them: the safe way (no coming back, people still end it)
+
+  def observe(self, v_ego: float, steer_deg: float = 0.0, blinker: bool = False, people: bool = False) -> None:
+    """Every planner cycle, engaged or not (the gas pressed at the light resets the rest): the clock, the settings, people
+    ahead, and, for a hold that may come back, the stop and any turn."""
+    self.t += self.dt
+    self._read_settings()
+    if people:
+      self.people_t = self.t
+    p = self.pending
+    if p is None:
+      return
+    if blinker or abs(steer_deg) > RESUME_TURN_DEG:
+      p['no'] = p['no'] or 'turned'
+    if v_ego < STOPPED_V:
+      p['stopped_at'] = self.t if p['stopped_at'] is None else p['stopped_at']
+      p['moving_at'] = None
+      if self.t - p['stopped_at'] > RESUME_STOP_MAX_S:
+        p['no'] = p['no'] or 'long stop'
+    elif p['stopped_at'] is not None:
+      if p['moving_at'] is None:
+        p['moving_at'], p['stop_s'] = self.t, round(self.t - p['stopped_at'], 1)
+        p['stopped_at'] = None  # a stop-and-go's next stop is timed on its own
+      elif self.t - p['moving_at'] > RESUME_WINDOW_S:
+        p['no'] = p['no'] or 'took too long'
+
+  def _people_recent(self, s: float) -> bool:
+    return self.people_on and self.t - self.people_t <= s
+
+  def _try_resume(self, v_ego: float, v_hold: float, since: float, plan_min_v: float | None, plan_stops: bool,
+                  speed_limit: float | None) -> bool:
+    """The hold a slowdown ended comes back now (all the rules in the module's notes), or not yet."""
+    p = self.pending
+    if p is None or p['since'] != since or not self.resume_on:
+      return False
+    if p['no']:
+      self.log({'ev': 'not back on', 'why': p['no']})
+      self.pending = None
+      return False
+    if speed_limit is not None and speed_limit > 0 and v_hold > speed_limit + SPEED_LIMIT_MARGIN:
+      self.log({'ev': 'not back on', 'why': f'over the speed limit ({speed_limit * MS_TO_MPH:.0f} mph)'})
+      self.pending = None
+      return False
+    if p['moving_at'] is None or v_ego * MS_TO_MPH < RESUME_MPH or self.close or plan_stops or plan_min_v is None:
+      return False
+    if plan_min_v < v_ego - RESUME_PLAN_SLACK or self._people_recent(PEOPLE_CLEAR_S):
+      return False
+    self.ended, self.pending, self.resumed, self.below = None, None, True, False
+    self._note_ended(None, 'back on')
+    self.log({'ev': 'back on', 'mph': round(v_ego * MS_TO_MPH, 1), 'held_mph': round(v_hold * MS_TO_MPH),
+              'stop_s': p.get('stop_s')})
+    return True
+
+  def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float, plan_min_v: float | None = None,
+             plan_stops: bool = False, speed_limit: float | None = None) -> float | None:
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
     self.close = bool(lead_present) and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
-    self.lead_age = 0.0 if lead_present else self.lead_age + self.dt
-    self.cutin_age += self.dt
-    self.v_ego = v_ego
-    if lead_present and d_rel <= CUTIN_GAP_S * max(v_ego, 0.0) + FOLLOW_GAP_M and \
-       (self.prev_d is None or self.prev_d - d_rel > CUTIN_JUMP_M):
-      self.cutin_age = 0.0  # a car appeared close ahead (a cut-in): no speeding up for CUTIN_S
-    self.prev_d = d_rel if lead_present else None
     h = self.reader.hold()
-    self.over_limit = h is not None and speed_limit is not None and speed_limit > 0 and h[0] > speed_limit + LIMIT_MARGIN
-    if h is None or h[1] == self.ended:
+    if h is None:
+      self.below = self.resumed = False
+      self.pending = None  # card ended it (the brake, a button, disengaged): it doesn't come back
+      self._finish(self.reader.why or 'ended')
+      return None
+    if h[1] == self.ended and not self._try_resume(v_ego, h[0], h[1], plan_min_v, plan_stops, speed_limit):
       self.below = False
       self._finish(self.reader.why or 'ended')
       return None
@@ -341,58 +391,45 @@ class PlannerHold:
     self.stats['s'] += self.dt
     self.stats['close_s'] += self.dt if self.close else 0.0
     mph = v_ego * MS_TO_MPH
-    below = mph < max(MIN_MPH, v_hold * MS_TO_MPH - DROP_MPH)
-    if below and not self.below and not gas and not self.close and not self.lead_seen:
-      self.ended, self.below = since, False  # a real slowdown: an exit, a curve, a stop, traffic the radar hasn't got
+    if self._people_recent(PEOPLE_RECENT_S):  # a person or bike ahead: off for good
+      self.ended, self.below, self.resumed, self.pending = since, False, False, None
+      self._finish('person or bike ahead')
+      self._note_ended(since, 'pedestrian')
+      return None
+    line = max(MIN_MPH, v_hold * MS_TO_MPH - DROP_MPH)
+    if self.resumed:  # back on after a light: until it's over the usual line, only a fall under RESUME_AGAIN_MPH counts
+      if mph >= line:
+        self.resumed = False
+      else:
+        line = RESUME_AGAIN_MPH
+    below = mph < line
+    if below and not self.below and not gas and not self.close:
+      self.ended, self.below, self.resumed = since, False, False  # a real slowdown: an exit, a curve, a stop, traffic
       self._finish(f'real slowdown, no car close ahead ({mph:.0f} mph)')
-      self._note_ended(since)
+      self._note_ended(since, 'slowdown')
+      if self.resume_on:  # it may come back after the stop (observe(), _try_resume())
+        self.pending = {'since': since, 'stopped_at': None, 'moving_at': None, 'no': None}
       return None
     self.below = below and (self.below or not gas)  # crossed with a car close ahead (or the gas down): kept
     return v_hold
-
-  @property
-  def lead_seen(self) -> bool:
-    """A car ahead (radar or camera) now or in the last LEAD_KEEP_S: the model's braking is its own (lift())."""
-    return self.lead_age <= LEAD_KEEP_S
 
   def a_max(self, a_prev: float | None = None) -> float:
     """The most speeding up in hold: FOLLOW_A_MAX behind a close car, else HOLD_A_MAX. With a_prev (the planner's
     last output), it also rises from there (from 0 when braking) at most HOLD_JERK."""
     cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
-    if self.cut_in:
-      cap = 0.0  # a car just cut in close ahead: no speeding up
     if a_prev is None:
       return cap
     return min(cap, max(a_prev, 0.0) + HOLD_JERK * self.dt)
 
-  @property
-  def cut_in(self) -> bool:
-    return self.cutin_age <= CUTIN_S
-
-  def _sustain(self, a_model: float) -> bool:
-    """The model has slowed SUSTAIN_A or more for SUSTAIN_S without a break at freeway speed (stopped traffic far ahead,
-    say): it's slowing for something, not lifted until it eases back to SUSTAIN_CLEAR_A."""
-    if self.v_ego * MS_TO_MPH < SUSTAIN_MPH or a_model > SUSTAIN_CLEAR_A:
-      self.slow_s, self.sustained = 0.0, False
-    elif a_model <= SUSTAIN_A:
-      self.slow_s += self.dt
-      self.sustained = self.sustained or self.slow_s >= SUSTAIN_S
-    return self.sustained
-
   def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
-    sustained = self._sustain(a_model)
-    own = self.lead_seen or sustained or self.over_limit  # the model's slowing is its own: not lifted
-    out = a_model if own else lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops, self.v_ego)
+    out = lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
-      if own:
-        why = 'lead_s' if self.lead_seen else 'sustain_s' if sustained else 'limit_s'
-        st[why] = round(st.get(why, 0.0) + self.dt, 2)  # a car ahead, slowing for a while, over the limit: as it liked
-      elif plan_stops:
+      if plan_stops:
         st['stop_s'] = round(st.get('stop_s', 0.0) + self.dt, 2)  # slowing for a planned stop (a red light)
       elif out > a_model + 0.5 * (a_cruise - a_model):
         st['lifted_s'] += self.dt
-      elif a_model < firm_a(self.v_ego) + MODEL_FIRM_BAND:
+      elif a_model < MODEL_FIRM_A + MODEL_FIRM_BAND:
         st['firm_s'] += self.dt
         key = f"{max(a_model, -3.0):.1f}"  # how firmly the model braked where it wasn't lifted
         st['firm_model_a'][key] = round(st['firm_model_a'].get(key, 0.0) + self.dt, 2)
@@ -400,12 +437,13 @@ class PlannerHold:
         st['plan_s'] += self.dt  # a real slowdown in the model's plan
     return out
 
-  def _note_ended(self, since: float) -> None:
+  def _note_ended(self, since: float | None, why: str) -> None:
+    """Tell the screen (HoldWatch) and the black box the planner ended the hold since started (why), or None: it's back."""
     if self.ended_path is None:
       return
     try:
       tmp = self.ended_path.with_name(self.ended_path.name + '.tmp')
-      tmp.write_text(json.dumps({'since': since, 'why': 'slowdown'}))
+      tmp.write_text(json.dumps({'since': since, 'why': why}))
       os.replace(tmp, self.ended_path)
     except OSError:
       pass
@@ -435,29 +473,31 @@ def border_level(held_kph: float | None, v_ego: float, lead: bool, d_rel: float)
 class HoldWatch:
   """For the screen and the narrator: update() -> (held km/h or None, events). Events: ('start', km/h) when a hold
   starts, ('end', why) when it ends: why is 'brake', 'cruise button', 'disengaged', 'set speed changed',
-  'switched off' (card's) or 'slowdown' (the planner's)."""
+  'switched off' (card's) or 'slowdown', 'pedestrian' (the planner's). A hold back on after a light starts again."""
   def __init__(self, reader: HoldReader | None = None, ended_path: Path | None = ENDED_PATH):
     self.reader = reader if reader is not None else HoldReader()
     self.ended_path = ended_path
     self.since: float | None = None  # the hold on now (its start)
     self.kph = 0.0
 
-  def _planner_ended(self) -> float | None:
+  def _planner_ended(self) -> tuple[float | None, str]:
+    """The hold the planner ended (its start) and why, or (None, '')."""
     try:
-      return float(json.loads(self.ended_path.read_text())['since']) if self.ended_path is not None else None
-    except (OSError, ValueError, KeyError, TypeError):
-      return None
+      d = json.loads(self.ended_path.read_text()) if self.ended_path is not None else None
+      return (None if d.get('since') is None else float(d['since'])), str(d.get('why', 'slowdown'))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+      return None, ''
 
   def update(self) -> tuple[float | None, list[tuple[str, object]]]:
     events: list[tuple[str, object]] = []
     h = self.reader.hold()
-    ended = self._planner_ended()
+    ended, ended_why = self._planner_ended()
     on = h is not None and h[1] != ended
     if on and (h[1] != self.since or abs(h[0] * 3.6 - self.kph) > 0.6):
       self.since, self.kph = h[1], h[0] * 3.6
       events.append(('start', self.kph))
     elif not on and self.since is not None:
-      why = 'slowdown' if h is not None or ended == self.since else (self.reader.why or 'ended')
+      why = (ended_why or 'slowdown') if h is not None or ended == self.since else (self.reader.why or 'ended')
       self.since = None
       events.append(('end', why))
     return (self.kph if self.since is not None else None), events

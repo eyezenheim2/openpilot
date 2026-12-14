@@ -28,7 +28,8 @@ def test_ignores_far_signs_other_classes_and_unsure_ones():
 def test_payload_round_trip():
   assert not s.parse(s.payload([]))
   raw = s.payload([(0.876, (10, 20, 50, 80))])
-  assert s.parse(raw) and raw == bytes((s.YOLO_VERSION, 1, 88, 15))
+  assert s.parse(raw) and raw == bytes((s.YOLO_VERSION, 1, 88, 15, 0))
+  assert s.payload([], 3) == bytes((s.YOLO_VERSION, 0, 0, 0, 3))
   assert not s.parse(bytes((2, 1)))  # another version
 
 
@@ -194,3 +195,32 @@ def test_message_builds_with_the_real_schema():
   assert msg.which() == s.SERVICE and bytes(getattr(msg, s.SERVICE)) == raw and msg.valid
   with log.Event.from_bytes(msg.to_bytes()) as back:
     assert s.parse(bytes(getattr(back, s.SERVICE)))
+
+
+def _people_out(box_px: float, x_px: float, cls=0, conf=0.9, cells=(100, 101)):
+  out = _out(box_px, cells, cls=cls, conf=conf)
+  for i in cells:  # put the box's centre at x_px (the model's scale): stride-8 grid cell i is at x = i % 52
+    out[i, 0] = x_px / 8.0 - (i % 52)
+  return out
+
+
+def test_people_ahead_near_the_road_count():
+  r = 416 / 640  # a 640 x 400 picture
+  near_middle = s.find_people(_people_out(40, 208), r, 640, 400, 'narrow')
+  assert [p[0] for p in near_middle] == ['person'] and s.people_flags(near_middle) == 1
+  assert s.people_flags(s.find_people(_people_out(40, 208, cls=1), r, 640, 400, 'narrow')) == 2  # a bicycle
+
+
+def test_people_off_to_the_side_far_away_or_unsure_dont():
+  r = 416 / 640
+  assert s.find_people(_people_out(40, 30), r, 640, 400, 'narrow') == []  # on the sidewalk, left edge
+  assert s.find_people(_people_out(8, 208), r, 640, 400, 'narrow') == []  # ~12 px tall: far away
+  assert s.find_people(_people_out(40, 208, conf=0.65), r, 640, 400, 'narrow') == []  # 0.42 < PEOPLE_SCORE
+  assert s.find_people(_people_out(40, 208, cls=s.STOP_CLASS), r, 640, 400, 'narrow') == []  # a stop sign
+
+
+def test_speed_lock_reads_the_people_byte():
+  from openpilot.selfdrive.car import speed_lock as sl
+  assert sl.people_ahead(s.payload([], 1)) and sl.people_ahead(s.payload([(0.9, (0, 0, 40, 40))], 4))
+  assert not sl.people_ahead(s.payload([], 0)) and not sl.people_ahead(bytes((s.YOLO_VERSION, 0, 0, 0)))
+  assert sl.YOLO_VERSION == s.YOLO_VERSION

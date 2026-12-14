@@ -358,6 +358,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"GasHoldTime", {PERSISTENT | BACKUP, INT, "1"}},  // how long the gas has to stay down for a speed lock: 0-3 = 2, 3, 4, 5 s
     {"GasHoldRound5", {PERSISTENT | BACKUP, BOOL, "0"}},  // a speed lock rounds the speed to 5 mph (km/h)
     {"SpeedLockBorder", {PERSISTENT | BACKUP, BOOL, "1"}},  // a purple border round the driving view while a speed lock is on
+    {"SpeedLockResume", {PERSISTENT | BACKUP, BOOL, "1"}},  // a speed lock a red-light stop ended comes back on when the car goes straight on (selfdrive/car/speed_lock.py)
+    {"SpeedLockPedestrian", {PERSISTENT | BACKUP, BOOL, "1"}},  // a person or bike ahead (the comma camera's YOLO, YoloStopSign) ends a speed lock
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
     {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)
