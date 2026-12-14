@@ -22,8 +22,6 @@ class _SM:
 def _assist(monkeypatch):
   on = {'StopLineAssist', 'YoloStopSign'}
   monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k in on, get=lambda k, **kw: None))
-  monkeypatch.setattr(sla, 'ReferenceWatch', lambda: ns(get=lambda: ns(enabled=False, model='', curves={})))
-  monkeypatch.setattr(sla, 'active_model_name', lambda params, big: '')
   return sla.StopLineAssist(DT)
 
 

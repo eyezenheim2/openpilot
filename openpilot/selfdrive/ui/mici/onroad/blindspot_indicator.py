@@ -113,7 +113,7 @@ def camera_letters(status: dict | None) -> list[tuple[str, bool]]:
   return out
 
 
-STOPS_PATH = '/data/stop_ref/stops.jsonl'  # the stop recorder's stops (selfdrive/controls/lib/stop_reference.py)
+STOPS_PATH = '/data/stop_ref/stops.jsonl'  # the stop recorder's stops (selfdrive/controls/lib/stop_recorder.py)
 FT_GOAL = 20  # Fairy Tale stops to collect for the stop reference
 
 

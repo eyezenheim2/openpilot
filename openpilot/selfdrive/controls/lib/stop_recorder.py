@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stop recorder: every clean stop openpilot makes is saved on the comma, as the reference for tuning stop-line assist
-to other models (how Fairy Tale + the assist stops: the coast, the braking at each speed and distance, the ending).
+"""Stop recorder: every clean stop openpilot makes is saved on the comma, to compare how each driving model stops (the
+coast, the braking at each speed and distance, the ending) and tune stop-line assist.
 
 A stop counts when openpilot braked it all the way in Experimental Mode: from above MIN_FROM_V to a standstill, no gas
 or brake pedal, no lead car before the stop, engaged throughout. Each is saved with the model that drove, whether it

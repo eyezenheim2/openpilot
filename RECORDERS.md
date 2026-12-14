@@ -19,7 +19,7 @@ dashcam's USB share.
 | Recorder | What it saves | On the comma |
 |---|---|---|
 | **Steering recorder** | Every let go of the wheel in a bend, 50 times a second: the wheel, the model's angle, openpilot's target and torque, your torque, and what the wheel did after (stayed, sprang back, swung past center). One file a day. | `/data/media/0/steer_rec/YYYY-MM-DD.jsonl` |
-| **Stop recorder** | Every clean stop openpilot makes by itself (lights, lines, stop signs; no pedals, no car ahead): the coast, the braking, the model's stop point. Fairy Tale's stops here are the reference every other model's stops copy. The newest 500. | `/data/stop_ref/stops.jsonl` |
+| **Stop recorder** | Every clean stop openpilot makes by itself (lights, lines, stop signs; no pedals, no car ahead): the coast, the braking, the model's stop point. Used to compare how each model stops (no model copies another's stops any more). The newest 500. | `/data/stop_ref/stops.jsonl` |
 | **Speed lock log** | Every let go of the gas (locked or not, and why), every lock and why it ended, how long the model's holding back was lifted. | `/data/media/0/speed_lock/locks.jsonl` |
 | **Pothole recorder** | Sharp jolts the comma feels while driving, with GPS position, heading and speed. A spot that jolts on several drives is a pothole. Setting: **Record potholes**. | `/data/media/0/potholes/jolts.jsonl` |
 
@@ -56,8 +56,7 @@ python3 -m openpilot.selfdrive.locationd.knock_rec FILE.csv     # play a recordi
 
 - [blackbox.py](openpilot/selfdrive/blackbox/blackbox.py) · [BLACKBOX.md](BLACKBOX.md)
 - [steer_recorder.py](openpilot/selfdrive/controls/lib/steer_recorder.py) · [STEER_HOLD.md](STEER_HOLD.md)
-- [stop_recorder.py](openpilot/selfdrive/controls/lib/stop_recorder.py) ·
-  [stop_reference.py](openpilot/selfdrive/controls/lib/stop_reference.py) (how the other models copy Fairy Tale)
+- [stop_recorder.py](openpilot/selfdrive/controls/lib/stop_recorder.py)
 - [speed_lock.py](openpilot/selfdrive/car/speed_lock.py) · [SPEED_LOCK.md](SPEED_LOCK.md)
 - [jolts.py](openpilot/selfdrive/potholes/jolts.py) · [SHARING.md](openpilot/selfdrive/potholes/SHARING.md)
 - [dashcam.py](openpilot/selfdrive/dashcam/dashcam.py) · [sentry_rec.py](openpilot/selfdrive/dashcam/sentry_rec.py) ·
