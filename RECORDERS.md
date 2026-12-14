@@ -4,8 +4,15 @@ Branch: [`speed-lock-steer-hold-part2`](https://github.com/eyezenheim2/openpilot
 openpilot (sunnypilot) on a comma four, Honda Accord
 
 Everything the comma records for this fork, where it keeps it and how to read it. All of it stays on the comma (nothing
-is uploaded, except sentry pictures to comma connect if you turn that on). To copy a file off: SSH in, or the
+is uploaded, except the black box clips, which ride in the drive logs to comma connect, and sentry pictures to comma
+connect if you turn that on). To copy a file off: SSH in, or the
 dashcam's USB share.
+
+## Black box (for troubleshooting)
+
+| Recorder | What it saves | On the comma |
+|---|---|---|
+| **Black box** | A clip from 10 s before to 10 s after every takeover (gas, brake, wheel, disengage), "Hey comma, mark that", hard braking, Speed Lock on/off, stops and alerts: the car, the model's plan, what was sent, your features, the car ahead, GPS. Also goes up to comma connect inside the drive logs. Icon: the box at the top right. See [BLACKBOX.md](BLACKBOX.md). | `/data/media/0/blackbox/YYYY-MM-DD.jsonl` |
 
 ## Driving data (for tuning)
 
@@ -47,6 +54,7 @@ python3 -m openpilot.selfdrive.locationd.knock_rec FILE.csv     # play a recordi
 
 ## Where they live
 
+- [blackbox.py](openpilot/selfdrive/blackbox/blackbox.py) · [BLACKBOX.md](BLACKBOX.md)
 - [steer_recorder.py](openpilot/selfdrive/controls/lib/steer_recorder.py) · [STEER_HOLD.md](STEER_HOLD.md)
 - [stop_recorder.py](openpilot/selfdrive/controls/lib/stop_recorder.py) ·
   [stop_reference.py](openpilot/selfdrive/controls/lib/stop_reference.py) (how the other models copy Fairy Tale)

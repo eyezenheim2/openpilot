@@ -496,7 +496,9 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
   fused @8 :Bool;  # false while passing the raw fix through
 }
 
-struct CustomReserved11 @0xc2243c65e0340384 {
+struct BlackBox @0xc2243c65e0340384 {
+  # was CustomReserved11 (same id and slot): one black box clip, zlib-compressed JSON (selfdrive/blackbox/blackbox.py)
+  data @0 :Data;
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {

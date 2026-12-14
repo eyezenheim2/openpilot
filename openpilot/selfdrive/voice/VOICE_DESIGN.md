@@ -150,6 +150,7 @@ Any that only change after a restart get made live or are dropped.
 | Say "Hey comma, …" | Does | The assistant says |
 |---|---|---|
 | show the battery / hide the battery | Battery icon | "Battery shown." / "Battery hidden." |
+| mark that | The black box saves a clip around now | "Marked." |
 | sentry mode / sentry mode off / is sentry on | Sentry mode | "Sentry mode on." / "Sentry mode off." / "Sentry mode is on." |
 | show debug / hide debug | ShowDebugInfo | "Debug on." / "Debug off." |
 | rear camera · side cameras · front camera · cameras off | BlindspotCamView | "Rear camera." … |
