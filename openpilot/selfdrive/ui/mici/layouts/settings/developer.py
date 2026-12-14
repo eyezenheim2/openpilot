@@ -122,6 +122,18 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "you instead of pulling back; let go and the wheel stays " +
                                                                 "until the model takes over. Push out of the turn to end " +
                                                                 "it. Applies within about a second.")
+    self._planted_damping_toggle = BigMultiParamToggle("planted damping", "PlantedDamping",
+                                                       ["50%", "75%", "100%", "150%", "200%"],
+                                                       description="How firmly the wheel resists moving on its own " +
+                                                                   "(crosswind, ruts, road crown). Higher feels more " +
+                                                                   "solid; too high can buzz. 100% is the tune. Planted " +
+                                                                   "steering only; applies within a second.")
+    self._planted_centering_toggle = BigMultiParamToggle("planted centering", "PlantedCentering",
+                                                         ["50%", "75%", "100%", "150%", "200%"],
+                                                         description="How hard openpilot works to bring a slow drift " +
+                                                                     "back to the lane center. Higher holds the line " +
+                                                                     "tighter; too high can hunt side to side. 100% is " +
+                                                                     "the tune. Planted steering only; applies within a second.")
     self._drive_narration_toggle = BigParamControl("drive narration", "DriveNarration",
                                                    description="Short captions on the driving screen when openpilot reacts to " +
                                                                "the lead car: slowing or stopping for it, a car cutting in, " +
@@ -302,6 +314,8 @@ class DeveloperLayoutMici(NavScroller):
       self._onroad_style_toggle,
       self._battery_badge_toggle,
       self._planted_steering_toggle,
+      self._planted_damping_toggle,
+      self._planted_centering_toggle,
       self._drive_narration_toggle,
       self._narration_voice_toggle,
       self._greet_name_toggle,

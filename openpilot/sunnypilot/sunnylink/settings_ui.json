@@ -3041,6 +3041,62 @@
               "widget": "toggle",
               "title": "Planted Steering + Steer Hold",
               "description": "Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave. Steer Hold: on a tight bend where the car's torque can't turn the wheel far enough, nudge the wheel into the turn and openpilot follows you instead of pulling back; let go and the wheel stays where you left it until the model takes over. Push out of the turn and it lets go at once. Applies within about a second."
+            },
+            {
+              "key": "PlantedDamping",
+              "widget": "multiple_button",
+              "title": "Planted Damping",
+              "description": "How firmly the wheel resists moving on its own (crosswind, ruts, road crown). Higher feels more solid; too high can buzz. 100% is the tune. Planted Steering only; applies within about a second.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "50%"
+                },
+                {
+                  "value": 1,
+                  "label": "75%"
+                },
+                {
+                  "value": 2,
+                  "label": "100%"
+                },
+                {
+                  "value": 3,
+                  "label": "150%"
+                },
+                {
+                  "value": 4,
+                  "label": "200%"
+                }
+              ]
+            },
+            {
+              "key": "PlantedCentering",
+              "widget": "multiple_button",
+              "title": "Planted Centering",
+              "description": "How hard openpilot works to bring a slow drift back to the lane center. Higher holds the line tighter; too high can hunt side to side. 100% is the tune. Planted Steering only; applies within about a second.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "50%"
+                },
+                {
+                  "value": 1,
+                  "label": "75%"
+                },
+                {
+                  "value": 2,
+                  "label": "100%"
+                },
+                {
+                  "value": 3,
+                  "label": "150%"
+                },
+                {
+                  "value": 4,
+                  "label": "200%"
+                }
+              ]
             }
           ]
         },
