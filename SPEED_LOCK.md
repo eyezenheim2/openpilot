@@ -104,7 +104,7 @@ these are true:
 | Back to 15 mph or more, within 60 s of moving off | Past the intersection |
 | No car close ahead, and the model isn't slowing or planning a stop | Nothing in the way |
 | No person or bike seen for 5 s | Pedestrians and cyclists at the crossing |
-| The held speed isn't over the speed limit (when the map knows it) | Never speeding up past the limit |
+| The held speed isn't more than 10 mph over the speed limit (when the map knows it) | Never far past the limit |
 
 It doesn't decide when to go on green: openpilot (or you) starts moving, exactly as before. Once back on, it speeds up
 as gently as any speed lock (at most 0.3 m/s², building up). Until you're back over the usual line (10 mph under the

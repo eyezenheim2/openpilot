@@ -445,12 +445,16 @@ def test_not_back_on(why):
     p.settings = lambda: (False, True)
   went = _red_light(p, blinker=why == 'turn signal', steer=90.0 if why == 'wheel turned' else 0.0,
                     stop_s=150.0 if why == 'long stop' else 30.0, lead=why == 'car close ahead', people=why == 'person',
-                    limit=35 * MPH if why == 'over the limit' else None, slowing_plan=why == 'model slowing')
+                    limit=30 * MPH if why == 'over the limit' else None, slowing_plan=why == 'model slowing')
   assert all(h is None for _, h in went)
 
 
 def test_under_the_speed_limit_it_comes_back():
   assert any(h for _, h in _red_light(_ph(45), limit=45 * MPH))
+  # Dec 14: 30 held in a 25 and 50 in a 45 were refused (any amount over): up to 10 over comes back
+  assert any(h for _, h in _red_light(_ph(30), held=30, limit=25 * MPH))
+  assert any(h for _, h in _red_light(_ph(50), held=50, limit=45 * MPH))
+  assert not any(h for _, h in _red_light(_ph(50), held=50, limit=35 * MPH))  # 15 over: no
 
 
 def test_the_brake_at_the_light_ends_it_for_good():
