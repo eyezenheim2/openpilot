@@ -11,8 +11,13 @@ saves a clip: from PRE_S before to POST_S after the last trigger (at most MAX_S)
     and its "google drive" switch (BlindspotSmall). Clips wait in OUTBOX until there's internet (DriveSync).
 
 Triggers: the driver takes over (gas, brake, a push on the wheel, disengaging), "Hey comma, mark that" (MARK_PATH), a
-hard brake, a hard pull, a jerk of the wheel, Speed Lock starting or ending, openpilot stopping the car, and an alert
-asking the driver to act. Each kind at most once every COOLDOWN_S (a mark always counts).
+hard brake, a hard pull, a jerk of the wheel, Speed Lock starting or ending, openpilot stopping the car, an alert
+asking the driver to act, the car ending up past the model's stop point, a wheel on a lane line without the turn
+signal, and the steering held at its limit. Each kind at most once every COOLDOWN_S (a mark always counts).
+
+Each clip also has road photos (the wide road camera, at the first trigger and at each takeover; they go to Google
+Drive and stay on the comma in PHOTO_DIR, not in the qlog: too big), what the YOLO detector saw (stopsignd), and the
+car's own radar objects (bus 1: the nearest one ahead, plus the raw slots, for decoding the rest later).
 
 /dev/shm/blackbox.json tells the screen what it's doing (net_badge.py: the black box icon).
 
@@ -52,9 +57,29 @@ PUSH_S, PUSH_TORQUE, PUSH_DEG, PUSH_MPH = 1.0, 2000.0, 3.0, 20.0
 STOP_MPH = 0.5
 ACT_ALERTS = ('userPrompt', 'critical')
 MPH = 2.23694
+# Past the stop point: where the model planned to stop once that was within COMMIT_M; flagged when the car stops (or
+# rolls on, the stop still planned) PAST_M beyond it. It's the model's point, not the painted line, which it can't see.
+# The point drifts ahead a little as the car nears it (~2-3 m); a jump of more than RECOMMIT_M is a new stop (or none).
+COMMIT_M, PAST_M, RECOMMIT_M, STOP_STALE_S = 15.0, 3.0, 8.0, 1.5
+# A wheel on a lane line: the gap from the car's side to the line (the model's lane lines, when it's sure of them), with
+# openpilot steering, no turn signal, no hands, above LANE_MPH, for LANE_S.
+HALF_WIDTH = 0.93  # m: half the Accord's width (1.86 m)
+LANE_PROB, LANE_MPH, LANE_S = 0.5, 25.0, 0.3
+# The steering held at its limit (the most torque openpilot may use: not to be raised): SAT_S on end, no hands.
+SAT_OUT, SAT_S, SAT_MPH = 0.98, 1.0, 15.0
+TAKEOVERS = ('gas', 'brake', 'wheel push', 'disengaged')  # a photo at each
+MAX_PHOTOS = 4
+PHOTO_DIR = OUT_DIR / 'photos'  # <day>/<clip time>_<n>.jpg, the last KEEP_DAYS days
+YOLO_STALE_S = 1.5  # stopsignd checks 2-4 frames a second; older than this: it isn't running
+# The car's radar objects (Honda, CAN FD): bus 1, 64-byte slots at 0x062-0x080, 15 Hz. Bytes 6-7: distance (low 12
+# bits, x 0.053 m) and status (top 4: 0 empty, 1 normal, 3 far, 7 close); 8-9: lateral ((v - 0x6000) x 0.01 m);
+# 29: motion (2 moving, 0 stopped, 1 oncoming, 3/4 stopped-ish: likely); 35: maybe the kind (0-4, not decoded yet).
+RADAR_BUS, RADAR_ADDRS = 1, frozenset(range(0x062, 0x082, 2))
+RADAR_STALE_S, RADAR_LANE_M, RADAR_RAW_HZ = 0.3, 2.5, 5
 
 COLS = ['t', 'mph', 'a', 'gas', 'brake', 'eng', 'lat', 'wheel', 'rate', 'drv', 'press', 'model_deg', 'target_deg', 'out',
-        'model_a', 'sent_a', 'stop_x', 'min_v', 'lead_d', 'lead_v', 'set_mph', 'lock_mph', 'blink']
+        'model_a', 'sent_a', 'stop_x', 'min_v', 'lead_d', 'lead_v', 'set_mph', 'lock_mph', 'blink', 'lane_l', 'lane_r',
+        'sat', 'yolo_stop', 'people', 'obj_d', 'obj_lat', 'obj_move', 'obj_kind', 'obj_n']
 COL_HELP = {
   't': 's from the first trigger', 'mph': 'speed', 'a': "the car's acceleration (m/s2)", 'gas': 'gas pedal',
   'brake': 'brake pedal', 'eng': 'openpilot engaged', 'lat': 'openpilot steering', 'wheel': 'wheel angle (deg)',
@@ -64,6 +89,11 @@ COL_HELP = {
   'sent_a': 'what was sent (with stop-line assist and Speed Lock)', 'stop_x': "the model's planned stop (m ahead)",
   'min_v': "the model's slowest planned speed (m/s)", 'lead_d': 'car ahead (m)', 'lead_v': "its speed (m/s)",
   'set_mph': 'set speed', 'lock_mph': 'Speed Lock holding (mph)', 'blink': 'turn signal (L/R)',
+  'lane_l': 'gap from the car to the left lane line (m; 0 or less: on it)', 'lane_r': 'the same, right',
+  'sat': 'steering at its limit', 'yolo_stop': 'stop sign seen by the YOLO detector (score %)',
+  'people': 'YOLO: person 1, bicycle 2, motorcycle 4 ahead (added up)', 'obj_d': "car's radar: nearest object ahead (m)",
+  'obj_lat': 'its side offset (m)', 'obj_move': 'its motion code (2 moving, 0 stopped, 1 oncoming)',
+  'obj_kind': 'its kind code (not decoded yet)', 'obj_n': 'radar objects seen',
 }
 
 
@@ -82,6 +112,64 @@ class BlackBox:
     self.clip: dict | None = None
     self.saved = 0
     self.push: dict | None = None  # the push on the wheel going on: start t, start wheel, peak torque, counted
+    self.odo = 0.0  # m driven
+    self.stop_at: float | None = None  # odo where the model planned to stop (once within COMMIT_M)
+    self.stop_seen = 0.0
+    self.lane_since: dict[str, float] = {}
+    self.sat_since: float | None = None
+    self.photo = lambda rel: None  # takes a road photo into PHOTO_DIR / rel (main(): the Photos thread)
+    self.radar_raw = list  # the radar's raw slots now: [[addr, hex], ...] (main(): Radar)
+
+  def _past_stop(self, p: dict, s: dict) -> float | None:
+    """How far past the model's stop point the car ended up, once per stop (else None)."""
+    self.odo += max(0.0, s['mph'] / MPH) * max(0.0, s['t'] - p['t'])
+    if not s['eng'] or s['gas']:
+      self.stop_at = None
+      return None
+    if s.get('stop_x') is not None and s['mph'] > 1.0:
+      if s['stop_x'] <= COMMIT_M and (self.stop_at is None or self.odo + s['stop_x'] > self.stop_at + RECOMMIT_M):
+        self.stop_at = self.odo + s['stop_x']
+      if self.stop_at is not None:
+        self.stop_seen = s['t']
+    if self.stop_at is None:
+      return None
+    past = self.odo - self.stop_at
+    if s['mph'] < STOP_MPH:  # stopped: judged once
+      self.stop_at = None
+      return past if past >= PAST_M else None
+    if s['t'] - self.stop_seen > STOP_STALE_S:  # the stop isn't planned any more (a green light): not a miss
+      self.stop_at = None
+      return None
+    if past >= PAST_M and s.get('stop_x') is not None:  # rolling on past it, the stop still planned
+      self.stop_at = None
+      return past
+    return None
+
+  def _on_line(self, s: dict) -> str | None:
+    """'L' / 'R' once the car's side has been on that lane line for LANE_S (once until it leaves the line)."""
+    hit = None
+    for side in ('l', 'r'):
+      gap = s.get('lane_' + side)
+      if gap is not None and gap <= 0.0 and s['lat'] and not s.get('blink') and not s['press'] and s['mph'] >= LANE_MPH:
+        since = self.lane_since.setdefault(side, s['t'])
+        if since is not None and s['t'] - since >= LANE_S:
+          hit = hit or side.upper()
+          self.lane_since[side] = None
+      else:
+        self.lane_since.pop(side, None)
+    return hit
+
+  def _held_at_limit(self, s: dict) -> bool:
+    """True once the steering has been at its limit for SAT_S (once until it comes off it)."""
+    if not (s.get('sat') and s['lat'] and not s['press'] and s['mph'] >= SAT_MPH):
+      self.sat_since = None
+      return False
+    if self.sat_since is None:
+      self.sat_since = s['t']
+    if s['t'] - self.sat_since >= SAT_S:
+      self.sat_since = float('inf')
+      return True
+    return False
 
   def _push(self, s: dict) -> bool:
     """True once per push, when it turns out to be a real one (PUSH_*)."""
@@ -123,9 +211,17 @@ class BlackBox:
       out.append('speed lock on' if s['lock_mph'] is not None else 'speed lock off')
     if s.get('alert') and s.get('alert_level') in ACT_ALERTS and s.get('alert') != p.get('alert'):
       out.append(f"alert: {s['alert']}")
+    past = self._past_stop(p, s)
+    if past is not None:
+      out.append(f'past stop point ({past:.1f} m)')
+    side = self._on_line(s)
+    if side:
+      out.append(f'on lane line ({side})')
+    if self._held_at_limit(s):
+      out.append('steering at limit')
     keep = []
     for k in out:
-      kind = 'alert' if k.startswith('alert') else k
+      kind = 'alert' if k.startswith('alert') else k.split(' (')[0]
       if k == 'mark' or s['t'] - self.last.get(kind, -1e9) >= COOLDOWN_S:
         self.last[kind] = s['t']
         keep.append(k)
@@ -139,6 +235,9 @@ class BlackBox:
     done = None
     if self.clip is not None:
       self.clip['samples'].append(s)
+      self.clip['n'] += 1
+      if self.clip['n'] % (HZ // RADAR_RAW_HZ) == 0:
+        self._add_radar(s['t'])
     if hits:
       if self.clip is None:
         ctx = {}
@@ -146,21 +245,50 @@ class BlackBox:
           ctx = self.context() or {}
         except Exception:
           pass
-        self.clip = {'t0': s['t'], 'wall': self.now_wall(), 'samples': list(self.buf), 'hits': [], 'ctx': ctx}
+        self.clip = {'t0': s['t'], 'wall': self.now_wall(), 'samples': list(self.buf), 'hits': [], 'ctx': ctx,
+                     'photos': [], 'radar': [], 'n': 0}
+        self._add_radar(s['t'])
+        self._take_photo(s['t'])
+      elif any(h in TAKEOVERS for h in hits):
+        self._take_photo(s['t'])
       self.clip['hits'] += [(s['t'], h) for h in hits]
       self.clip['end'] = min(s['t'] + POST_S, self.clip['t0'] + MAX_S)
     if self.clip is not None and s['t'] >= self.clip['end']:
       done = self.finish()
     return done
 
+  def _take_photo(self, t: float) -> None:
+    c = self.clip
+    if c is None or len(c['photos']) >= MAX_PHOTOS:
+      return
+    name = time.strftime('%H-%M-%S', time.localtime(c['wall'])) + f"_{len(c['photos']) + 1}.jpg"
+    c['photos'].append([t, name])
+    try:
+      self.photo(time.strftime('%Y-%m-%d', time.localtime(c['wall'])) + '/' + name)
+    except Exception:
+      pass
+
+  def _add_radar(self, t: float) -> None:
+    try:
+      slots = self.radar_raw()
+    except Exception:
+      slots = []
+    if slots:
+      self.clip['radar'].append([t, slots])
+
   def finish(self) -> dict | None:
     c, self.clip = self.clip, None
     if c is None:
       return None
     t0 = c['t0']
-    rows = [[_r(x['t'] - t0)] + [x[k] for k in COLS[1:]] for x in c['samples']]
-    return {'v': 1, 'time': round(c['wall']), 'local': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(c['wall'])),
-            'triggers': [[_r(t - t0), h] for t, h in c['hits']], 'ctx': c['ctx'], 'cols': COLS, 'rows': rows}
+    rows = [[_r(x['t'] - t0)] + [x.get(k) for k in COLS[1:]] for x in c['samples']]
+    out = {'v': 1, 'time': round(c['wall']), 'local': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(c['wall'])),
+           'triggers': [[_r(t - t0), h] for t, h in c['hits']], 'ctx': c['ctx'], 'cols': COLS, 'rows': rows}
+    if c.get('photos'):
+      out['photos'] = [[_r(t - t0), n] for t, n in c['photos']]  # in PHOTO_DIR/<day>/ and Drive's <day>/
+    if c.get('radar'):
+      out['radar'] = [[_r(t - t0), sl] for t, sl in c['radar']]  # [[addr, 64 bytes hex], ...] RADAR_RAW_HZ a second
+    return out
 
   @property
   def saving(self) -> bool:
@@ -204,7 +332,7 @@ class DriveSync:
       return False
 
   def waiting(self) -> int:
-    return sum(1 for _ in self.outbox.glob('*/*.json')) if self.outbox.exists() else 0
+    return sum(1 for f in self.outbox.glob('*/*') if f.suffix in ('.json', '.jpg')) if self.outbox.exists() else 0
 
   def send(self) -> bool:
     """One try: everything in the outbox up to Drive. True when nothing is left waiting."""
@@ -215,7 +343,7 @@ class DriveSync:
         return False
       from openpilot.selfdrive.dashcam import upload
       cmd = [str(upload.RCLONE), 'move', str(self.outbox), f"{upload.REMOTE}:{REMOTE_FOLDER}", '--include', '*/*.json',
-             '--delete-empty-src-dirs', '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
+             '--include', '*/*.jpg', '--delete-empty-src-dirs', '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
       self.run(cmd, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
       pass
@@ -233,7 +361,8 @@ class DriveSync:
 
 
 def prune(out_dir: Path, now: float, keep_days: int = KEEP_DAYS) -> None:
-  """Delete the day files older than keep_days."""
+  """Delete the day files (and day photo folders) older than keep_days."""
+  import shutil
   cutoff = time.strftime('%Y-%m-%d', time.localtime(now - keep_days * 86400))
   for f in out_dir.glob('????-??-??.jsonl'):
     if f.stem < cutoff:
@@ -241,6 +370,9 @@ def prune(out_dir: Path, now: float, keep_days: int = KEEP_DAYS) -> None:
         f.unlink()
       except OSError:
         pass
+  for d in (out_dir / PHOTO_DIR.name).glob('????-??-??'):
+    if d.name < cutoff:
+      shutil.rmtree(d, ignore_errors=True)
 
 
 def mark(path: Path = MARK_PATH) -> None:
@@ -320,7 +452,123 @@ def sample(sm, gps_service: str, lock_mph) -> dict:
     'set_mph': _r(cs.vCruise / 1.609344, 0) if cs.vCruise > 0 else None, 'lock_mph': lock_mph,
     'blink': 'L' if cs.leftBlinker else 'R' if cs.rightBlinker else None,
     'alert': str(ss.alertText1) if ss.alertText1 else '', 'alert_level': str(ss.alertStatus),
+    **lane_gaps(md), 'sat': int(pid is not None and abs(pid.output) >= SAT_OUT),
   }
+
+
+def lane_gaps(md) -> dict:
+  """The gap from each side of the car to its lane line, where the car is now (m; None when the model isn't sure)."""
+  out: dict = {'lane_l': None, 'lane_r': None}
+  try:
+    lines, probs = md.laneLines, md.laneLineProbs
+    if len(lines) >= 3 and len(probs) >= 3:
+      for key, i, sign in (('lane_l', 1, -1.0), ('lane_r', 2, 1.0)):
+        if probs[i] >= LANE_PROB and len(lines[i].y):
+          out[key] = _r(sign * lines[i].y[0] - HALF_WIDTH)
+  except (AttributeError, IndexError, TypeError):
+    pass
+  return out
+
+
+class Yolo:
+  """stopsignd's newest message (customReservedRawData2): (version, stop 0/1, score %, box height / 4, people flags)."""
+  VERSION = 1
+
+  def __init__(self):
+    self.raw, self.t = b'', -1e9
+
+  def feed(self, raw: bytes, t: float) -> None:
+    if len(raw) >= 2 and raw[0] == self.VERSION:
+      self.raw, self.t = bytes(raw), t
+
+  def fields(self, t: float) -> dict:
+    if t - self.t > YOLO_STALE_S:
+      return {'yolo_stop': None, 'people': None}  # not running (the YoloStopSign switch is off)
+    r = self.raw
+    return {'yolo_stop': r[2] if r[1] == 1 and len(r) > 2 else 0, 'people': r[4] if len(r) > 4 else 0}
+
+
+class Radar:
+  """The car's radar object slots (RADAR_* above), the newest of each."""
+  def __init__(self):
+    self.slots: dict[int, tuple[float, bytes]] = {}
+
+  def feed(self, frames, t: float) -> None:
+    """frames: (address, bus, data) of one can message."""
+    for addr, bus, dat in frames:
+      if bus == RADAR_BUS and addr in RADAR_ADDRS and len(dat) >= 64:
+        self.slots[addr] = (t, bytes(dat[:64]))
+
+  def _live(self, t: float):
+    for addr, (ts, d) in sorted(self.slots.items()):
+      if t - ts <= RADAR_STALE_S and (d[6] | d[7] << 8) != 0:
+        yield addr, d
+
+  @staticmethod
+  def decode(d: bytes) -> dict:
+    dr = d[6] | d[7] << 8
+    return {'d': round((dr & 0xFFF) * 0.053, 1), 'status': dr >> 12, 'lat': round(((d[8] | d[9] << 8) - 0x6000) * 0.01, 1),
+            'move': d[29], 'kind': d[35]}
+
+  def fields(self, t: float) -> dict:
+    objs = [self.decode(d) for _, d in self._live(t)]
+    ahead = [o for o in objs if abs(o['lat']) <= RADAR_LANE_M]
+    o = min(ahead, key=lambda o: o['d']) if ahead else None
+    return {'obj_d': o['d'] if o else None, 'obj_lat': o['lat'] if o else None, 'obj_move': o['move'] if o else None,
+            'obj_kind': o['kind'] if o else None, 'obj_n': len(objs)}
+
+  def raw(self, t: float) -> list:
+    return [[addr, d.hex()] for addr, d in self._live(t)]
+
+
+class Photos:
+  """Road photos, taken in their own thread so the 20 Hz loop never waits: the wide road camera's newest frame, shrunk
+  to 640x400, as a JPEG into PHOTO_DIR/<day>/, and the outbox's <day>/ too when Google Drive is on."""
+  def __init__(self, drive: 'DriveSync | None' = None, photo_dir: Path = PHOTO_DIR):
+    self.drive, self.photo_dir = drive, photo_dir
+    self.todo: deque[str] = deque(maxlen=8)
+    self.wake = threading.Event()
+
+  def take(self, rel: str) -> None:
+    self.todo.append(rel)
+    self.wake.set()
+
+  def save(self, rel: str, jpeg: bytes) -> None:
+    to_drive = self.drive is not None and self.drive.enabled()
+    for base in [self.photo_dir] + ([self.drive.outbox] if to_drive else []):
+      p = base / rel
+      p.parent.mkdir(parents=True, exist_ok=True)
+      p.write_bytes(jpeg)
+    if to_drive:
+      self.drive.wake.set()
+
+  def loop(self) -> None:
+    import io
+    from PIL import Image
+    from msgq.visionipc import VisionIpcClient
+    from openpilot.cereal.visionipc import VisionStreamType
+    from openpilot.selfdrive.dashcam.stopsignd import FrameShrinker
+    client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_WIDE_ROAD, True)
+    shrink = FrameShrinker()
+    while True:
+      self.wake.wait()
+      self.wake.clear()
+      while self.todo:
+        rel = self.todo.popleft()
+        try:
+          if not (client.is_connected() or client.connect(False)):
+            continue
+          buf = client.recv(timeout_ms=200)
+          if buf is None:
+            continue
+          out = io.BytesIO()
+          Image.fromarray(shrink(buf)).save(out, 'JPEG', quality=75)
+          self.save(rel, out.getvalue())
+        except Exception:
+          pass
+
+  def start(self) -> None:
+    threading.Thread(target=self.loop, daemon=True, name='blackbox-photos').start()
 
 
 def _lock_mph() -> float | None:
@@ -357,6 +605,9 @@ def main() -> None:
                             'radarState', 'liveMapDataSP', gps_service], poll='carState',
                            ignore_alive=['liveMapDataSP', gps_service])
   pm = messaging.PubMaster(['blackBox'])
+  can_sock = messaging.sub_sock('can', conflate=False, timeout=0)
+  yolo_sock = messaging.sub_sock('customReservedRawData2', conflate=True, timeout=0)
+  radar, yolo = Radar(), Yolo()
 
   def context() -> dict:
     ctx: dict = {'model': _model_name(bool(getattr(sm['modelV2'], 'big', False))),
@@ -377,15 +628,28 @@ def main() -> None:
   box = BlackBox(context=context)
   drive = DriveSync()
   drive.start()
+  photos = Photos(drive)
+  photos.start()
+  box.photo = photos.take
+  box.radar_raw = lambda: radar.raw(time.monotonic())
   n, lock, seen_mark, marked_until = 0, None, _mark_time(), 0.0
   write_status(False, 0.0)
   cloudlog.info("blackbox: started")
   while True:
     sm.update()
     n += 1
+    try:
+      now = time.monotonic()
+      for m in messaging.drain_sock(can_sock):  # every message, so no radar slot is missed
+        radar.feed(((f.address, f.src, f.dat) for f in m.can if f.src == RADAR_BUS and f.address in RADAR_ADDRS), now)
+    except Exception as e:
+      cloudlog.warning(f"blackbox: radar {e}")
     if n % (100 // HZ):
       continue
     try:
+      m = messaging.recv_sock(yolo_sock)
+      if m is not None:
+        yolo.feed(bytes(m.customReservedRawData2), now)
       marked = False
       if n % 25 == 0:  # 4 times a second
         lock = _lock_mph()
@@ -393,7 +657,9 @@ def main() -> None:
         if mt > seen_mark:
           seen_mark, marked, marked_until = mt, True, time.time() + MARKED_SHOW_S
       was = box.saving
-      clip = box.add(sample(sm, gps_service, lock), marked)
+      s = sample(sm, gps_service, lock)
+      s.update(yolo.fields(now), **radar.fields(now))
+      clip = box.add(s, marked)
       if clip is not None:
         msg = messaging.new_message('blackBox')
         msg.blackBox.data = pack(clip)

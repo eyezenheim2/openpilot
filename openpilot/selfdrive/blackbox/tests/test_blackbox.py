@@ -175,3 +175,147 @@ def test_nothing_goes_to_drive_with_google_drive_off(tmp_path):
 def test_hey_comma_mark_that():
   assert parse(['mark', 'that']).name == 'mark'
   assert parse(['mark']).name == 'mark'
+
+
+# ---------------------------------------------------------------- the five additions (Dec 14)
+
+def _approach(box, stop_short_m, t0=0.0):
+  """Drives up to a stop the model plans 40 m ahead, at 25 mph slowing evenly; the car stops stop_short_m before the
+  model's point (negative: past it). Returns the clips."""
+  clips, x, v = [], 0.0, 11.2
+  end = 40.0 - stop_short_m
+  dec = v * v / (2.0 * end)
+  t = t0
+  for _ in range(int(30 * bb.HZ)):
+    t += 1.0 / bb.HZ
+    v = max(0.0, v - dec / bb.HZ)
+    x += v / bb.HZ
+    c = box.add(_s(t, mph=v * bb.MPH, stop_x=max(0.0, 40.0 - x) if v > 0.2 else None))
+    clips += [c] if c else []
+  for _ in range(int(15 * bb.HZ)):
+    t += 1.0 / bb.HZ
+    c = box.add(_s(t, mph=0.0))
+    clips += [c] if c else []
+  return clips
+
+
+def test_stopping_past_the_models_stop_point_saves_a_clip(tmp_path):
+  clips = _approach(bb.BlackBox(out_dir=tmp_path), stop_short_m=-5.0)
+  hits = [h for c in clips for _, h in c['triggers']]
+  assert any(h.startswith('past stop point (') for h in hits), hits
+
+
+def test_stopping_before_the_models_stop_point_is_fine(tmp_path):
+  clips = _approach(bb.BlackBox(out_dir=tmp_path), stop_short_m=2.0)
+  assert not any(h.startswith('past stop point') for c in clips for _, h in c['triggers'])
+
+
+def test_a_stop_that_goes_away_green_light_is_not_a_miss(tmp_path):
+  # the planned stop stays 12 m ahead and never comes closer (the light is green, the model unsure)
+  clips = _drive(bb.BlackBox(out_dir=tmp_path), 30, stop_x=(5.0, 12.0), mph=(0.0, 25.0))
+  # a stop planned 10 m ahead, then the light turns green and the plan goes away: driving on isn't a miss
+  box = bb.BlackBox(out_dir=tmp_path)
+  for i in range(30 * bb.HZ):
+    t = i / bb.HZ
+    c = box.add(_s(t, mph=20.0, stop_x=10.0 - 8.9 * (t - 5.0) if 5.0 <= t < 5.5 else None))
+    clips += [c] if c else []
+  assert not any(h.startswith('past stop point') for c in clips for _, h in c['triggers'])
+
+
+def test_a_wheel_on_the_lane_line_without_signal_saves_a_clip(tmp_path):
+  clips = _drive(bb.BlackBox(out_dir=tmp_path), 40, lane_l=(0.0, 0.4), lane_r=(10.0, -0.05))
+  hits = [h for c in clips for _, h in c['triggers']]
+  assert hits.count('on lane line (R)') == 1  # once while it stays on the line
+
+
+def test_on_the_line_with_the_turn_signal_is_a_lane_change(tmp_path):
+  clips = _drive(bb.BlackBox(out_dir=tmp_path), 40, lane_r=(10.0, -0.05), blink=(9.0, 'R'))
+  assert clips == []
+
+
+def test_steering_at_its_limit_for_a_second_saves_a_clip(tmp_path):
+  short = _drive(bb.BlackBox(out_dir=tmp_path), 40, sat=(10.0, 1), **{'mph': (0.0, 40.0)})
+  assert [h for c in short for _, h in c['triggers']] == ['steering at limit']
+  flicker = bb.BlackBox(out_dir=tmp_path)
+  clips = []
+  for i in range(40 * bb.HZ):
+    c = flicker.add(_s(i / bb.HZ, sat=int(i % 10 < 5)))  # half a second on, half off
+    clips += [c] if c else []
+  assert clips == []
+
+
+def test_photos_at_the_first_trigger_and_each_takeover(tmp_path):
+  box = bb.BlackBox(out_dir=tmp_path, now_wall=lambda: 1765700000.0)
+  taken = []
+  box.photo = taken.append
+  clips = _drive(box, 50, lock_mph=(10.0, 45), gas=(14.0, 1), brake=(17.0, 1))
+  assert len(clips) == 1
+  names = [n for _, n in clips[0]['photos']]
+  assert len(names) == 3 and names[0].endswith('_1.jpg') and names[2].endswith('_3.jpg')
+  assert taken == [time.strftime('%Y-%m-%d', time.localtime(1765700000.0)) + '/' + n for n in names]
+
+
+def test_a_photo_that_fails_never_stops_the_clip(tmp_path):
+  box = bb.BlackBox(out_dir=tmp_path)
+  box.photo = lambda rel: 1 / 0
+  assert len(_drive(box, 40, brake=(20.0, 1))) == 1
+
+
+def _slot(dist_m, lat_m, move, kind=0, status=1):
+  d = bytearray(64)
+  dr = int(dist_m / 0.053) | status << 12
+  d[6], d[7] = dr & 0xFF, dr >> 8
+  la = int(round(lat_m / 0.01)) + 0x6000
+  d[8], d[9] = la & 0xFF, la >> 8
+  d[29], d[35] = move, kind
+  return bytes(d)
+
+
+def test_radar_nearest_object_ahead_and_raw_slots():
+  r = bb.Radar()
+  r.feed([(0x062, 1, _slot(40.0, 0.3, 2)), (0x064, 1, _slot(12.0, 6.0, 0)), (0x066, 1, _slot(25.0, -0.8, 0, kind=3)),
+          (0x068, 1, bytes(64)), (0x066, 0, _slot(5.0, 0.0, 1)), (0x123, 1, _slot(5.0, 0.0, 1))], t=100.0)
+  f = r.fields(100.1)
+  assert f['obj_n'] == 3 and f['obj_move'] == 0 and f['obj_kind'] == 3  # the one 25 m ahead in our lane, stopped
+  assert abs(f['obj_d'] - 25.0) < 0.1 and abs(f['obj_lat'] + 0.8) < 0.02
+  assert [a for a, _ in r.raw(100.1)] == [0x062, 0x064, 0x066] and len(r.raw(100.1)[0][1]) == 128
+  assert r.fields(101.0)['obj_n'] == 0 and r.raw(101.0) == []  # old: gone
+
+
+def test_radar_slots_go_into_the_clip(tmp_path):
+  box = bb.BlackBox(out_dir=tmp_path)
+  box.radar_raw = lambda: [[0x062, '00' * 64]]
+  c = _drive(box, 40, brake=(20.0, 1))[0]
+  assert len(c['radar']) >= 4 * bb.RADAR_RAW_HZ and c['radar'][0][1] == [[0x062, '00' * 64]]
+
+
+def test_yolo_fields():
+  y = bb.Yolo()
+  assert y.fields(0.0) == {'yolo_stop': None, 'people': None}  # stopsignd isn't running
+  y.feed(bytes((1, 1, 87, 30, 1)), 10.0)
+  assert y.fields(10.5) == {'yolo_stop': 87, 'people': 1}
+  y.feed(bytes((1, 0, 0, 0, 2)), 11.0)
+  assert y.fields(11.2) == {'yolo_stop': 0, 'people': 2}
+  assert y.fields(13.0) == {'yolo_stop': None, 'people': None}
+
+
+def test_lane_gaps_from_the_model():
+  import types
+  ln = lambda y: types.SimpleNamespace(y=[y])
+  md = types.SimpleNamespace(laneLines=[ln(-5.5), ln(-1.7), ln(1.0), ln(5.0)], laneLineProbs=[0.2, 0.9, 0.8, 0.1])
+  g = bb.lane_gaps(md)
+  assert g == {'lane_l': round(1.7 - bb.HALF_WIDTH, 2), 'lane_r': round(1.0 - bb.HALF_WIDTH, 2)}
+  md.laneLineProbs = [0.2, 0.3, 0.8, 0.1]
+  assert bb.lane_gaps(md)['lane_l'] is None
+
+
+def test_photos_go_to_the_comma_and_drive(tmp_path):
+  class _D:
+    outbox = tmp_path / 'outbox'
+    wake = __import__('threading').Event()
+    enabled = staticmethod(lambda: True)
+  p = bb.Photos(_D(), photo_dir=tmp_path / 'photos')
+  p.save('2026-12-14/10-00-00_1.jpg', b'jpg')
+  assert (tmp_path / 'photos/2026-12-14/10-00-00_1.jpg').read_bytes() == b'jpg'
+  assert (tmp_path / 'outbox/2026-12-14/10-00-00_1.jpg').exists() and _D.wake.is_set()
+  assert bb.DriveSync(outbox=tmp_path / 'outbox', enabled=lambda: True).waiting() == 1
