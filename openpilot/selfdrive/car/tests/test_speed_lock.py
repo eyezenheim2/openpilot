@@ -1,4 +1,4 @@
-"""Hold the gas 3 s to set the speed (speed_lock.py)."""
+﻿"""Hold the gas 3 s to set the speed (speed_lock.py)."""
 import json
 
 import pytest
@@ -401,6 +401,44 @@ def test_back_on_after_a_red_light_going_straight_on():
   assert gh.RESUME_MPH <= first_on < gh.RESUME_MPH + 1  # back on at 15 mph
   assert all(h == 45 * MPH for mph, h in went if mph >= first_on)  # and stays on pulling away
   assert any(e['ev'] == 'back on' and e['held_mph'] == 45 and 30.0 <= e['stop_s'] <= 30.5 for e in log)
+
+
+def _ramp(p, a=0.0, n=100):
+  steps = []
+  for _ in range(n):
+    a = min(2.0, p.a_max(a))
+    steps.append(a)
+  return steps
+
+
+def test_picking_back_up_after_a_red_light_is_twice_as_fast():
+  # Dec 14, 9:34:19: back on at 15 mph under a 35 lock, the 0.3 cap crawled 15 to 23 mph in 12 s
+  assert gh.PICKUP_A_MAX == 2 * gh.HOLD_A_MAX and gh.PICKUP_JERK == 2 * gh.HOLD_JERK
+  p = _ph(45)
+  went = _red_light(p, go_mph=20)
+  assert went[-1][1] == 45 * MPH and p.picking_up
+  steps = _ramp(p, a=-0.2)
+  assert steps[0] == gh.PICKUP_JERK * p.dt  # from braking: still a smooth ramp, not a step
+  assert all(b - a <= gh.PICKUP_JERK * p.dt + 1e-9 for a, b in zip(steps, steps[1:]))
+  assert max(steps) == gh.PICKUP_A_MAX and 1.5 <= steps.index(gh.PICKUP_A_MAX) * p.dt <= 2.5  # up to it in ~2 s
+  assert p.a_max(1.4) == gh.PICKUP_A_MAX  # the model asking more: capped there (a drop, never a jump up)
+  # a car close ahead: as gentle as ever
+  p.update(20 * MPH, False, True, 10.0)
+  assert p.a_max(0.6) == gh.FOLLOW_A_MAX
+  p.update(20 * MPH, False, False, 0.0, plan_min_v=20 * MPH)
+  p.update(20 * MPH, False, False, 0.0, plan_min_v=20 * MPH)  # it's gone
+  assert p.picking_up and p.a_max() == gh.PICKUP_A_MAX
+  # nearly at the locked speed: the last of it is as gentle as any hold
+  assert p.update((45 - gh.PICKUP_DONE_MPH) * MPH, False, False, 0.0, plan_min_v=42 * MPH) == 45 * MPH
+  assert not p.picking_up and p.a_max() == gh.HOLD_A_MAX
+  p.update(30 * MPH, False, False, 0.0, plan_min_v=30 * MPH)  # it doesn't come back on the way down
+  assert not p.picking_up
+
+
+def test_an_ordinary_hold_is_as_gentle_as_ever():
+  p = _ph(45)
+  p.update(40 * MPH, False, False, 0.0)
+  assert not p.picking_up and max(_ramp(p)) == gh.HOLD_A_MAX
 
 
 @pytest.mark.parametrize('why', ['turn signal', 'wheel turned', 'long stop', 'car close ahead', 'person', 'over the limit',
