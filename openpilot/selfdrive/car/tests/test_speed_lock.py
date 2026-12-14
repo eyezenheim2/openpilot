@@ -112,9 +112,9 @@ def test_a_set_speed_changed_otherwise_ends_it(tmp_path):
 
 def test_holding_again_sets_a_new_speed(tmp_path):
   h, clock = _held(tmp_path)
-  _run(h, clock, 3.2, 72, gas=True)
-  got = _run(h, clock, 0.1, 72)
-  assert len(got) == 1 and abs(got[0] - 72 * gh.MPH_TO_KPH) < 1e-6 and h.active
+  _run(h, clock, 3.2, 68, gas=True)
+  got = _run(h, clock, 0.1, 68)
+  assert len(got) == 1 and abs(got[0] - 68 * gh.MPH_TO_KPH) < 1e-6 and h.active
 
 
 def test_the_planner_only_believes_a_fresh_hold(tmp_path):
@@ -274,16 +274,22 @@ def test_city_streets_from_25_mph(tmp_path):
   assert len(got) == 1 and abs(got[0] - 26 * gh.MPH_TO_KPH) < 1e-6 and h.active
 
 
-def test_never_over_80(tmp_path):
+def test_never_over_70(tmp_path):
+  assert gh.CEILING_MPH == 70 and gh.CEILING_KPH / gh.MPH_TO_KPH <= 70.0
   h, clock = _hold(tmp_path)
-  _run(h, clock, 3.2, 86, gas=True, v_cruise=65 * gh.MPH_TO_KPH)
-  got = _run(h, clock, 0.05, 86, v_cruise=65 * gh.MPH_TO_KPH)
-  assert len(got) == 1 and abs(got[0] - 80 * gh.MPH_TO_KPH) < 1e-6  # let go at 86: 80
-  # the set speed already over 80 (the buttons): no hold
+  _run(h, clock, 3.2, 78, gas=True, v_cruise=65 * gh.MPH_TO_KPH)
+  got = _run(h, clock, 0.05, 78, v_cruise=65 * gh.MPH_TO_KPH)
+  assert len(got) == 1 and abs(got[0] - 70 * gh.MPH_TO_KPH) < 1e-6  # let go at 78: 70
+  # let go at 70 exactly: 70
   h, clock = _hold(tmp_path)
-  _run(h, clock, 3.2, 70, gas=True, v_cruise=85 * gh.MPH_TO_KPH)
-  assert _run(h, clock, 0.1, 70, v_cruise=85 * gh.MPH_TO_KPH) == [] and not h.active
-  # km/h: 128 at most
+  _run(h, clock, 3.2, 70, gas=True, v_cruise=60 * gh.MPH_TO_KPH)
+  got = _run(h, clock, 0.05, 70, v_cruise=60 * gh.MPH_TO_KPH)
+  assert len(got) == 1 and abs(got[0] - 70 * gh.MPH_TO_KPH) < 1e-6
+  # the set speed already over 70 (the buttons): no hold
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 3.2, 65, gas=True, v_cruise=75 * gh.MPH_TO_KPH)
+  assert _run(h, clock, 0.1, 65, v_cruise=75 * gh.MPH_TO_KPH) == [] and not h.active
+  # km/h: 112 at most
   h, clock = _hold(tmp_path)
   for _ in range(310):
     h.update(True, 140 / 3.6, True, False, False, 100.0, True)
