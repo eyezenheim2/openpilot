@@ -1,4 +1,4 @@
-"""Hold the gas 3 s to set the speed (speed_lock.py)."""
+﻿"""Hold the gas 3 s to set the speed (speed_lock.py)."""
 import json
 
 import pytest
@@ -403,38 +403,31 @@ def test_back_on_after_a_red_light_going_straight_on():
   assert any(e['ev'] == 'back on' and e['held_mph'] == 45 and 30.0 <= e['stop_s'] <= 30.5 for e in log)
 
 
-def _ramp(p, a=0.0, n=100, v=0.0):
+def _ramp(p, a=0.0, n=100):
   steps = []
   for _ in range(n):
-    a = min(2.0, p.a_max(a, v))
+    a = min(2.0, p.a_max(a))
     steps.append(a)
   return steps
 
 
-def test_chronos_pickup_by_speed():
-  assert gh.pickup_a(0.0) == gh.PICKUP_A[0] and gh.pickup_a(100.0) == gh.PICKUP_A[-1]
-  assert abs(gh.pickup_a(7.5 * MPH) - (1.6 + 1.55) / 2) < 1e-9
-  assert max(gh.PICKUP_A) <= 2.0 and all(c <= a + 0.1 for c, a in zip(gh.PICKUP_A_CLOSE, gh.PICKUP_A))
-  assert all(gh.pickup_a(m * MPH) > gh.HOLD_A_MAX for m in range(0, 36))  # always more than the 0.3 hold crawl
-
-
-def test_picking_back_up_after_a_red_light_like_chronos():
+def test_picking_back_up_after_a_red_light_is_twice_as_fast():
   # Dec 14, 9:34:19: back on at 15 mph under a 35 lock, the 0.3 cap crawled 15 to 23 mph in 12 s
+  assert gh.PICKUP_A_MAX == 2 * gh.HOLD_A_MAX and gh.PICKUP_JERK == 2 * gh.HOLD_JERK
   p = _ph(45)
   went = _red_light(p, go_mph=20)
   assert went[-1][1] == 45 * MPH and p.picking_up
-  v = 20 * MPH
-  steps = _ramp(p, a=-0.2, v=v)
-  assert steps[0] == gh.PICKUP_JERK * p.dt  # from braking: still a ramp, not a step
+  steps = _ramp(p, a=-0.2)
+  assert steps[0] == gh.PICKUP_JERK * p.dt  # from braking: still a smooth ramp, not a step
   assert all(b - a <= gh.PICKUP_JERK * p.dt + 1e-9 for a, b in zip(steps, steps[1:]))
-  assert max(steps) == gh.pickup_a(v) and abs(gh.pickup_a(v) - 0.9) < 1e-6  # Chronos's push at 20 mph, three times the hold's 0.3
-  assert p.a_max(1.4, v) == gh.pickup_a(v)  # the model asking more: capped there (a drop, never a jump up)
-  # a car close ahead: Chronos's push behind a car
-  p.update(v, False, True, 10.0)
-  assert p.a_max(0.9, v) == gh.pickup_a(v, close=True) < gh.pickup_a(v)
-  p.update(v, False, False, 0.0, plan_min_v=v)
-  p.update(v, False, False, 0.0, plan_min_v=v)  # it's gone
-  assert p.picking_up and p.a_max(None, v) == gh.pickup_a(v)
+  assert max(steps) == gh.PICKUP_A_MAX and 1.5 <= steps.index(gh.PICKUP_A_MAX) * p.dt <= 2.5  # up to it in ~2 s
+  assert p.a_max(1.4) == gh.PICKUP_A_MAX  # the model asking more: capped there (a drop, never a jump up)
+  # a car close ahead: as gentle as ever
+  p.update(20 * MPH, False, True, 10.0)
+  assert p.a_max(0.6) == gh.FOLLOW_A_MAX
+  p.update(20 * MPH, False, False, 0.0, plan_min_v=20 * MPH)
+  p.update(20 * MPH, False, False, 0.0, plan_min_v=20 * MPH)  # it's gone
+  assert p.picking_up and p.a_max() == gh.PICKUP_A_MAX
   # nearly at the locked speed: the last of it is as gentle as any hold
   assert p.update((45 - gh.PICKUP_DONE_MPH) * MPH, False, False, 0.0, plan_min_v=42 * MPH) == 45 * MPH
   assert not p.picking_up and p.a_max() == gh.HOLD_A_MAX

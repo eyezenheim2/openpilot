@@ -34,8 +34,8 @@ curve, a turn, an exit), curve speed and stop-line assist. It blends in over a b
   no turn signal and no turn of the wheel past RESUME_TURN_DEG since it ended (a turn onto another street), it's
   back to RESUME_MPH, no car close ahead, the model isn't slowing (its plan stays within RESUME_PLAN_SLACK of the
   speed now, no planned stop), no person or bike seen for PEOPLE_CLEAR_S, the held speed isn't over the map's speed
-  limit, and it happens within RESUME_WINDOW_S of moving off. Then it picks back up as Chronos pulled away from a stop
-  (PICKUP_A by speed, PICKUP_A_CLOSE with a car close ahead; PICKUP_JERK) until it's within PICKUP_DONE_MPH of the held speed,
+  limit, and it happens within RESUME_WINDOW_S of moving off. Then it picks back up twice as fast as a hold speeds up
+  (PICKUP_A_MAX, PICKUP_JERK; a car close ahead still FOLLOW_A_MAX) until it's within PICKUP_DONE_MPH of the held speed,
   then as gently as any hold; until the speed is back over the slowdown line a fall under RESUME_AGAIN_MPH ends it
   again (the next light).
 
@@ -94,28 +94,11 @@ HOLD_JERK = 0.15  # m/s3: and the speeding up in hold rises to that cap at most 
                   # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
                   # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
                   # and the car followed it without overshooting
-# Back on after a red light (at RESUME_MPH), picking back up to the held speed: as Chronos pulled away from a stop.
-# Dec 14 drive, 9:34:19: back on at 15 mph under a 35 lock, the model asked 1.0-1.5 but the 0.3 hold cap crawled
-# 15 to 23 mph in 12 s and the driver pressed the gas ("people will honk"). PICKUP_A: the median Chronos asked pulling
-# away by itself (Dec 2-12, 24 drives; a clear, straight road; the car followed it within ~0.1), by speed; _CLOSE:
-# with a car close ahead. Launch assist (controls/lib/launch_assist.py) uses the same push from the stop on.
-PICKUP_MPH = (0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 35.0)
-PICKUP_A = (1.0, 1.6, 1.55, 1.1, 0.9, 0.7, 0.5)  # m/s2
-PICKUP_A_CLOSE = (0.6, 1.4, 1.3, 1.2, 0.7, 0.4, 0.4)  # m/s2
-PICKUP_JERK = 1.5  # m/s3: it builds up this fast at most (Chronos went 0 to ~1.2 in the first second)
+PICKUP_A_MAX = 0.6  # m/s2: back on after a red light (at RESUME_MPH), picking back up to the held speed: twice HOLD_A_MAX.
+                    # Dec 14 drive, 9:34:19: back on at 15 mph under a 35 lock, the model asked 1.0-1.5 but the 0.3 cap
+                    # crawled 15 to 23 mph in 12 s and the driver pressed the gas ("people will honk")
+PICKUP_JERK = 0.3  # m/s3: ... and it builds up twice as fast too (0 to 0.6 in 2 s, the same smooth ramp)
 PICKUP_DONE_MPH = 3.0  # ... until this close to the held speed: the last of it is as gentle as any hold
-
-
-def pickup_a(v_ego: float, close: bool = False) -> float:
-  """Chronos's push pulling away at this speed (m/s), PICKUP_A_CLOSE with a car close ahead."""
-  ys = PICKUP_A_CLOSE if close else PICKUP_A
-  mph = v_ego * 2.23694
-  if mph <= PICKUP_MPH[0]:
-    return ys[0]
-  for (x0, y0), (x1, y1) in zip(zip(PICKUP_MPH, ys), zip(PICKUP_MPH[1:], ys[1:])):
-    if mph <= x1:
-      return y0 + (y1 - y0) * (mph - x0) / (x1 - x0)
-  return ys[-1]
 
 RESUME_PARAM = "SpeedLockResume"  # a hold a red-light stop ended comes back on when the car goes again
 PEOPLE_PARAM = "SpeedLockPedestrian"  # a person or bike ahead ends the hold
@@ -443,17 +426,17 @@ class PlannerHold:
 
   @property
   def picking_up(self) -> bool:
-    """Back on after a red light and still picking back up to the held speed (a_max: pickup_a)."""
+    """Back on after a red light and still picking back up to the held speed (a_max: PICKUP_A_MAX)."""
     return self.pickup_since is not None and self.pickup_since == self.current
 
-  def a_max(self, a_prev: float | None = None, v_ego: float = 0.0) -> float:
-    """The most speeding up in hold: picking back up after a red light, Chronos's push at v_ego (pickup_a), else
-    FOLLOW_A_MAX behind a close car, HOLD_A_MAX otherwise. With a_prev (the planner's last output), it also rises from
-    there (from 0 when braking) at most HOLD_JERK (PICKUP_JERK picking back up)."""
-    if self.picking_up:
-      cap, jerk = pickup_a(v_ego, self.close), PICKUP_JERK
-    elif self.close:
+  def a_max(self, a_prev: float | None = None) -> float:
+    """The most speeding up in hold: FOLLOW_A_MAX behind a close car, PICKUP_A_MAX picking back up after a red light,
+    else HOLD_A_MAX. With a_prev (the planner's last output), it also rises from there (from 0 when braking) at most
+    HOLD_JERK (PICKUP_JERK picking back up)."""
+    if self.close:
       cap, jerk = FOLLOW_A_MAX, HOLD_JERK
+    elif self.picking_up:
+      cap, jerk = PICKUP_A_MAX, PICKUP_JERK
     else:
       cap, jerk = HOLD_A_MAX, HOLD_JERK
     if a_prev is None:
