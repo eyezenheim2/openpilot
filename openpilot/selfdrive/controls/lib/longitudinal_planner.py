@@ -100,7 +100,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # a speed lock (selfdrive/car/speed_lock.py): on until the driver ends it, a real slowdown (not one a car ahead made)
     # or a person or bike ahead; back on after a red light openpilot stopped for by itself, going straight on
     cs = sm['carState']
-    self.speed_lock.observe(v_ego, cs.steeringAngleDeg, cs.leftBlinker or cs.rightBlinker, self._people_ahead(sm))
+    lead = sm['radarState'].leadOne
+    self.speed_lock.observe(v_ego, cs.steeringAngleDeg, cs.leftBlinker or cs.rightBlinker, self._people_ahead(sm),
+                            cs.aEgo, cs.gasPressed, cs.brakePressed, lead.present, lead.dRel)
     if reset_state:
       self.speed_lock.reset()
       v_hold = None
@@ -210,16 +212,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     """The model plans a full stop somewhere in its plan (a red light, a stop line): a speed lock lifts nothing then."""
     v = np.asarray(model.velocity.x)
     return bool(v.size and v.min() < speed_lock.STOP_V)
-
-  def _speed_limit(self) -> float | None:
-    """The map's (or the car's) speed limit here, m/s, or None if it isn't known (speed lock: nothing lifted well over it)."""
-    r = getattr(self, 'resolver', None)
-    try:
-      if r is not None and (r.speed_limit_valid or r.speed_limit_last_valid) and r.speed_limit_last > 0:
-        return float(r.speed_limit_last)
-    except AttributeError:
-      pass
-    return None
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
