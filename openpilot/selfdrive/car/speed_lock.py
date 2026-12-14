@@ -36,7 +36,8 @@ curve, a turn, an exit), curve speed and stop-line assist. It blends in over a b
   no turn signal and no turn of the wheel past RESUME_TURN_DEG since it ended (a turn onto another street), it's
   back to RESUME_MPH, no car close ahead, the model isn't slowing (its plan stays within RESUME_PLAN_SLACK of the
   speed now, no planned stop), no person or bike seen for PEOPLE_CLEAR_S, the held speed isn't over the map's speed
-  limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up as gently as any hold; until the speed is
+  limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up the driver's own way (pickup_learner.py:
+  learned from the driver's pickups from a stop, PICKUP_JERK) to PICKUP_DONE_MPH under the locked speed; until the speed is
   back over the slowdown line a fall under RESUME_AGAIN_MPH ends it again (the next light).
 - Safety pass (Dec 14 2026, so a lock never keeps the car going toward something):
   - firm braking at speed: the model's braking counts as firm earlier on the freeway (firm_a(): MODEL_FIRM_A in town,
@@ -64,6 +65,8 @@ import json
 import os
 import time
 from pathlib import Path
+
+from openpilot.selfdrive.car import pickup_learner
 
 PARAM = "GasHoldSetSpeed"
 TIME_PARAM = "GasHoldTime"  # how long the gas has to stay down: an index into HOLD_TIMES
@@ -129,6 +132,10 @@ RESUME_MPH = 15.0  # back on at this speed or more ...
 RESUME_TURN_DEG = 30.0  # ... unless the wheel turned this far (or a turn signal was on) since it ended
 RESUME_PLAN_SLACK = 2.0  # m/s: ... or the model plans slowing more than this in the next PLAN_S s
 RESUME_AGAIN_MPH = 10.0  # back on and still under the slowdown line: falling under this ends it again
+PICKUP_JERK = 1.0  # m/s3: back on after a light, the speeding up rises to the driver's own curve this fast ...
+PICKUP_DONE_MPH = 1.0  # ... until this close to the locked speed (then the usual gentle hold)
+PICKUP_LEAD_S, PICKUP_LEAD_M = 4.0, 15.0  # picking up, a car ahead within this (time gap + m) has the model slow for it;
+# one further up the road doesn't stop the driver's pickup (the car-following logic still handles it)
 SPEED_LIMIT_MARGIN = 0.5  # m/s: a held speed more than this over the map's speed limit doesn't come back
 PEOPLE_CLEAR_S = 5.0  # s with no person or bike seen before it comes back
 PEOPLE_RECENT_S = 1.0  # s a sighting counts for (stopsignd sends ~2 a second)
@@ -327,8 +334,12 @@ class PlannerHold:
   lift(): the model's accel lifted (lift()), with the numbers for the hold log kept. Each hold's numbers go in the
   hold log when it ends: how much of it was lifted, and how the model braked where it wasn't (to tune MODEL_FIRM_A)."""
   def __init__(self, reader: HoldReader | None = None, dt: float = 0.05, log=append_log,
-               ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True)):
+               ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True),
+               pickup_path: Path | None = pickup_learner.PATH):
     self.reader = reader if reader is not None else HoldReader()
+    self.learner = pickup_learner.PickupLearner(pickup_path, dt, log)  # the driver's own pickups from a stop
+    self.pickup = False  # back on after a light and not up to the locked speed yet: the driver's pickup (a_max())
+    self.v_hold = 0.0
     self.dt, self.log, self.ended_path, self.settings = dt, log, ended_path, settings
     self.t = 0.0
     self.next_param = 0.0
@@ -363,11 +374,14 @@ class PlannerHold:
     except Exception:
       self.resume_on, self.people_on = False, True  # can't read them: the safe way (no coming back, people still end it)
 
-  def observe(self, v_ego: float, steer_deg: float = 0.0, blinker: bool = False, people: bool = False) -> None:
+  def observe(self, v_ego: float, steer_deg: float = 0.0, blinker: bool = False, people: bool = False,
+              a_ego: float = 0.0, gas: bool = False, brake: bool = False, lead_present: bool = False,
+              d_rel: float = 0.0) -> None:
     """Every planner cycle, engaged or not (the gas pressed at the light resets the rest): the clock, the settings, people
-    ahead, and, for a hold that may come back, the stop and any turn."""
+    ahead, the driver's own pickups (the learner), and, for a hold that may come back, the stop and any turn."""
     self.t += self.dt
     self._read_settings()
+    self.learner.observe(v_ego, a_ego, gas, brake, steer_deg, blinker, lead_present, d_rel)
     if people:
       self.people_t = self.t
     p = self.pending
@@ -408,7 +422,7 @@ class PlannerHold:
       return False
     if plan_min_v < v_ego - RESUME_PLAN_SLACK or self._people_recent(PEOPLE_CLEAR_S):
       return False
-    self.ended, self.pending, self.resumed, self.below = None, None, True, False
+    self.ended, self.pending, self.resumed, self.below, self.pickup = None, None, True, False, True
     self._note_ended(None, 'back on')
     self.log({'ev': 'back on', 'mph': round(v_ego * MS_TO_MPH, 1), 'held_mph': round(v_hold * MS_TO_MPH),
               'stop_s': p.get('stop_s')})
@@ -437,6 +451,9 @@ class PlannerHold:
       self._finish(self.reader.why or 'ended')
       return None
     v_hold, since = h
+    self.v_hold = v_hold
+    if self.pickup and (v_ego * MS_TO_MPH >= v_hold * MS_TO_MPH - PICKUP_DONE_MPH or gas):
+      self.pickup = False  # up to the locked speed (or the driver took it): the usual gentle hold from here
     if since != self.current:
       self._finish('held again')
       self.current, self.stats = since, {'held_mph': round(v_hold * MS_TO_MPH), 's': 0.0, 'lifted_s': 0.0,
@@ -475,11 +492,14 @@ class PlannerHold:
     """The most speeding up in hold: FOLLOW_A_MAX behind a close car, else HOLD_A_MAX. With a_prev (the planner's
     last output), it also rises from there (from 0 when braking) at most HOLD_JERK."""
     cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
+    jerk = HOLD_JERK
+    if self.pickup and not self.close:  # back on after a light: the driver's own pickup (pickup_learner)
+      cap, jerk = max(cap, self.learner.a_max(self.v_ego, self.v_hold)), PICKUP_JERK
     if self.cut_in:
       cap = 0.0  # a car just cut in close ahead: no speeding up
     if a_prev is None:
       return cap
-    return min(cap, max(a_prev, 0.0) + HOLD_JERK * self.dt)
+    return min(cap, max(a_prev, 0.0) + jerk * self.dt)
 
   @property
   def cut_in(self) -> bool:
@@ -497,12 +517,16 @@ class PlannerHold:
 
   def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
     sustained = self._sustain(a_model)
-    own = self.lead_seen or sustained or self.over_limit  # the model's slowing is its own: not lifted
-    out = a_model if own else lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops, self.v_ego)
+    lead = self.lead_seen
+    if self.pickup:  # picking up after a light: only a car near enough ahead counts
+      lead = self.prev_d is not None and self.prev_d <= PICKUP_LEAD_S * self.v_ego + PICKUP_LEAD_M
+    own = lead or sustained or self.over_limit  # the model's slowing is its own: not lifted
+    v_ref = min(v_hold, self.v_ego) if self.pickup else v_hold  # picking up: a real slowdown is one under the speed now
+    out = a_model if own else lift(a_model, a_cruise, plan_min_v, v_ref, plan_stops, self.v_ego)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
       if own:
-        why = 'lead_s' if self.lead_seen else 'sustain_s' if sustained else 'limit_s'
+        why = 'lead_s' if lead else 'sustain_s' if sustained else 'limit_s'
         st[why] = round(st.get(why, 0.0) + self.dt, 2)  # a car ahead, slowing for a while, over the limit: as it liked
       elif plan_stops:
         st['stop_s'] = round(st.get('stop_s', 0.0) + self.dt, 2)  # slowing for a planned stop (a red light)
@@ -530,6 +554,7 @@ class PlannerHold:
   def _finish(self, why: str) -> None:
     if self.current is None:
       return
+    self.pickup = False
     st = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.stats.items()}
     self.log({'ev': 'hold done', 'why': why, **st})
     self.current, self.stats = None, {}

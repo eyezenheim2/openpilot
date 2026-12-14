@@ -215,7 +215,7 @@ class _Hold:
 
 
 def _ph(mph=65, since=1.0, log=None):
-  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None)
+  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None, pickup_path=None)
 
 
 def test_a_car_ahead_that_slows_you_down_keeps_the_hold():
@@ -579,3 +579,87 @@ def test_over_the_speed_limit_the_model_slows_as_it_likes():
   assert not p.over_limit and p.lift(-0.3, 0.0, v, v) == pytest.approx(0.0)
   p.update(v, False, False, 0.0, v, False, None)  # no known limit: as before
   assert not p.over_limit
+
+# The driver's own pickup after a red light (pickup_learner)
+
+def _back_on(p, held=30):
+  """A hold at held mph ends at a light openpilot stops for; pulling away, it comes back on (15 mph)."""
+  went = _red_light(p, held=held, go_mph=gh.RESUME_MPH + 0.5)
+  assert went[-1][1] == held * MPH and p.pickup
+  return went[-1][0] * MPH
+
+
+def test_back_on_after_a_light_it_picks_up_like_the_driver():
+  p = _ph(30)
+  v = _back_on(p, 30)
+  assert p.a_max() == pytest.approx(p.learner.a_max(v, 30 * MPH)) and p.a_max() > 1.0 > gh.HOLD_A_MAX
+  a, steps = 0.3, []
+  for _ in range(40):  # the cap rises to the driver's curve at PICKUP_JERK, not in one step
+    a = p.a_max(a)
+    steps.append(a)
+  assert all(b - a <= gh.PICKUP_JERK * p.dt + 1e-9 for a, b in zip(steps, steps[1:]))
+  # the model holding back while picking up is lifted to it (the model's plan isn't slowing below the speed now)
+  assert p.lift(0.3, 1.2, v, 30 * MPH) == pytest.approx(1.2)
+  # ... but not when the model plans to slow under the speed now (another light) or brakes firmly
+  assert p.lift(0.3, 1.2, v - 5.0, 30 * MPH) == 0.3
+  assert p.lift(-1.5, 1.2, v, 30 * MPH) == -1.5
+  # a car further up the road doesn't stop the pickup; one near ahead does (the model slows for it)
+  p.update(v, False, True, 120.0)
+  assert p.lift(0.3, 1.2, v, 30 * MPH) == pytest.approx(1.2)
+  for _ in range(5):
+    p.update(v, False, True, 30.0)
+  assert p.lift(0.3, 1.2, v, 30 * MPH) == 0.3
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(v, False, True, 20.0)
+  assert p.a_max(1.0) == gh.FOLLOW_A_MAX  # and a close car ahead: the usual gentle follow
+  # up to the locked speed: the usual gentle hold from there
+  p = _ph(30)
+  _back_on(p, 30)
+  p.update(29.2 * MPH, False, False, 0.0, plan_min_v=29 * MPH)
+  assert not p.pickup and p.a_max() == gh.HOLD_A_MAX
+
+
+def test_the_learner_learns_the_drivers_pickup(tmp_path):
+  from openpilot.selfdrive.car import pickup_learner as pl
+  path = tmp_path / 'pickup.json'
+  log = []
+  L = pl.PickupLearner(path, 0.05, log.append)
+  assert L.curve == list(pl.DEFAULT_CURVE) and L.count == 0
+
+  def pickup(L, a_fast, top=35, steer=0.0, lead=None, brake_at=None):
+    v = 0.0
+    L.observe(0.0, 0.0, True, False)
+    s = 0
+    while v * pl.MS_TO_MPH < top:
+      under = top - v * pl.MS_TO_MPH
+      a = a_fast if under > pl.TAPER_MPH else 0.3
+      v += a * 0.05
+      s += 1
+      L.observe(v, a, True, brake_at is not None and s >= brake_at, steer, False, lead is not None, lead or 0.0)
+    for _ in range(int(pl.GAS_GAP_S / 0.05) + 2):  # let go at the speed
+      L.observe(v, 0.0, False, False)
+
+  pickup(L, 1.6)  # a brisk pickup to 35
+  assert L.count == 1 and path.exists()
+  assert L.curve[pl._bin(15, pl.CURVE_EDGES_MPH)] == pytest.approx(1.6)  # the first one counts fully
+  assert L.taper[0] == pytest.approx(0.3)
+  assert L.curve[-1] == pl.DEFAULT_CURVE[-1]  # speeds it never got to: as they were
+  assert log[-1]['ev'] == 'pickup learned' and log[-1]['top_mph'] == 35
+  pickup(L, 1.0)  # a calmer one: blended in
+  assert L.count == 2 and 1.0 < L.curve[pl._bin(15, pl.CURVE_EDGES_MPH)] < 1.6
+  assert pl.PickupLearner(path).curve == L.curve  # kept across drives
+  before = list(L.curve)
+  pickup(L, 1.6, steer=90.0)  # a turn from the light
+  pickup(L, 1.6, lead=10.0)  # a car close ahead
+  pickup(L, 1.6, brake_at=50)  # the brake
+  pickup(L, 1.6, top=15)  # not up to 20 mph
+  assert L.count == 2 and L.curve == before
+  pickup(L, 5.0)  # learned values stay sensible
+  assert max(L.curve) <= pl.A_LIMITS[1]
+  # the cap it gives: the curve, easing off near the locked speed
+  assert L.a_max(15 * MPH, 45 * MPH) == pytest.approx(pl._interp(15, pl.CURVE_EDGES_MPH, L.curve))
+  assert L.a_max(44 * MPH, 45 * MPH) < L.a_max(30 * MPH, 45 * MPH)
+  assert L.a_max(45 * MPH, 45 * MPH) >= pl.TAPER_MIN
+  # an unreadable file: the defaults
+  path.write_text('nope')
+  assert pl.PickupLearner(path).curve == list(pl.DEFAULT_CURVE)
