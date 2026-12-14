@@ -61,6 +61,8 @@ off, the videos stay green.
   got 0.68.
 - Everything that really slows the car still does: a car ahead (radar), the model braking firmly or planning a real
   slowdown (a curve, a turn, an exit), curve speed and stop-line assist.
+- **Red lights:** once the model plans a full stop anywhere ahead (a red light, a stop line), nothing is held back:
+  its early, gentle slowing goes straight through, so the stop starts early and soft instead of late and firm.
 
 ## When it ends
 

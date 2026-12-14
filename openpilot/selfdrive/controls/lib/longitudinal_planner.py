@@ -139,7 +139,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # a speed lock (selfdrive/car/speed_lock.py): keep the held speed where the model only holds back; a lead, firm braking
     # or a real slowdown in the model's plan still win
     if v_hold is not None:
-      output_a_target_e2e = self.speed_lock.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold)
+      output_a_target_e2e = self.speed_lock.lift(output_a_target_e2e, self.a_cruise, self._plan_min_v(sm['modelV2'], v_ego), v_hold,
+                                                 self._plan_stops(sm['modelV2']))
     # firmer, earlier braking when the model is stopping for a light / stop line (never adds throttle)
     output_a_target_e2e = self.stop_line_assist.update(sm, v_ego, output_a_target_e2e)
 
@@ -162,6 +163,12 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     if v.size != t.size or v.size == 0:
       return 0.0
     return float(v[t <= speed_lock.PLAN_S].min())
+
+  @staticmethod
+  def _plan_stops(model) -> bool:
+    """The model plans a full stop somewhere in its plan (a red light, a stop line): a speed lock lifts nothing then."""
+    v = np.asarray(model.velocity.x)
+    return bool(v.size and v.min() < speed_lock.STOP_V)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
