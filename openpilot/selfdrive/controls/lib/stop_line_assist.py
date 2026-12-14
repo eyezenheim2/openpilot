@@ -6,7 +6,8 @@ In Experimental Mode the driving model decides where to stop. Drive logs and vid
 This aims ~5 m short of the model's stopping point and, at stop signs, turns the rolling stop into a full stop.
 
 Two triggers, both only with no lead car at or before the stop:
-  - full stop: the model's planned speed reaches ~0 within its horizon (lights, lines)
+  - full stop: the model's planned speed reaches ~0 within its horizon (lights, lines), and has for COMMIT_S
+    (a green light's brief stop plan is left to the model)
   - rolling stop (unless CaliforniaStop is on): the model plans to slow below ROLL_V close ahead while we are at moderate speed,
     AND the car's own Traffic Sign Recognition reported a stop sign within SIGN_MEMORY (fresh messages only).
     Without that confirmation (other cars, decoder not running, stale data) no stop-sign stop happens.
@@ -46,6 +47,12 @@ ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required d
 # LIGHT_HARD_GAP before the model's own stop point (the model would stop there anyway).
 LIGHT_COMFORT_DECEL = 1.6  # m/s2
 LIGHT_HARD_GAP = 1.0  # m
+# Green lights: DTRv6 often plans a stop for a moment and then drives on. Dec 14: its real light stops kept the stop
+# plan 5-13 s, the ones it drove on from (still over 10 mph) 0.3-3 s, and the assist added up to 1.7 m/s2 of braking
+# to those within 0.1 s (9:45:33: the model -0.87, the car -2.55). The assist now waits until the stop plan has held
+# COMMIT_S (gaps under PLAN_GAP_S don't count as a break); until then the model brakes on its own.
+COMMIT_S = 2.5  # s
+PLAN_GAP_S = 0.5  # s
 
 # rolling stops (stop signs): the model slows below ROLL_V close ahead and drives on
 ROLL_V = 2.6  # m/s: planned minimum speed that counts as a rolling stop
@@ -141,8 +148,21 @@ class StopLineAssist:
     self.tsr_mono = 0
     self.yolo_mono = 0
     self.yolo_seen_t = -1e9
+    self.plan_t = 0.0  # s the model has planned a full stop (COMMIT_S)
+    self.gap_t = 0.0  # s since it last did
 
   # ------------------------------------------------------------ triggers
+  def _stop_plan_held(self, planned: bool) -> bool:
+    """The model's full-stop plan has held COMMIT_S (a green light's brief stop plan never gets the assist)."""
+    if planned:
+      self.plan_t += self.dt
+      self.gap_t = 0.0
+    else:
+      self.gap_t += self.dt
+      if self.gap_t >= PLAN_GAP_S:
+        self.plan_t = 0.0
+    return planned and self.plan_t >= COMMIT_S
+
   @staticmethod
   def _plan(sm):
     model = sm['modelV2']
@@ -159,13 +179,10 @@ class StopLineAssist:
 
   def _full_stop_target(self, sm, v_ego: float, v, x) -> float | None:
     """Decel to stop before a light/line the model already plans to stop at."""
-    if v_ego < MIN_SPEED:
-      return None
     stopped = np.nonzero(v < STOP_V)[0]
-    if stopped.size == 0:
-      return None
-    stop_x = float(x[stopped[0]])
-    if self._lead_before(sm, stop_x):
+    stop_x = float(x[stopped[0]]) if stopped.size else 0.0
+    planned = stopped.size > 0 and not self._lead_before(sm, stop_x)
+    if not self._stop_plan_held(planned) or v_ego < MIN_SPEED:
       return None
     target = max(MIN_TARGET_DIST, STOP_FRACTION * stop_x - STOP_MARGIN)
     if -v_ego * v_ego / (2.0 * target) > ENGAGE_DECEL:
@@ -227,6 +244,7 @@ class StopLineAssist:
         self.cooldown_until = self.odo + COOLDOWN_DIST
       self.sign_stop_at = None
       self.held = False
+      self.plan_t = 0.0
       return None
     v, x = self._plan(sm)
     if v is None:

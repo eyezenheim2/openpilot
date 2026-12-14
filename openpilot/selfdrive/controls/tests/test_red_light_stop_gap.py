@@ -71,3 +71,30 @@ def test_the_models_braking_for_a_light_is_never_eased(monkeypatch):
     assert assist.update(sm, v, a_model) <= a_model + 1e-9
     v += a_model * DT
     x += v * DT
+
+def _sm(v, stop_at):
+  grid = np.linspace(0.5, 300, 600)
+  plan_v = np.sqrt(np.maximum(v * v * (1.0 - grid / stop_at), 0.0)) if stop_at else np.full(grid.size, v)
+  return _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False),
+              'radarState': ns(leadOne=ns(present=False, dRel=0.0)),
+              'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
+              sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: b'', 'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: 0}})
+
+
+def test_a_green_lights_brief_stop_plan_gets_no_extra_braking(monkeypatch):
+  """Dec 14, DTRv6: stop plans it drove on from held 0.3-3 s (real stops 5-13 s); 9:45:33 the model asked -0.87 and
+  the assist made it -2.55. Now the model brakes on its own until its stop plan has held COMMIT_S."""
+  monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k == 'StopLineAssist', get=lambda k, **kw: None))
+  assist = sla.StopLineAssist(DT)
+  v = 12.5  # 28 mph, a stop planned 40 m ahead, the model asking -0.9
+  for _ in range(int((sla.COMMIT_S - 0.2) / DT)):
+    assert assist.update(_sm(v, 40.0), v, -0.9) == -0.9
+  for _ in range(int(1.0 / DT)):  # the light is green: the plan goes on, nothing to let go of
+    assert assist.update(_sm(v, None), v, 0.3) == 0.3
+  # a flicker (one frame without the plan) doesn't restart the wait
+  assist = sla.StopLineAssist(DT)
+  outs = []
+  for k in range(int((sla.COMMIT_S + 1.0) / DT)):
+    outs.append(assist.update(_sm(v, None if k == 20 else 40.0), v, -0.9))
+  assert min(outs) < -0.9 - 0.3  # the assist joined in once the plan had held COMMIT_S
+  assert all(o == -0.9 for o in outs[:int(sla.COMMIT_S / DT) - 1])
