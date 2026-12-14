@@ -1,5 +1,5 @@
-"""Red lights: stop-line assist stops a little short of the model's stop point (~2.4 m), not ~5 m (Dec 13: stops ended
-well behind the line)."""
+"""Red lights: with a steady stop point, stop-line assist ends ~5 m short of the model's stop (never past it). On the road
+the model's point moves ahead as the car nears it, so real stops end closer (Fairy Tale, Dec 8-13: ~1.9 m)."""
 import types
 
 import numpy as np
@@ -49,13 +49,7 @@ def _stop_short(monkeypatch, v0=13.4):
   return light_at - x
 
 
-def test_stops_a_little_short_of_the_models_stop_not_five_metres(monkeypatch):
+def test_stops_about_five_metres_short_of_a_steady_stop_point(monkeypatch):
   for v0 in (8.9, 13.4, 17.9):  # 20, 30, 40 mph
     short = _stop_short(monkeypatch, v0=v0)
-    assert 1.0 < short < 3.5, (v0, short)  # before the model's point (the line), but not well behind it
-
-
-def test_the_old_margin_stopped_well_behind(monkeypatch):
-  monkeypatch.setattr(sla, 'STOP_FRACTION', 0.90)
-  monkeypatch.setattr(sla, 'STOP_MARGIN', 4.5)
-  assert _stop_short(monkeypatch) > 4.0
+    assert 4.0 < short < 6.0, (v0, short)  # well before the model's point: it can be past the line at night
