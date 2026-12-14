@@ -30,10 +30,11 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.dashcam import storage
 from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 from openpilot.selfdrive.dashcam import cameras
-from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, usb_share
+from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, stopsignd, usb_share
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
+SIGN_FRAME_HZ = 5.0  # USB front camera frames for the stop-sign detector (stopsignd.py: it uses them instead of the road cameras)
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one), mirrored
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
@@ -457,6 +458,7 @@ def main():
   signal.signal(signal.SIGTERM, on_stop)
   next_status = next_rec = next_preview = next_params = 0.0
   sharing, next_share_check = False, 0.0  # home sentry wants the frames for comma connect (usb_share.py)
+  stop_signs, next_sign_frame = False, 0.0  # YoloStopSign: the front camera's newest frame for stopsignd.py
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
@@ -490,6 +492,7 @@ def main():
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
+        stop_signs = params.get_bool(stopsignd.PARAM)
         mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
@@ -704,6 +707,14 @@ def main():
           sl.last_frame_t = now
           sl.frame = sl.asm.frames[-1]
           sl.video_frame = sl.frame
+          if stop_signs and now >= next_sign_frame and (sl.role == 'front' or (sl.role is None and len(slots) == 1)):
+            next_sign_frame = now + 1.0 / SIGN_FRAME_HZ
+            try:
+              tmp = stopsignd.FRAME_PATH.with_name(stopsignd.FRAME_PATH.name + '.tmp')
+              tmp.write_bytes(ensure_dht(sl.frame))  # some cameras leave the Huffman tables out
+              os.replace(tmp, stopsignd.FRAME_PATH)
+            except OSError:
+              pass
           if sharing and now >= sl.next_share:
             sl.next_share = now + 1.0 / usb_share.SHARE_FPS
             try:

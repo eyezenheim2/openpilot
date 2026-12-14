@@ -10,8 +10,9 @@ Two triggers, both only with no lead car at or before the stop:
   - rolling stop (unless CaliforniaStop is on): the model plans to slow below ROLL_V close ahead while we are at moderate speed,
     AND the car's own Traffic Sign Recognition reported a stop sign within SIGN_MEMORY (fresh messages only).
     Without that confirmation (other cars, decoder not running, stale data) no stop-sign stop happens.
-    Once committed, the stop point is latched by odometry and held until standstill + HOLD_TIME, because the
-    model plans to accelerate through and would otherwise pull the car along. The braking tapers off over the last
+    Once committed, the stop point is latched by odometry, because the model plans to accelerate through and would
+    otherwise pull the car along. Once stopped, the car stays stopped until the driver presses the gas (or
+    disengages): it never drives on from a stop sign by itself. The braking tapers off over the last
     ~7 mph (TAIL_V) so the stop settles gently instead of ending with a dip-and-rebound.
 Full stops (lights) use the same tapered profile, aiming STOP_MARGIN short of the model's stop only up to a comfortable
 decel (see LIGHT_COMFORT_DECEL) and never letting the car reach the model's own stop point.
@@ -51,12 +52,11 @@ ROLL_V = 2.6  # m/s: planned minimum speed that counts as a rolling stop
 ROLL_MAX_DIST = 35.0  # m: only when the slow point is this close (red lights commit to a full stop before this)
 ROLL_MIN_DIST = 2.0  # m
 ROLL_SPEED = (3.0, 12.0)  # m/s: our speed range for the rolling-stop trigger
-HOLD_TIME = 1.0  # s at standstill before handing back to the model
 COOLDOWN_DIST = 15.0  # m to travel after a stop-sign stop before another can trigger
 STANDSTILL_V = 0.15  # m/s
 HOLD_ACCEL = -1.0  # m/s2 while holding at the stop
 OVERSHOOT_RELEASE = 3.0  # m: if we are this far past the latched stop and still moving, let go (don't stop mid-intersection)
-LATCH_TIMEOUT = 10.0  # s: a latched stop-sign stop never lasts longer than this
+LATCH_TIMEOUT = 10.0  # s: a latched stop-sign stop that hasn't reached a standstill by then is let go
 
 A_MIN = -3.0  # m/s2: firmest the assist will ask for (car limit is -3.5)
 # ...and less near the end of the stop, so the extra braking happens early rather than as a jab at walking pace
@@ -67,7 +67,11 @@ RELEASE_JERK = 4.0  # m/s3: how fast it may let go
 LEAD_CLEARANCE = 5.0  # m: a lead within stop point + this means the stop is for the lead, not a line
 TSR_SERVICE = 'customReservedRawData1'  # honda_objectd: header (version=2, tsr_code) + tracked objects
 TSR_VERSION, TSR_STOP = 2, 121  # car's Traffic Sign Recognition code for a stop sign
+YOLO_VERSION = 1  # stopsignd.py's message: (version, stop 0/1, score %, box height / 4)
+YOLO_SERVICE = 'customReservedRawData2'  # stopsignd: the narrow road camera's stop signs (YOLO), small model only
 SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling stop as a stop sign
+YOLO_SIGN_MEMORY = 6.0  # s: the same for YOLO: the narrow camera sees the sign from further out (and ~2 checks a
+                        # second on the comma), often well before the model starts slowing for it
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -123,6 +127,7 @@ class StopLineAssist:
     self.params = Params()
     self.enabled = self.params.get_bool("StopLineAssist")
     self.sign_enabled = not self.params.get_bool("CaliforniaStop")
+    self.yolo_only = self.params.get_bool("YoloStopSign")  # testing YOLO: the car's own stop signs are ignored
     self.counter = 0
     self.failed = False  # any unexpected error switches the assist off for the drive; planning continues untouched
 
@@ -132,10 +137,13 @@ class StopLineAssist:
     self.sign_stop_at: float | None = None  # odometer position of a latched stop-sign stop
     self.hold_t = 0.0
     self.latch_t = 0.0
+    self.held = False  # stopped at a stop sign: stays stopped until the gas (or disengaging)
     self.cooldown_until = -1.0
     self.t = 0.0
     self.sign_seen_t = -1e9
     self.tsr_mono = 0
+    self.yolo_mono = 0
+    self.yolo_seen_t = -1e9
     self.ref_watch = ReferenceWatch()
     self.ref = None
     self.model_name = ''
@@ -212,45 +220,55 @@ class StopLineAssist:
     return max(dist, min(comfortable, slow_x - SIGN_SLOW_POINT_GAP))
 
   def _update_sign(self, sm):
-    """Remember when a *fresh* message last reported a stop sign; stale data can't confirm anything."""
-    mono = sm.logMonoTime[TSR_SERVICE] if hasattr(sm, 'logMonoTime') else 0
-    if mono == 0 or mono == self.tsr_mono:
+    """Remember when a *fresh* message last reported a stop sign; stale data can't confirm anything.
+    Either source confirms: the car's own sign recognition, or the narrow road camera's YOLO (stopsignd.py).
+    With YoloStopSign on, only YOLO does: the car's own camera is left out so it can't mix into the YOLO test."""
+    if not hasattr(sm, 'logMonoTime'):
       return
-    self.tsr_mono = mono
-    raw = bytes(sm[TSR_SERVICE])
-    if len(raw) >= 2 and raw[0] == TSR_VERSION and raw[1] == TSR_STOP:
-      self.sign_seen_t = self.t
+    mono = sm.logMonoTime[TSR_SERVICE]
+    if not getattr(self, 'yolo_only', False) and mono != 0 and mono != self.tsr_mono:
+      self.tsr_mono = mono
+      raw = bytes(sm[TSR_SERVICE])
+      if len(raw) >= 2 and raw[0] == TSR_VERSION and raw[1] == TSR_STOP:
+        self.sign_seen_t = self.t
+    mono = sm.logMonoTime[YOLO_SERVICE] if YOLO_SERVICE in sm.logMonoTime else 0
+    if mono != 0 and mono != self.yolo_mono:
+      self.yolo_mono = mono
+      raw = bytes(sm[YOLO_SERVICE])
+      if len(raw) >= 2 and raw[0] == YOLO_VERSION and raw[1] == 1:
+        self.yolo_seen_t = self.t
 
   def _sign_confirmed(self) -> bool:
-    return self.t - self.sign_seen_t < SIGN_MEMORY
+    return (self.t - self.sign_seen_t < SIGN_MEMORY or
+            self.t - getattr(self, 'yolo_seen_t', -1e9) < YOLO_SIGN_MEMORY)
 
   # ------------------------------------------------------------ update
   def _target(self, sm, v_ego: float) -> float | None:
     ss = sm['selfdriveState']
     if not ss.experimentalMode or not ss.enabled or sm['carState'].gasPressed:
+      if self.sign_stop_at is not None:  # the driver went (or took over): don't catch the same sign again
+        self.cooldown_until = self.odo + COOLDOWN_DIST
       self.sign_stop_at = None
+      self.held = False
       return None
     v, x = self._plan(sm)
     if v is None:
       return None
 
-    # latched stop-sign stop: brake to the latched point, hold briefly, then hand back to the model
+    # latched stop-sign stop: brake to the latched point, then stay stopped until the driver presses the gas
     if self.sign_stop_at is not None:
       remaining = self.sign_stop_at - self.odo
+      if self.held or v_ego < STANDSTILL_V:
+        # stopped: nothing but the gas or disengaging (both above) lets go. Not a timer, a lead car or a creep.
+        self.held = True
+        self.hold_t += self.dt
+        return HOLD_ACCEL
       self.latch_t += self.dt
       overshot = remaining < -OVERSHOOT_RELEASE and v_ego > STANDSTILL_V
       if self._lead_before(sm, max(remaining, 0.0)) or overshot or self.latch_t > LATCH_TIMEOUT:
         self.sign_stop_at = None
         self.cooldown_until = self.odo + COOLDOWN_DIST
         return None
-      if v_ego < STANDSTILL_V:
-        self.hold_t += self.dt
-        if self.hold_t >= HOLD_TIME:
-          self.sign_stop_at = None
-          self.cooldown_until = self.odo + COOLDOWN_DIST
-          return None
-        return HOLD_ACCEL
-      self.hold_t = 0.0
       return self._sign_accel(v_ego, remaining)
 
     full = self._full_stop_target(sm, v_ego, v, x)
@@ -262,6 +280,7 @@ class StopLineAssist:
       if dist is not None:
         self.sign_stop_at = self.odo + dist
         self.hold_t = self.latch_t = 0.0
+        self.held = False
         return self._sign_accel(v_ego, dist)
     return None
 
@@ -292,6 +311,7 @@ class StopLineAssist:
     if self.counter % 50 == 0:
       self.enabled = self.params.get_bool("StopLineAssist")
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
+      self.yolo_only = self.params.get_bool("YoloStopSign")
       try:
         self._update_reference(sm)
       except Exception:
@@ -311,6 +331,7 @@ class StopLineAssist:
         cloudlog.exception("stop_line_assist: disabled after an error")
         self.failed = True
         self.sign_stop_at = None
+        self.held = False
 
     if target is not None and self.match_now:
       target = min(target, a_e2e + SOFTEN_MAX)  # ease the model's braking by at most SOFTEN_MAX

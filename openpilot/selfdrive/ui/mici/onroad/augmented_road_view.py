@@ -892,7 +892,7 @@ class AugmentedRoadView(CameraView):
                     rl.Vector2(rect.x + (rect.width - measured.x) / 2, top + height * 0.24),
                     value_size, 0, value_color)
 
-    status = "PLANTED STEERING  -  TAP TO TOGGLE"
+    status = "PLANTED + STEER HOLD  -  TAP TO TOGGLE"  # fits the 536 px screen
     status_size = 22
     status_measured = measure_text_cached(font, status, status_size, 0)
     rl.draw_text_ex(font, status,

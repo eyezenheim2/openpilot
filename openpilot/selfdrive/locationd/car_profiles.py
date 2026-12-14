@@ -43,6 +43,7 @@ CAR_KEYS = ("CalibrationParams", "LiveParametersV2", "LiveTorqueParameters", "Li
 MAX_CARS = 3
 BUNDLE_PARAM = "CarProfiles"  # every car, packed: sunnylink backs it up
 SD_BUNDLE = Path('/mnt/external_realdata/car_profiles.bin')  # every car, packed, on the SD card
+RESTORE_NOTICE = "CalibrationRestoreNotice"  # auto restore's steps -> the screen's popup (calibration_notice.py)
 RESTORED = "_restored"  # active after recover(): the values in params aren't any car's (the reset cleared them)
 SAVE_S = 60.0
 SETTLE_S = 5.0  # wait at most this long for "stopped and disengaged" before switching
@@ -290,16 +291,21 @@ class Profiles:
     self.params.put_bool("CalibrationRelearn", False)  # put back on purpose: auto restore may act again
     return desc
 
-  def auto_restore(self, key: str, logs=None) -> str | None:
+  def auto_restore(self, key: str, logs=None, on_step=None) -> str | None:
     """Auto restore calibration, for car `key` at a drive's start: when it's on, not relearning after a reset, and the
     comma has no finished calibration: the car's saved one (if finished), else from this car's drive logs. Returns where
-    it came from, or None (nothing to do or nothing found)."""
+    it came from, or None (nothing to do or nothing found). on_step(state, source) is told each step for the screen:
+    "looking", then "found" (with where) or "none"."""
     p = self.params
     if not p.get_bool("AutoRestoreCalibration") or p.get_bool("CalibrationRelearn") or calibrated(p.get("CalibrationParams")):
       return None
+    step = on_step or (lambda *_: None)
+    step("looking", "")
     choice = self.pick_restore(key, logs)
     if choice is None:
+      step("none", "")
       return None
+    step("found", choice[0])
     self.apply_restore(choice)
     return choice[0]
 
@@ -386,7 +392,17 @@ def main() -> None:
 
   # auto restore calibration: this car has no finished calibration right now (a reset, a wipe): its own back
   if params.get_bool("AutoRestoreCalibration") and not calibrated(params.get("CalibrationParams")) and ready():
-    if (src := profiles.auto_restore(key)) is not None:
+    nid = f"{time.time():.3f}"  # noqa: TID251
+
+    def notice(state: str, source: str = "") -> None:
+      """The screen's popup (calibration_notice.py): looking, backup found, restored / no backup."""
+      try:
+        params.put(RESTORE_NOTICE, {"id": nid, "state": state, "source": source, "label": label})
+      except Exception:
+        pass  # only the popup: the restore goes on
+
+    if (src := profiles.auto_restore(key, on_step=notice)) is not None:
+      notice("restored", src)
       cloudlog.event("car_profiles: calibration restored automatically", car=label, source=src)
       params.put_bool("OnroadCycleRequested", True)
       return

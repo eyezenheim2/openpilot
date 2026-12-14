@@ -32,12 +32,23 @@ SILENCE = 300  # |sample| below this at the ends is trimmed
 EDGE_S = 0.02  # kept around the speech
 
 
-def ensure_piper():
+PYLIB = Path('/data/voice/pylib')  # piper-tts goes here: the comma's Python (/usr/local/venv) is read-only
+
+
+def ensure_piper(lib: Path = PYLIB):
+  """Piper from /data/voice/pylib, installed there the first time. Only piper-tts and pathvalidate: its other
+  dependencies (onnxruntime, numpy) are the comma's own."""
+  if str(lib) not in sys.path:
+    sys.path.insert(0, str(lib))
   try:
     import piper  # noqa: F401
   except ImportError:
-    print("installing piper-tts ...")
-    subprocess.run([sys.executable, '-m', 'pip', 'install', 'piper-tts'], check=True)
+    print(f"installing piper-tts into {lib} ...")
+    lib.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps', '--target', str(lib), 'piper-tts', 'pathvalidate'],
+                   check=True)
+    import importlib
+    importlib.invalidate_caches()
 
 
 def ensure_model(d: Path) -> Path:

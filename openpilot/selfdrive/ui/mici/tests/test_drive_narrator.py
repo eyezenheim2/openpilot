@@ -231,3 +231,28 @@ def test_every_message_has_text_and_fits():
     assert m in TEXT and m in ACCENT
     a, b = fill_text(m, 65)
     assert len(a) + len(b) <= 40, (a, b)
+
+
+def test_the_speed_lock_border_goes_into_the_log_for_the_dashcam_videos():
+  import json
+  import types
+  from unittest import mock
+  from openpilot.selfdrive.ui.mici.onroad import drive_narrator as dn
+  ns = types.SimpleNamespace
+  sm = {'carState': ns(vEgo=29.0), 'radarState': ns(leadOne=ns(present=False, dRel=0.0))}
+  me = ns(_lock_setting=True, _lock_setting_at=-1e9, _logged=None, _logged_at=-1e9, _lock_level=0.0)
+  sent = []
+  me._publish = lambda payload, raise_=False: sent.append(json.loads(json.dumps(payload)))
+  with mock.patch.object(dn, 'ui_state', ns(sm=sm)), mock.patch.object(dn, 'Params') as params:
+    params.return_value.get_bool.return_value = True
+    assert dn.DriveNarrator._speed_lock_level(me, 0.0, 105.0) == 1.0  # locked and keeping the speed
+    sm['radarState'] = ns(leadOne=ns(present=True, dRel=40.0))
+    assert dn.DriveNarrator._speed_lock_level(me, 0.5, 120.0) == 0.4  # a car close ahead holds you under it
+    assert dn.DriveNarrator._speed_lock_level(me, 1.0, None) == 0.0  # no lock
+    params.return_value.get_bool.return_value = False
+    assert dn.DriveNarrator._speed_lock_level(me, 3.0, 105.0) == 0.0  # the "speed lock border" setting off
+  me._lock_level = 1.0
+  dn.DriveNarrator._log_caption(me, 10.0, None, False)
+  me._lock_level = 0.0
+  dn.DriveNarrator._log_caption(me, 10.1, None, False)  # logged at once when it changes
+  assert [p['lock'] for p in sent] == [1.0, 0.0]

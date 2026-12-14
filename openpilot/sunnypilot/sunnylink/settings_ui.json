@@ -647,6 +647,76 @@
               ]
             },
             {
+              "key": "GasHoldSetSpeed",
+              "widget": "toggle",
+              "title": "Speed Lock",
+              "description": "At 25 mph or more (city streets too), engaged, hold the gas (3 seconds, or the Speed Lock Time below) and let go: the set speed goes up to the speed you let go at (never lowered: let go under it and it stays; never over 80 mph), and openpilot keeps it even where the driving model would rather go slower than the traffic. A foot resting on the pedal while the car slows doesn't count. It never goes over the held speed: a faster car ahead is let go. A car ahead that slows you down keeps the speed lock, and when it speeds up again you follow it back up to the held speed, gently (no chasing; your follow distance). Getting back up to the held speed is relaxed too. The model braking firmly or planning a real slowdown (a curve, a turn, an exit), curve speed and stop-line assist still slow the car. The speed lock ends with the brake, disengaging, any cruise button or a set speed by voice, or a real slowdown with no car close ahead (10 mph below the held speed, or under 25 mph); it never speeds back up after one. The screen shows 'Speed lock 65' while it's on and the narrator says it. Every speed lock is written to /data/media/0/speed_lock/locks.jsonl.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "GasHoldTime",
+              "widget": "multiple_button",
+              "title": "Speed Lock Time",
+              "description": "How long to hold the gas before letting go sets the speed. 3 seconds is the default.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "2 s"
+                },
+                {
+                  "value": 1,
+                  "label": "3 s"
+                },
+                {
+                  "value": 2,
+                  "label": "4 s"
+                },
+                {
+                  "value": 3,
+                  "label": "5 s"
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "GasHoldRound5",
+              "widget": "toggle",
+              "title": "Speed Lock Rounds to 5",
+              "description": "A speed lock rounds the speed to the nearest 5 mph (or km/h): let go at 63 and it holds 65.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "SpeedLockBorder",
+              "widget": "toggle",
+              "title": "Speed Lock Border",
+              "description": "A purple border round the normal driving view while a speed lock is on: dimmer while a car ahead holds you under the locked speed, fading out when the speed lock ends. Hidden under openpilot's alerts.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "IntelligentCruiseButtonManagement",
               "widget": "toggle",
               "title": "Intelligent Cruise Button Management (ICBM) (Alpha)",
@@ -2259,7 +2329,19 @@
               "key": "CaliforniaStop",
               "widget": "toggle",
               "title": "California Stop",
-              "description": "On: at stop signs the car does the model's rolling stop (slows to ~5 mph and goes). Off (default): when the car's own camera recognises a stop sign, the car makes a full stop a few metres before the line, holds ~1 s, then the model drives on. Needs Stop-Line Assist."
+              "description": "On: at stop signs the car does the model's rolling stop (slows to ~5 mph and goes). Off (default): when the car's own camera recognises a stop sign, the car makes a full stop a few metres before the line, and stays stopped until you press the gas. Needs Stop-Line Assist."
+            },
+            {
+              "key": "YoloStopSign",
+              "widget": "toggle",
+              "title": "YOLO Stop Signs",
+              "description": "Experiment, small model only: the narrow road camera spots stop signs (YOLO) for the full stop, for cars whose camera only reads speed signs. Off while the chestnut is on the port. While on, the car's own stop signs are ignored. Needs onnxruntime and the model, once: python -m openpilot.selfdrive.dashcam.stopsignd setup."
+            },
+            {
+              "key": "PassengerCarWarning",
+              "widget": "toggle",
+              "title": "Car On Your Right",
+              "description": "The driver camera watches the passenger windows: YOLO by day (small model only), headlights at dusk and night. A car that stays on your right for 5 s at 25 mph or more gets \"Car on your right.\" once. Warns only. Not the driver's side."
             },
             {
               "key": "RecordPotholes",
@@ -2931,8 +3013,8 @@
             {
               "key": "PlantedSteering",
               "widget": "toggle",
-              "title": "Planted Steering",
-              "description": "Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave. Applies within about a second."
+              "title": "Planted Steering + Steer Hold",
+              "description": "Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave. Steer Hold: on a tight bend where the car's torque can't turn the wheel far enough, nudge the wheel into the turn and openpilot follows you instead of pulling back; let go and the wheel stays where you left it until the model takes over. Push out of the turn and it lets go at once. Applies within about a second."
             }
           ]
         },
