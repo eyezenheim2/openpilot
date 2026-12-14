@@ -764,10 +764,13 @@ def border(w: int) -> int:
 
 
 @lru_cache(maxsize=8)
-def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB, b: int | None = None, radius: int | None = None) -> tuple:
+def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB, b: int | None = None, radius: int | None = None,
+                outer: tuple | None = None) -> tuple:
   """The video's frame, like the driving screen's: a border with rounded corners (rgb: BORDER_COLORS by openpilot's
   state), the dark background outside them. As (rows, columns, colours) of the pixels it covers, set over each frame.
-  b, radius: the border's thickness and corners (comma connect's by default: border(w), 5% of the width)."""
+  b, radius: the border's thickness and corners (comma connect's by default: border(w), 5% of the width).
+  outer: a speed lock's colour: the frame is then two rings, each the frame's thickness, that colour outside, a thin
+  dark line, and openpilot's state (rgb) inside."""
   import numpy as np
   im = Image.new('RGBA', (w, h), (*BG, 255))
   d = ImageDraw.Draw(im)
@@ -775,19 +778,27 @@ def video_frame(w: int, h: int, rgb: tuple = BORDER_RGB, b: int | None = None, r
   radius = int(round(w * 0.05)) if radius is None else radius  # rounded corners like op-replay-clipper's
   d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=(0, 0, 0, 0))
   # from the very edge: drawn inset, a few pixels of picture showed outside the border (comma connect)
-  d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, outline=(*rgb, 255), width=b)
+  if outer is None:
+    d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, outline=(*rgb, 255), width=b)
+  else:
+    g = max(1, b // 3)  # the outside ring (b), a dark line (g), the inside ring (b)
+    d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, outline=(*outer, 255), width=b)
+    d.rounded_rectangle((b, b, w - 1 - b, h - 1 - b), radius=max(radius - b, 0), outline=(*BG, 255), width=g)
+    d.rounded_rectangle((b + g, b + g, w - 1 - b - g, h - 1 - b - g), radius=max(radius - b - g, 0),
+                        outline=(*rgb, 255), width=b)
   a = np.asarray(im)
   ys, xs = np.nonzero(a[:, :, 3] >= 128)
   return ys, xs, a[ys, xs, :3]
 
 
 def frame_rgb(s: Sample) -> tuple:
-  """The frame's colour: by openpilot's state (BORDER_COLORS), purple while a speed lock is on and openpilot engaged, like
-  the driving screen's border; mostly green again (lock 0.4) while a car close ahead holds you under the locked speed."""
+  """The frame's colours, (inside, outside): inside always openpilot's state (BORDER_COLORS); outside, while a speed lock
+  is on and openpilot engaged, the speed lock's purple (dimmer, lock 0.4, while a car close ahead holds you under the
+  locked speed), else None: one ring in openpilot's state colour, as without a lock."""
   rgb = BORDER_COLORS.get(s.status, BORDER_RGB)
   if s.status == 'engaged' and s.lock > 0.0:
-    rgb = tuple(int(round(g + (p - g) * s.lock)) for g, p in zip(rgb, SPEED_LOCK_RGB, strict=True))
-  return rgb
+    return rgb, tuple(int(round(b + (p - b) * s.lock)) for b, p in zip(BG, SPEED_LOCK_RGB, strict=True))
+  return rgb, None
 
 
 def _key(s: Sample) -> tuple:
@@ -904,7 +915,8 @@ class Layout:
         cd = cd.resize((self.vw, self.cards_h), Image.LANCZOS)
       c[self.cy:self.cy + self.cards_h, p:p + self.vw] = np.asarray(cd)
     c[p:p + self.vh, p:p + self.vw] = img[:self.vh]
-    fy, fx, fc = video_frame(self.vw, self.vh, frame_rgb(s), self.fb, self.fr)
+    inner, outer = frame_rgb(s)
+    fy, fx, fc = video_frame(self.vw, self.vh, inner, self.fb, self.fr, outer)
     c[p + fy, p + fx] = fc
     for y0, y1, x0, x1, rgb_a, al in cache['regions']:
       view = c[p + y0:p + y1, p + x0:p + x1]

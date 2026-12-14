@@ -330,12 +330,22 @@ def test_a_speed_lock_turns_the_frame_purple_in_both_videos():
                      _msg('carState', 300, **state), old, _msg('carState', 400, **state)], 'seg--1')
   assert [tr.at(t).lock for t in (100, 200, 300, 400)] == [1.0, 0.4, 0.0, 0.0]
   green = q.BORDER_COLORS['engaged']
-  assert q.frame_rgb(q.Sample(status='engaged', lock=1.0)) == q.SPEED_LOCK_RGB
-  dim = q.frame_rgb(q.Sample(status='engaged', lock=0.4))
-  assert dim not in (green, q.SPEED_LOCK_RGB) and dim[2] > green[2]  # part way: a car ahead holds you under it
-  assert q.frame_rgb(q.Sample(status='engaged', lock=0.0)) == green
+  # two rings while locked: openpilot's state inside, the speed lock's purple outside
+  assert q.frame_rgb(q.Sample(status='engaged', lock=1.0)) == (green, q.SPEED_LOCK_RGB)
+  inner, dim = q.frame_rgb(q.Sample(status='engaged', lock=0.4))
+  assert inner == green and dim not in (q.BG, q.SPEED_LOCK_RGB) and dim[2] > q.BG[2]  # dimmer: a car ahead holds you under it
+  assert q.frame_rgb(q.Sample(status='engaged', lock=0.0)) == (green, None)  # no lock: one ring, as before
   for st in ('override', 'off'):  # purple only while engaged, like the screen
-    assert q.frame_rgb(q.Sample(status=st, lock=1.0)) == q.BORDER_COLORS[st]
+    assert q.frame_rgb(q.Sample(status=st, lock=1.0)) == (q.BORDER_COLORS[st], None)
+  # drawn: the purple ring outside the green one, in the same thickness as the plain frame
+  one = q.video_frame(526, 330, green)
+  two = q.video_frame(526, 330, green, None, None, q.SPEED_LOCK_RGB)
+  cols = {tuple(c) for c in two[2]}
+  assert q.SPEED_LOCK_RGB in cols and green in cols
+  row = [(x, tuple(c)) for y, x, c in zip(*two, strict=True) if y == 165]
+  left = [c for x, c in sorted(row) if x < 2 * q.border(526) + 4]
+  assert left[0] == q.SPEED_LOCK_RGB and left[-1] == green and q.BG in left  # outside purple, a dark line, inside green
+  assert len(two[0]) > len(one[0])  # two rings: thicker than the plain frame while locked
   s = q.Sample(v_ego=30.0, status='engaged', lock=1.0)
   for lay in (q.Layout(q.QCAM_SIZE), q.Layout(q.QCAM_SIZE, q.CONNECT_SCALE)):  # the Drive video and comma connect's
     img = lay.frame(np.full((lay.full_h, lay.vw, 3), 90, np.uint8), s, 'r--1', {'steer': 'TORQUE'})

@@ -26,9 +26,7 @@ even where the model would rather go slower.
 
 Hold the gas again during a speed lock to raise it again.
 
-The normal driving view has two borders. The **inside** one always shows openpilot's state, like the bigger openpilot
-screen: green engaged, gray while you press the gas, dark blue disengaged. The **outside** one is Speed Lock's: it glows
-**purple** while a speed lock is on (*speed lock border*), and is black otherwise:
+In the normal driving view the screen's edge glows **purple** while a speed lock is on (*speed lock border*):
 
 - **Purple:** locked, keeping your speed.
 - **Dimmer purple:** a car close ahead is holding you under the locked speed. You'll follow it back up.
@@ -36,8 +34,9 @@ screen: green engaged, gray while you press the gas, dark blue disengaged. The *
 
 It shows only while engaged, and hides while openpilot shows an alert.
 
-The dashcam videos show it too: the video's frame turns purple instead of green, both in comma connect's qcamera video
-and in the Drive video that goes to Google Drive. The narrator writes the border's state into the drive's log once a
+The dashcam videos show it too, as two rings: while a speed lock is on the video's frame gets a purple ring outside
+and keeps openpilot's state colour inside (green engaged, grey while you override, blue disengaged), both in comma
+connect's qcamera video and in the Drive video that goes to Google Drive. The narrator writes the border's state into the drive's log once a
 second, and the videos read it from there. Drives recorded before this update have no purple frame. With the setting
 off, the videos stay green.
 
@@ -160,7 +159,7 @@ Read it over SSH, e.g. `tail -20 /data/media/0/speed_lock/locks.jsonl`.
 - [openpilot/selfdrive/ui/mici/onroad/drive_narrator.py](openpilot/selfdrive/ui/mici/onroad/drive_narrator.py):
   "Speed lock 65" and "Speed lock off" on screen and in the narrator's voice
 - [openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py](openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py):
-  the two borders in the normal driving view (Speed Lock's purple outside, openpilot's state inside)
+  the purple border in the normal driving view
 - [openpilot/selfdrive/dashcam/qcam_overlay.py](openpilot/selfdrive/dashcam/qcam_overlay.py): the purple frame
   in the dashcam videos
 - Tests: [openpilot/selfdrive/car/tests/test_speed_lock.py](openpilot/selfdrive/car/tests/test_speed_lock.py),
