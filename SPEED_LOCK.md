@@ -1,0 +1,123 @@
+# Speed Lock: hold the gas to set the speed
+
+Branch: [`speed-lock-steer-hold`](https://github.com/eyezenheim2/openpilot/tree/speed-lock-steer-hold) ·
+openpilot (sunnypilot) on a comma four, Honda Accord
+
+> Experimental. The driver is always in charge.
+
+## Why Speed Lock
+
+Different driving models behave differently, so your mileage may vary. Some are very good, but some slow down on an
+open highway for no reason at all: no car ahead, no curve, the set speed well above. In Experimental Mode the model is
+one of the limits on the speed, so pressing the gas gets you back up, but the moment you let go it drifts right back
+down.
+
+## The idea
+
+Hold the gas for a few seconds and let go: openpilot takes the speed you let go at as the set speed **and keeps it**,
+even where the model would rather go slower.
+
+## Using it
+
+1. Engaged, at **25 mph or more** (city streets too), press the gas to the speed you want.
+2. Keep it down for **3 seconds** (or the speed lock time you picked), then let go.
+3. The set speed goes up to the speed you let go at (to the nearest mph, or 5 mph with *rounds to 5*), and the screen
+   shows **Speed lock 65** while it's on. The narrator says it too.
+
+Hold the gas again during a speed lock to raise it again.
+
+In the normal driving view the screen's edge glows **purple** while a speed lock is on (*speed lock border*):
+
+- **Purple:** locked, keeping your speed.
+- **Dimmer purple:** a car close ahead is holding you under the locked speed. You'll follow it back up.
+- **Fades out:** the speed lock ended.
+
+It shows only while engaged, and hides while openpilot shows an alert.
+
+The dashcam videos show it too: the video's frame turns purple instead of green, both in comma connect's qcamera video
+and in the Drive video that goes to Google Drive. The narrator writes the border's state into the drive's log once a
+second, and the videos read it from there. Drives recorded before this update have no purple frame. With the setting
+off, the videos stay green.
+
+- It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
+  stays, locked at it.
+- Never over **80 mph** (the most the driving model handles): let go faster and the set speed is 80.
+- A foot **resting** on the pedal while the car slows doesn't count: no speed lock.
+
+## While it's locked
+
+- openpilot keeps the held speed where the model would only drift slower.
+- It **never goes over** the held speed: a faster car ahead is let go.
+- A car ahead that slows you keeps the speed lock. When it speeds up again you follow it back up to the held speed,
+  **gently** (no chasing, at your follow distance).
+- All speeding up while locked is **gentle**, the model's own too: at most 0.3 m/s² (0.25 m/s² with a car close
+  ahead), about 22 seconds from 50 to 65 mph. It **builds up gradually** (0 to 0.3 m/s² over about 2 seconds),
+  never in one step: as smooth as the smoothest pickup of the Dec 13 drive (6:51:35, behind a car: 0 to 0.36 in
+  about 2.4 s, and the car followed it exactly).
+- Why, from the Dec 13 drive (6:38:04, 47 to 51 mph): a car ahead moved over and the old cap (0.8 m/s²) was asked
+  for at once, from a light brake to 0.8 in 0.3 s. The Accord overshot to **1.58 m/s²**, about double what was
+  asked, and the driver took over. The same at 6:51:52 on the highway (59 to 68 mph): 0.8 asked at once, 1.28
+  actual. The one city pickup with a lock on (6:34:49, 23 to 27 mph) asked for 0.61 and
+  got 0.68.
+- Everything that really slows the car still does: a car ahead (radar), the model braking firmly or planning a real
+  slowdown (a curve, a turn, an exit), curve speed and stop-line assist.
+
+## When it ends
+
+The set speed stays where it was; only the speed lock ends. The screen shows **Speed lock off** with the reason.
+
+- The **brake**, **disengaging**, any **cruise button**, or a set speed by voice
+- The set speed changed by anything else (speed limit assist)
+- A **real slowdown** with no car close ahead: 10 mph below the held speed, or under 25 mph (a stop, a turn, an exit,
+  traffic the radar hasn't got). It never speeds back up after one.
+
+## Settings
+
+| On the comma (Settings → Developer) | In sunnylink (Cruise) | |
+|---|---|---|
+| **speed lock** | Speed Lock | On / off (off by default) |
+| **speed lock time** | Speed Lock Time | 2, 3 (default), 4 or 5 s |
+| **speed lock rounds to 5** | Speed Lock Rounds to 5 | Let go at 63 and it holds 65 |
+| **speed lock border** | Speed Lock Border | The purple border in the normal driving view (on by default) |
+
+It needs openpilot's own longitudinal control and works best in Experimental Mode.
+
+## How it did
+
+Dec 12 drive (about 47 minutes, city and freeway): 16 let-gos, 11 raised the set speed (33 to 66 mph), the rest held
+at a set speed that was already higher. Locked speeds stayed close:
+
+| Speed lock | Within 2 mph of the locked speed | Ended by |
+|---|---|---|
+| 45 mph | 100% | disengaged |
+| 64 mph | 98% | holding the gas again |
+| 66 mph | 88% | slowing to 56 mph (traffic) |
+
+City speed locks (33-42 mph) ended on real slowdowns, the brake or a cruise button, as they should.
+
+## The speed lock log
+
+Every let go (locked or not, and why), every speed lock's end and why, and per lock how long the model's holding back was
+lifted and how firmly it braked where it wasn't, one JSON a line:
+
+```
+/data/media/0/speed_lock/locks.jsonl
+```
+
+Read it over SSH, e.g. `tail -20 /data/media/0/speed_lock/locks.jsonl`.
+
+## Where it lives
+
+- [openpilot/selfdrive/car/speed_lock.py](openpilot/selfdrive/car/speed_lock.py): the speed lock (card's side), the planner's
+  side, the log and the screen's watcher; all the numbers are at the top of the file
+- [openpilot/selfdrive/car/cruise.py](openpilot/selfdrive/car/cruise.py): raises the set speed
+- [openpilot/selfdrive/controls/lib/longitudinal_planner.py](openpilot/selfdrive/controls/lib/longitudinal_planner.py):
+  lifts the model's holding back
+- [openpilot/selfdrive/ui/mici/onroad/drive_narrator.py](openpilot/selfdrive/ui/mici/onroad/drive_narrator.py):
+  "Speed lock 65" and "Speed lock off" on screen and in the narrator's voice
+- [openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py](openpilot/selfdrive/ui/mici/onroad/speed_lock_border.py):
+  the purple border in the normal driving view
+- [openpilot/selfdrive/dashcam/qcam_overlay.py](openpilot/selfdrive/dashcam/qcam_overlay.py): the purple frame
+  in the dashcam videos
+- Tests: [openpilot/selfdrive/car/tests/test_speed_lock.py](openpilot/selfdrive/car/tests/test_speed_lock.py),
+  [openpilot/selfdrive/ui/tests/test_speed_lock_border.py](openpilot/selfdrive/ui/tests/test_speed_lock_border.py)

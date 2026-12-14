@@ -155,8 +155,18 @@ sections:
     widget: toggle
     title: California Stop
     description: 'On: at stop signs the car does the model''s rolling stop (slows to ~5 mph and goes). Off (default): when the
-      car''s own camera recognises a stop sign, the car makes a full stop a few metres before the line, holds ~1 s, then the
-      model drives on. Needs Stop-Line Assist.'
+      car''s own camera recognises a stop sign, the car makes a full stop a few metres before the line and
+      stays stopped until you press the gas. Needs Stop-Line Assist.'
+  - key: YoloStopSign
+    widget: toggle
+    title: YOLO Stop Signs
+    description: 'Experiment, small model only: the narrow road camera spots stop signs (YOLO) for the full stop, for cars
+      whose camera only reads speed signs. Off while the chestnut is on the port. While on, the car''s own stop signs are ignored.
+      Needs onnxruntime and the model, once: python -m openpilot.selfdrive.dashcam.stopsignd setup.'
+  - key: PassengerCarWarning
+    widget: toggle
+    title: Car On Your Right
+    description: 'The driver camera watches the passenger windows: YOLO by day (small model only), headlights at dusk and night. A car that stays on your right for 5 s at 25 mph or more gets "Car on your right." once. Warns only. Not the driver''s side.'
   - key: RecordPotholes
     widget: toggle
     title: Pothole Map
@@ -539,9 +549,8 @@ sections:
   items:
   - key: PlantedSteering
     widget: toggle
-    title: Planted Steering
-    description: Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave.
-      Applies within about a second.
+    title: Planted Steering + Steer Hold
+    description: "Firmer, less floaty steering. Stronger curve feedforward, tighter lane hold, and damping against weave. Steer Hold: on a tight bend where the car's torque can't turn the wheel far enough, nudge the wheel into the turn and openpilot follows you instead of pulling back; let go and the wheel stays where you left it until the model takes over. Push out of the turn and it lets go at once. Applies within about a second."
 - id: drive_narration
   title: Drive Narration
   description: Short captions on the driving screen that say what openpilot is doing and why.

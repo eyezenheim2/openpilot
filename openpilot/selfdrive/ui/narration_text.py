@@ -219,7 +219,29 @@ CAMERAS_BACK = "Cameras back."
 # change; its new firmware is learned instead of dashcam mode. Made on the comma by voice/make_clips.py (ON_DEVICE_CLIPS)
 FINGERPRINT_UPDATING = "Updating fingerprint."
 CAR_RECOGNIZED = "Car recognized."
-ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED]
+# a car camping in the passenger-side blind spot (selfdrive/dashcam/passengerd.py, from the driver camera)
+CAR_ON_RIGHT = "Car on your right."
+CAR_ON_RIGHT_CAPTION = ("Car on your right", "Blind spot")
+# the speed lock (selfdrive/car/speed_lock.py): "Speed lock 65." when one starts, "Speed lock off." when it ends (made on the comma)
+HOLDING = "Speed lock"  # then the number clip
+HOLD_OFF = "Speed lock off."
+HOLD_CAPTION_TITLE = "Speed lock {n}"  # while a speed lock is on, in the caption strip when nothing else is up
+HOLD_CAPTION_SUB = "Locked in"
+HOLD_OFF_TITLE = "Speed lock off"
+HOLD_OFF_WHY = {'brake': "Brake", 'cruise button': "Cruise button", 'disengaged': "Disengaged",
+                'set speed changed': "Set speed changed", 'switched off': "Switched off", 'slowdown': "Slowing down"}
+ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT, HOLDING, HOLD_OFF]
+
+
+def hold_parts(value: int, have) -> list[str]:
+  """"Speed lock 65." as clips; the chime while the words aren't on the comma yet (make_clips.py)."""
+  if value in NUMBERS and have(HOLDING) and have(str(value)):
+    return [HOLDING, str(value)]
+  return [CHIME]
+
+
+def hold_off_parts(have) -> list[str]:
+  return chime_for_missing([HOLD_OFF], have)
 FINGERPRINT_CAPTION_S = 8.0  # s the "Car recognized · Honda Accord" caption stays up (the popup covers the first ~4 s)
 
 

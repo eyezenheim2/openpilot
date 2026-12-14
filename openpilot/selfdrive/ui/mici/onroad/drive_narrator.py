@@ -38,7 +38,7 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
                                                                SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD, CAR_RECOGNIZED, FINGERPRINT_CAPTION_S,
-                                                               FingerprintSpeech, chime_for_missing,
+                                                               FingerprintSpeech, chime_for_missing, CAR_ON_RIGHT, CAR_ON_RIGHT_CAPTION,
                                                                GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -50,6 +50,10 @@ from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher
 from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, part_path
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
+from openpilot.selfdrive.dashcam import passengerd
+from openpilot.selfdrive.car import speed_lock
+from openpilot.selfdrive.ui.narration_text import (HOLD_CAPTION_SUB, HOLD_CAPTION_TITLE, HOLD_OFF_TITLE, HOLD_OFF_WHY,
+                                                   hold_off_parts, hold_parts)
 
 NARRATION_PARAM = "DriveNarration"
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
@@ -67,6 +71,7 @@ LANE_NUDGE_MIN_MPH = 45.0  # without the map (no GPS fix): the nudge line only a
 FREEWAY_LIMIT_MPH = 50.0  # with the map: a road with a speed limit this high or more counts as a freeway
 FREEWAY_NAME = re.compile(r"\b(I-\d+|Interstate|US[- ]\d+|Freeway|Fwy|Expressway|Expy)\b", re.IGNORECASE)  # or by its name
 POTHOLE_CAPTION_S = 4.0  # s the "Pothole · Ahead" caption stays up
+CAR_ON_RIGHT_CAPTION_S = 4.0  # s the "Car on your right · Blind spot" caption stays up
 POTHOLE_MAX_WAIT_S = 1.0  # s a pothole warning waits for the line playing to finish, then cuts in (it's 5-7 s away)
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
 LIVE_QUIET_S = 3.0  # s since the last line before a live announcement may be said
@@ -80,8 +85,10 @@ UNKNOWN_GEAR = car.CarState.GearShifter.unknown
 WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255), (0, 230, 90), (255, 190, 40),
                                                 (255, 150, 30), (255, 90, 70), (60, 220, 200))
 TIME_ACCENT = (200, 210, 225)
+HOLD_OFF_CAPTION_S = 3.0  # s the "Speed lock off · Brake" caption stays up
+HOLD_ACCENT = (0, 230, 90)  # the speed lock's caption: green, like "Set to 65 · Speeding up"
 POTHOLE_ACCENT = (255, 205, 0)  # the pothole sign's road-sign yellow (not openpilot's orange/red alert colors)
-ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE)
+ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE, CAR_ON_RIGHT_CAPTION[0])
 ACCENT = {
   Msg.PLANTED: TEAL, Msg.LANES_FADED: AMBER, Msg.WAITING: WHITE, Msg.PULLING_AWAY: GREEN, Msg.GOING: GREEN,
   Msg.SIGN_GO: GREEN, Msg.GREEN_LIGHT: GREEN, Msg.ROAD_CLEAR: GREEN, Msg.SET_SPEED_UP: GREEN, Msg.SET_SPEED_DOWN: BLUE,
@@ -488,6 +495,12 @@ class DriveNarrator(Widget):
     self._lane_nudge = LaneNudgePrompt()
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
     self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
+    self._camper_said: str | None = None  # id of the last passenger-side car warning handled (passengerd)
+    self._hold_watch = speed_lock.HoldWatch()  # the speed lock (selfdrive/car/speed_lock.py)
+    self._lock_level = 0.0  # the speed lock border's level, logged with the caption for the dashcam videos
+    self._lock_setting, self._lock_setting_at = True, -1e9
+    self._lock_warned = False
+    self._hold_shown: int | None = None  # the held speed, display units, while a hold is on
     self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
@@ -569,9 +582,12 @@ class DriveNarrator(Widget):
       green = bool(sp.e2eAlerts.greenLightAlert)
 
     stop_sign = False
-    if sm.updated.get('customReservedRawData1', False):
+    if sm.updated.get('customReservedRawData1', False) and not getattr(self, '_yolo_only', False):
       raw = bytes(sm['customReservedRawData1'])
       stop_sign = len(raw) >= 2 and raw[0] == 2 and raw[1] == 121  # honda_objectd v2, TSR code for a stop sign
+    if sm.updated.get('customReservedRawData2', False):
+      raw = bytes(sm['customReservedRawData2'])
+      stop_sign = stop_sign or (len(raw) >= 2 and raw[0] == 1 and raw[1] == 1)  # stopsignd v1: YOLO saw a stop sign
 
     dm = sm['driverMonitoringState']
     vision_dm = dm.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision
@@ -759,6 +775,65 @@ class DriveNarrator(Widget):
     self._say([line])
     self._time_caption, self._time_caption_until = caption, now + max(POTHOLE_CAPTION_S, w['show'])
     cloudlog.info(f"narrator: {w['kind']} ahead, {w['count']} spot(s) from {w['dist']:.0f} m")
+
+  def _update_camper(self, now: float) -> None:
+    """A car has been camping in the passenger-side blind spot (passengerd's note): "Car on your right." once, with
+    a caption. Said with drive narration off too (it's a warning, like the pothole one); not while a tap has the voice muted.
+    A chime until make_clips.py has made the clip on the comma."""
+    if not ui_state.started:
+      return
+    w = passengerd.read_warning(time.monotonic())
+    if w is None or w['id'] == self._camper_said:
+      return
+    self._camper_said = w['id']
+    self._saying_curve = False
+    if self._voice:
+      self._say(chime_for_missing([CAR_ON_RIGHT], lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()))
+    self._time_caption, self._time_caption_until = CAR_ON_RIGHT_CAPTION, now + CAR_ON_RIGHT_CAPTION_S
+    cloudlog.info(f"narrator: {w['kind']} camping on the right")
+
+  def _speed_lock_level(self, now: float, kph: float | None) -> float:
+    """The speed lock border's level (speed_lock.border_level), for the drive's log: the dashcam videos draw it
+    (qcam_overlay.py). 0 with the "speed lock border" setting off (read every 2 s)."""
+    if now - self._lock_setting_at > 2.0:
+      self._lock_setting_at = now
+      try:
+        self._lock_setting = Params().get_bool(speed_lock.BORDER_PARAM)
+      except Exception:
+        self._lock_setting = True
+    if kph is None or not self._lock_setting:
+      return 0.0
+    sm = ui_state.sm
+    lead = sm['radarState'].leadOne
+    return speed_lock.border_level(kph, sm['carState'].vEgo, bool(lead.present), lead.dRel)
+
+  def _update_speed_lock(self, now: float) -> None:
+    """The speed lock: "Speed lock 65." when one starts (with "Speed lock 65 · Locked in" up while it's on and nothing else
+    is), "Speed lock off." and "Speed lock off · <why>" when it ends. A chime until make_clips.py has made the words."""
+    if not ui_state.started:
+      self._hold_shown, self._lock_level = None, 0.0
+      return
+    kph, events = self._hold_watch.update()
+    try:
+      self._lock_level = self._speed_lock_level(now, kph)
+    except Exception:  # only the dashcam videos' border: never in the way of the narrator
+      self._lock_level = 0.0
+      if not self._lock_warned:
+        self._lock_warned = True
+        cloudlog.exception("narrator: speed lock border not logged")
+    self._hold_shown = None if kph is None else round(kph if ui_state.is_metric else kph / 1.609344)
+    have = lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()  # noqa: E731
+    for kind, value in events:
+      if kind == 'start' and self._hold_shown is not None:
+        if self._voice:
+          self._say(hold_parts(self._hold_shown, have))
+        cloudlog.info(f"narrator: speed lock at {self._hold_shown}")
+      elif kind == 'end':
+        if self._voice:
+          self._say(hold_off_parts(have))
+        self._time_caption = (HOLD_OFF_TITLE, HOLD_OFF_WHY.get(str(value), "Ended"))
+        self._time_caption_until = now + HOLD_OFF_CAPTION_S
+        cloudlog.info(f"narrator: speed lock off ({value})")
 
   @staticmethod
   def _experimental() -> bool:
@@ -963,6 +1038,7 @@ class DriveNarrator(Widget):
       self._greeting = params.get_bool("DriveNarrationGreeting")
       self._time_on = params.get_bool("DriveNarrationTime")
       self._weather_on = params.get_bool("DriveNarrationWeather")
+      self._yolo_only = params.get_bool("YoloStopSign")  # testing YOLO: the car's own stop signs are left out
       self._live_on = params.get_bool("DriveNarrationLive")
       self._live_token = params.get(TOKEN_PARAM) or ""
       self._lane_nudge_mode = int(params.get("AutoLaneChangeTimer", return_default=True) or 0) == 0
@@ -978,6 +1054,8 @@ class DriveNarrator(Widget):
     self._update_fingerprint(now)
     self._update_park(now)
     self._update_pothole(now)
+    self._update_camper(now)
+    self._update_speed_lock(now)
 
     sm = ui_state.sm
     if not self._enabled or not ui_state.started or sm.recv_frame['carControl'] < ui_state.started_frame:
@@ -1015,6 +1093,8 @@ class DriveNarrator(Widget):
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
+    elif self._hold_shown is not None and sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none:
+      self._shown, visible = (HOLD_CAPTION_TITLE.format(n=self._hold_shown), HOLD_CAPTION_SUB, HOLD_ACCENT), True
     self._log_caption(now, self._shown if visible and self._captions else None,
                       now - self._logic._sign_seen_at < STOP_SIGN_MEMORY)
     target = 1.0 if visible else 0.0
@@ -1024,14 +1104,15 @@ class DriveNarrator(Widget):
     self._draw(rect, *self._shown, self._alpha)
 
   def _log_caption(self, now: float, shown: tuple | None, stop_sign: bool) -> None:
-    """The caption on screen (and whether the car sees a stop sign) into the drive's log, so the dashcam's qcamera
+    """The caption on screen (whether the car sees a stop sign, the speed lock border's level) into the drive's log, so the dashcam's qcamera
     videos show the same box (qcam_overlay.py). On every change, and once a second so each minute's log has it."""
-    state = (shown, stop_sign)
+    state = (shown, stop_sign, self._lock_level)
     if state == self._logged and now - self._logged_at < 1.0:
       return
     try:
       title, sub, accent = shown if shown else ('', '', (0, 0, 0))
-      self._publish({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign}, raise_=True)
+      self._publish({'v': 1, 'title': title, 'sub': sub, 'accent': list(accent), 'stop_sign': stop_sign,
+                     'lock': self._lock_level}, raise_=True)
       self._logged, self._logged_at = state, now
     except Exception as e:  # never in the way of driving
       if now - getattr(self, '_log_warned', -1e9) > 60.0:  # once a minute, not every frame

@@ -262,6 +262,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"PrimeType", {PERSISTENT, INT}},
     {"RecordAudio", {PERSISTENT | BACKUP, BOOL}},
     {"RecordFront", {PERSISTENT | BACKUP, BOOL}},
+    {"RecordDriverLocal", {PERSISTENT | BACKUP, BOOL, "0"}},  // record the driver camera (dcamera.hevc) on the comma only: never uploaded to comma
     {"RecordFrontLock", {PERSISTENT, BOOL}},  // for the internal fleet
     {"SecOCKey", {PERSISTENT | DONT_LOG | BACKUP, STRING}},
     {"Notifications", {PERSISTENT, JSON}},
@@ -353,7 +354,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UsbAudioAlarmBackup", {PERSISTENT | BACKUP, BOOL, "1"}},  // urgent alarms also on the built-in speaker while on USB
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "0"}},  // 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"GasHoldSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // hold the gas 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down, never over 80) and the model's mild holding back is lifted until the brake, a button or a real slowdown (selfdrive/car/speed_lock.py)
+    {"GasHoldTime", {PERSISTENT | BACKUP, INT, "1"}},  // how long the gas has to stay down for a speed lock: 0-3 = 2, 3, 4, 5 s
+    {"GasHoldRound5", {PERSISTENT | BACKUP, BOOL, "0"}},  // a speed lock rounds the speed to 5 mph (km/h)
+    {"SpeedLockBorder", {PERSISTENT | BACKUP, BOOL, "1"}},  // a purple border round the driving view while a speed lock is on
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
+    {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
+    {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)
     {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
     {"SharePotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // swap pothole spots (never near where you park) with other commas via a shared Google Drive folder (potholes/share.py)
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
