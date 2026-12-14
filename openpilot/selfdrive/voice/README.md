@@ -210,6 +210,7 @@ While recording, a big pulsing red **REC 2:15** shows at the top of the driving 
 | Say | Does | It says |
 |---|---|---|
 | show the battery · hide the battery | Battery icon on screen | "Battery shown." / "Battery hidden." |
+| mark that · mark it | The black box saves a clip around now (BLACKBOX.md) | "Marked." |
 | sentry mode · sentry mode off · is sentry on | Sentry mode (recording parked / at home) | "Sentry mode on." / "Sentry mode off." / "Sentry mode is on." |
 | quiet · be quiet | Turns the narrator off | "Going quiet." |
 | talk to me · I'm back | Turns the narrator back on | "I'm back." |

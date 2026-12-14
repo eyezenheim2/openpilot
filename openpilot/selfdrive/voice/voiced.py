@@ -140,7 +140,7 @@ LINES = [
   "That's as close as it goes.", "That's as far as it goes.",
   "Stop line assist on.", "Stop line assist off.", "Rolling stops.", "Full stops at signs.",
   "Green light alerts on.", "Green light alerts off.", "Lead car alerts on.", "Lead car alerts off.",
-  "Battery shown.", "Battery hidden.", "Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off.",
+  "Marked.", "Battery shown.", "Battery hidden.", "Sentry mode on.", "Sentry mode off.", "Sentry mode is on.", "Sentry mode is off.",
   "Going live on YouTube.", "Stream ended.", "Not while driving.", "No YouTube stream key yet.",
   "Forward view.", "Grid view.", "Selfie view.", "Matching Fairy Tale.", "Own stops.",
   "Sorry, say that again?", "Okay, no change.", "One at a time.", "Hands on the wheel.",
@@ -363,6 +363,10 @@ class Voice:
       layout = int(cmd.value or 0)
       p.put("GoLiveLayout", layout)
       self._reply(("Forward view", "Grid view", "Selfie view")[layout], None, t)
+    elif n == "mark":  # the black box saves a clip around now (selfdrive/blackbox)
+      from openpilot.selfdrive.blackbox.blackbox import mark
+      mark()
+      self._reply("Marked", None, t)
     elif n == "sentry_status":
       self._reply("Sentry mode is on" if p.get_bool("BlindspotCamSentry") else "Sentry mode is off", None, t)
     elif n == "mic_status":
