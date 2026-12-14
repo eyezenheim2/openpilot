@@ -38,6 +38,16 @@ curve, a turn, an exit), curve speed and stop-line assist. It blends in over a b
   speed now, no planned stop), no person or bike seen for PEOPLE_CLEAR_S, the held speed isn't over the map's speed
   limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up as gently as any hold; until the speed is
   back over the slowdown line a fall under RESUME_AGAIN_MPH ends it again (the next light).
+- Safety pass (Dec 14 2026, so a lock never keeps the car going toward something):
+  - firm braking at speed: the model's braking counts as firm earlier on the freeway (firm_a(): MODEL_FIRM_A in town,
+    MODEL_FIRM_A_FAST from FIRM_FAST_MPH), so it's lifted less there.
+  - slowing for a while: at SUSTAIN_MPH or more, the model slowing SUSTAIN_A or more for SUSTAIN_S without a break
+    (stopped traffic too far ahead to be seen as a car) is not lifted until it eases back to SUSTAIN_CLEAR_A.
+  - cut-ins: a car appearing within CUTIN_GAP_S ahead: no speeding up in hold for CUTIN_S.
+  - the speed limit: a held speed more than LIMIT_MARGIN over a known speed limit: the model's slowing isn't lifted
+    (the lock stays; it just stops overriding the model there).
+  - the closing guard (selfdrive/controls/lib/closing_guard.py, in the planner, lock or not): brakes for a car ahead
+    whose speed was misjudged, from how fast the gap really shrinks.
 
 The hold log (LOG_PATH, one JSON a line): every let go (held or not, and why), every hold's end and why, and the
 planner's numbers for each hold: how long the model's holding back was lifted, and how firmly it braked where it
@@ -75,6 +85,16 @@ PARAM_S = 2.0  # s between card's looks at the settings
 MODEL_FIRM_A = -1.0  # m/s2: the model braking this firmly is braking for something: not lifted. Its holding back
                      # (drifting down to its own, slower speed) is gentler; a real slowdown also shows in its plan
 MODEL_FIRM_BAND = 0.4  # m/s2: ... fully lifted from this much above it, -0.6 (blended in between)
+MODEL_FIRM_A_FAST = -0.7  # m/s2: ... at freeway speed (firm_a()): fully lifted only from -0.3 (Dec 14 safety pass)
+FIRM_SLOW_MPH, FIRM_FAST_MPH = 35.0, 60.0  # MODEL_FIRM_A up to the first, MODEL_FIRM_A_FAST from the second
+SUSTAIN_MPH = 40.0  # at this speed or more ...
+SUSTAIN_A = -0.4  # m/s2: ... the model slowing at least this much ...
+SUSTAIN_S = 2.0  # s: ... this long without a break is slowing for something (stopped traffic too far to be seen as a
+SUSTAIN_CLEAR_A = -0.1  # car): not lifted until it eases back to this
+CUTIN_GAP_S = 2.0  # s: a car appearing this close (time gap at our speed, + FOLLOW_GAP_M) is a cut-in ...
+CUTIN_S = 3.0  # s: ... no speeding up in hold for this long after it
+CUTIN_JUMP_M = 10.0  # m: a car ahead this much closer than the last one (from one cycle to the next) is a new car
+LIMIT_MARGIN = 4.47  # m/s (10 mph): a held speed more than this over a known speed limit: the model's slowing isn't lifted
 PLAN_S = 6.0  # s of the model's plan looked at ...
 PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the held one is a real slowdown: not lifted
 PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
@@ -280,13 +300,24 @@ def _clip01(x: float) -> float:
   return min(1.0, max(0.0, x))
 
 
-def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
+def firm_a(v_ego: float | None) -> float:
+  """How firmly the model must brake to not be lifted at all: MODEL_FIRM_A in town, MODEL_FIRM_A_FAST on the freeway
+  (FIRM_SLOW_MPH to FIRM_FAST_MPH in between): at speed, milder braking already means something's up."""
+  if v_ego is None:
+    return MODEL_FIRM_A
+  f = _clip01((v_ego * MS_TO_MPH - FIRM_SLOW_MPH) / (FIRM_FAST_MPH - FIRM_SLOW_MPH))
+  return MODEL_FIRM_A + f * (MODEL_FIRM_A_FAST - MODEL_FIRM_A)
+
+
+def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False,
+         v_ego: float | None = None) -> float:
   """The model's accel with its mild holding back lifted toward the cruise accel (a_cruise, toward the held speed).
   plan_min_v: the slowest speed in the model's plan over the next PLAN_S s. plan_stops: the model plans a full stop
-  anywhere in its plan (a red light, a stop line): never lifted, so its early, gentle slowing for it goes through."""
+  anywhere in its plan (a red light, a stop line): never lifted, so its early, gentle slowing for it goes through.
+  v_ego: our speed, for the firm-braking line (firm_a())."""
   if a_cruise <= a_model or plan_stops:
     return a_model
-  w = _clip01((a_model - MODEL_FIRM_A) / MODEL_FIRM_BAND) * _clip01((plan_min_v - (v_hold - PLAN_SLACK)) / PLAN_BAND)
+  w = _clip01((a_model - firm_a(v_ego)) / MODEL_FIRM_BAND) * _clip01((plan_min_v - (v_hold - PLAN_SLACK)) / PLAN_BAND)
   return a_model + w * (a_cruise - a_model)
 
 
@@ -307,6 +338,12 @@ class PlannerHold:
     self.resumed = False  # back on, still under the slowdown line
     self.close = False
     self.lead_age = 1e9  # s since a car ahead (radar or camera) was last seen (lead_seen)
+    self.prev_d: float | None = None  # last cycle's car-ahead distance (cut-ins)
+    self.cutin_age = 1e9  # s since a car last cut in close ahead (a_max())
+    self.v_ego = 0.0
+    self.slow_s = 0.0  # s the model has been slowing SUSTAIN_A or more without a break (at SUSTAIN_MPH or more)
+    self.sustained = False  # ... for SUSTAIN_S: not lifted until it eases to SUSTAIN_CLEAR_A
+    self.over_limit = False  # the held speed is more than LIMIT_MARGIN over a known speed limit: nothing lifted
     self.ended: float | None = None  # the hold (its start) a real slowdown ended
     self.below = False  # under the slowdown line, kept through it (a car ahead made it)
     self.current: float | None = None  # the hold (its start) the numbers are for
@@ -382,7 +419,14 @@ class PlannerHold:
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
     self.close = bool(lead_present) and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
     self.lead_age = 0.0 if lead_present else self.lead_age + self.dt
+    self.cutin_age += self.dt
+    self.v_ego = v_ego
+    if lead_present and d_rel <= CUTIN_GAP_S * max(v_ego, 0.0) + FOLLOW_GAP_M and \
+       (self.prev_d is None or self.prev_d - d_rel > CUTIN_JUMP_M):
+      self.cutin_age = 0.0  # a car appeared close ahead (a cut-in): no speeding up for CUTIN_S
+    self.prev_d = d_rel if lead_present else None
     h = self.reader.hold()
+    self.over_limit = h is not None and speed_limit is not None and speed_limit > 0 and h[0] > speed_limit + LIMIT_MARGIN
     if h is None:
       self.below = self.resumed = False
       self.pending = None  # card ended it (the brake, a button, disengaged): it doesn't come back
@@ -431,21 +475,40 @@ class PlannerHold:
     """The most speeding up in hold: FOLLOW_A_MAX behind a close car, else HOLD_A_MAX. With a_prev (the planner's
     last output), it also rises from there (from 0 when braking) at most HOLD_JERK."""
     cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
+    if self.cut_in:
+      cap = 0.0  # a car just cut in close ahead: no speeding up
     if a_prev is None:
       return cap
     return min(cap, max(a_prev, 0.0) + HOLD_JERK * self.dt)
 
+  @property
+  def cut_in(self) -> bool:
+    return self.cutin_age <= CUTIN_S
+
+  def _sustain(self, a_model: float) -> bool:
+    """The model has slowed SUSTAIN_A or more for SUSTAIN_S without a break at freeway speed (stopped traffic far ahead,
+    say): it's slowing for something, not lifted until it eases back to SUSTAIN_CLEAR_A."""
+    if self.v_ego * MS_TO_MPH < SUSTAIN_MPH or a_model > SUSTAIN_CLEAR_A:
+      self.slow_s, self.sustained = 0.0, False
+    elif a_model <= SUSTAIN_A:
+      self.slow_s += self.dt
+      self.sustained = self.sustained or self.slow_s >= SUSTAIN_S
+    return self.sustained
+
   def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
-    out = a_model if self.lead_seen else lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops)
+    sustained = self._sustain(a_model)
+    own = self.lead_seen or sustained or self.over_limit  # the model's slowing is its own: not lifted
+    out = a_model if own else lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops, self.v_ego)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
-      if self.lead_seen:
-        st['lead_s'] = round(st.get('lead_s', 0.0) + self.dt, 2)  # a car ahead: the model slowed for it as it liked
+      if own:
+        why = 'lead_s' if self.lead_seen else 'sustain_s' if sustained else 'limit_s'
+        st[why] = round(st.get(why, 0.0) + self.dt, 2)  # a car ahead, slowing for a while, over the limit: as it liked
       elif plan_stops:
         st['stop_s'] = round(st.get('stop_s', 0.0) + self.dt, 2)  # slowing for a planned stop (a red light)
       elif out > a_model + 0.5 * (a_cruise - a_model):
         st['lifted_s'] += self.dt
-      elif a_model < MODEL_FIRM_A + MODEL_FIRM_BAND:
+      elif a_model < firm_a(self.v_ego) + MODEL_FIRM_BAND:
         st['firm_s'] += self.dt
         key = f"{max(a_model, -3.0):.1f}"  # how firmly the model braked where it wasn't lifted
         st['firm_model_a'][key] = round(st['firm_model_a'].get(key, 0.0) + self.dt, 2)

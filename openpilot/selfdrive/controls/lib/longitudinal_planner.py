@@ -11,6 +11,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.stop_line_assist import StopLineAssist
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.closing_guard import ClosingGuard
 from openpilot.selfdrive.car import speed_lock
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
@@ -46,6 +47,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.accel_boost = AccelBoost()
     self.stop_line_assist = StopLineAssist(dt)
     self.curve_speed = CurveSpeed(dt)
+    self.closing_guard = ClosingGuard(dt)
     # the gas held 3 s to set the speed: the model's mild holding back is lifted, a car ahead that slowed us is
     # followed back up to the held speed (gently), never past it
     self.speed_lock = speed_lock.PlannerHold(dt=dt, settings=self._speed_lock_settings)
@@ -157,6 +159,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    # the closing guard (closing_guard.py): brakes for a car ahead whose speed was misjudged, from how fast the gap really
+    # shrinks; it only ever adds braking
+    if reset_state or not self.CP.openpilotLongitudinalControl:
+      self.closing_guard.reset()
+    else:
+      lead = sm['radarState'].leadOne
+      output_a_target = self.closing_guard.update(v_ego, lead.present, lead.dRel, lead.vLead, output_a_target)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0

@@ -165,7 +165,7 @@ def test_the_model_slows_for_a_car_the_moment_its_seen():
   p = _ph(70, log=log.append)
   v = 70 * MPH
   assert p.update(v, False, False, 0.0) == 70 * MPH
-  assert p.lift(-0.3, 0.0, v, v) == 0.0  # no car seen: the mild holding back is lifted, as before
+  assert p.lift(-0.3, 0.0, v, v) == pytest.approx(0.0)  # no car seen: the mild holding back is lifted, as before
   assert p.update(v, False, True, 117.0) == 70 * MPH  # a car far ahead (not close): the hold stays on ...
   assert not p.close and p.lead_seen
   assert p.lift(-0.14, 0.0, v, v) == -0.14  # ... and the model's easing off goes through
@@ -351,8 +351,11 @@ def test_relaxed_all_through_the_hold():
   p = _ph()
   p.update(65 * MPH, False, False, 0.0)
   assert p.a_max() == gh.HOLD_A_MAX
-  p.update(65 * MPH, False, True, 30.0)
-  assert p.a_max() == gh.FOLLOW_A_MAX < gh.HOLD_A_MAX
+  p.update(65 * MPH, False, True, 30.0)  # a car appears 30 m ahead: a cut-in, no speeding up at first ...
+  assert p.a_max() == 0.0
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(65 * MPH, False, True, 30.0)
+  assert p.a_max() == gh.FOLLOW_A_MAX < gh.HOLD_A_MAX  # ... then the gentle cap behind a close car
 
 
 def test_back_up_to_the_locked_speed_gently_and_gradually():
@@ -371,7 +374,8 @@ def test_back_up_to_the_locked_speed_gently_and_gradually():
   assert steps[-1] == gh.HOLD_A_MAX and max(steps) == gh.HOLD_A_MAX
   assert 1.5 <= steps.index(gh.HOLD_A_MAX) * p.dt <= 3.0  # up to the cap in about 2 s: as smooth as the drive's best
   assert p.a_max(gh.HOLD_A_MAX) == gh.HOLD_A_MAX  # at the cap: stays there
-  p.update(48 * MPH, False, True, 30.0)  # a car close ahead
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(48 * MPH, False, True, 30.0)  # a car close ahead (past the cut-in pause)
   assert p.a_max(gh.HOLD_A_MAX) == gh.FOLLOW_A_MAX
 
 
@@ -510,3 +514,68 @@ def test_the_screen_hears_of_a_person_and_of_back_on(tmp_path):
   p.observe(20 * MPH, people=True)
   p.update(20 * MPH, False, False, 0.0)
   assert w.update() == (None, [('end', 'pedestrian')])
+
+def test_firm_braking_counts_earlier_on_the_freeway():
+  assert gh.firm_a(None) == gh.MODEL_FIRM_A and gh.firm_a(30 * MPH) == gh.MODEL_FIRM_A
+  assert gh.firm_a(65 * MPH) == pytest.approx(gh.MODEL_FIRM_A_FAST)
+  assert gh.MODEL_FIRM_A < gh.firm_a(48 * MPH) < gh.MODEL_FIRM_A_FAST
+  v = 70 * MPH
+  assert gh.lift(-0.75, 0.0, v, v, v_ego=v) == -0.75  # at 70: -0.75 is firm, not lifted
+  assert gh.lift(-0.55, 0.0, v, v, v_ego=30 * MPH) == pytest.approx(0.0)  # in town -0.55 is still lifted ...
+  assert gh.lift(-0.55, 0.0, v, v, v_ego=v) < -0.3  # ... at 70 it mostly isn't
+  assert gh.lift(-0.2, 0.0, v, v, v_ego=v) == pytest.approx(0.0)  # mild holding back still lifted at 70
+
+
+def test_the_model_slowing_for_a_while_on_the_freeway_goes_through():
+  """Stopped traffic too far ahead to be seen as a car: the model keeps slowing; after SUSTAIN_S it's its own."""
+  p = _ph(70)
+  v = 70 * MPH
+  p.update(v, False, False, 0.0)
+  n = int(gh.SUSTAIN_S / p.dt)
+  for _ in range(n - 1):
+    assert p.lift(-0.45, 0.0, v, v) > -0.2  # mostly lifted at first (a dip is a dip)
+  outs = [p.lift(-0.45, 0.0, v, v) for _ in range(3)]
+  assert outs[-1] == -0.45  # 2 s without a break: the model's own
+  assert p.lift(-0.2, 0.0, v, v) == -0.2  # still its own while it eases off ...
+  assert p.lift(-0.05, 0.0, v, v) == pytest.approx(0.0)  # ... until it's back to -0.1
+  assert p.stats['sustain_s'] > 0
+  # in town (under SUSTAIN_MPH) the same slowing stays lifted
+  p = _ph(35)
+  v = 35 * MPH
+  p.update(v, False, False, 0.0)
+  for _ in range(n * 2):
+    out = p.lift(-0.45, 0.0, v, v)
+  assert out == pytest.approx(0.0)
+
+
+def test_a_cut_in_stops_the_speeding_up():
+  p = _ph(65)
+  v = 60 * MPH
+  p.update(v, False, False, 0.0)
+  assert p.a_max() == gh.HOLD_A_MAX
+  p.update(v, False, True, 25.0)  # a car appears 25 m ahead at 60 mph (under 2 s)
+  assert p.cut_in and p.a_max() == 0.0 and p.a_max(0.3) == 0.0
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(v, False, True, 40.0)
+  assert not p.cut_in and p.a_max() == gh.FOLLOW_A_MAX  # 3 s later: the usual gentle cap behind a close car
+  # a car followed steadily that gets a bit closer isn't a cut-in
+  p = _ph(65)
+  p.update(v, False, True, 60.0)
+  for d in range(59, 40, -1):
+    p.update(v, False, True, float(d))
+  assert not p.cut_in
+  # far ahead isn't one either
+  p = _ph(65)
+  p.update(v, False, True, 90.0)
+  assert not p.cut_in
+
+
+def test_over_the_speed_limit_the_model_slows_as_it_likes():
+  p = _ph(70)
+  v = 70 * MPH
+  p.update(v, False, False, 0.0, v, False, 55 * MPH)  # 70 held in a 55: more than 10 over
+  assert p.over_limit and p.lift(-0.3, 0.0, v, v) == -0.3
+  assert p.update(v, False, False, 0.0, v, False, 65 * MPH) == 70 * MPH  # 70 in a 65: within 10, lifted as before
+  assert not p.over_limit and p.lift(-0.3, 0.0, v, v) == pytest.approx(0.0)
+  p.update(v, False, False, 0.0, v, False, None)  # no known limit: as before
+  assert not p.over_limit
