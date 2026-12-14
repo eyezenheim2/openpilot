@@ -188,6 +188,15 @@ class DeveloperLayoutMici(NavScroller):
                                                      description="A purple border round the normal driving view while " +
                                                                  "a speed lock is on: dimmer while a car ahead holds " +
                                                                  "you under the locked speed, fading out when it ends.")
+    self._speed_lock_resume_toggle = BigParamControl("speed lock after lights", "SpeedLockResume",
+                                                     description="A speed lock that ended at a red light comes back " +
+                                                                 "on at 15 mph+ when openpilot stopped by itself, you " +
+                                                                 "go straight on, nothing is close ahead and the stop " +
+                                                                 "was under 2 minutes. The brake still ends it for good.")
+    self._speed_lock_people_toggle = BigParamControl("speed lock off for people", "SpeedLockPedestrian",
+                                                     description="A person, bicycle or motorcycle ahead near the road " +
+                                                                 "ends the speed lock. Uses the comma camera (needs " +
+                                                                 "yolo stop sign on). Misses people in the dark.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",
                                                     description="Experimental Mode: stop a few metres earlier for red lights " +
                                                                 "and stop lines, braking firmer if needed. Only adds braking.")
@@ -303,6 +312,8 @@ class DeveloperLayoutMici(NavScroller):
       self._speed_lock_time_toggle,
       self._speed_lock_round5_toggle,
       self._speed_lock_border_toggle,
+      self._speed_lock_resume_toggle,
+      self._speed_lock_people_toggle,
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._yolo_stop_toggle,
@@ -339,6 +350,8 @@ class DeveloperLayoutMici(NavScroller):
       ("GasHoldSetSpeed", self._speed_lock_toggle),
       ("GasHoldRound5", self._speed_lock_round5_toggle),
       ("SpeedLockBorder", self._speed_lock_border_toggle),
+      ("SpeedLockResume", self._speed_lock_resume_toggle),
+      ("SpeedLockPedestrian", self._speed_lock_people_toggle),
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("YoloStopSign", self._yolo_stop_toggle),

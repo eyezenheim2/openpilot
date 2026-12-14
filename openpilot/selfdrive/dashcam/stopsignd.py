@@ -16,7 +16,10 @@ nothing and sends nothing.
   sign) with onnxruntime, CHECK_HZ times a second on two CPU threads. The narrow lens makes signs look bigger, so
   they're seen further out than on the wide camera; a sign close by off to the side can leave its view, but by then
   it was already seen (stop_line_assist remembers it for YOLO_SIGN_MEMORY s)
-- each checked frame is one message on customReservedRawData2: bytes (YOLO_VERSION, stop 0/1, score %, box height px / 4)
+- each checked frame is one message on customReservedRawData2: bytes (YOLO_VERSION, stop 0/1, score %, box height px / 4,
+  people): people is 0, or which of a person (1), a bicycle (2), a motorcycle (4) is ahead near the road, seen in
+  PEOPLE_HITS checked frames within PEOPLE_WINDOW s (the same YOLO pass: no extra work). A speed lock ends on it
+  (selfdrive/car/speed_lock.py); older readers only look at the first two bytes
 - stop_line_assist.py takes a stop there like the car's own sign recognition (and with YoloStopSign on, only from
   here): it only *confirms* a rolling stop the driving model already plans (slowing below ~2.6 m/s within 35 m).
   It never starts a stop by itself, only adds braking, and gas or disengaging cancels it as before.
@@ -60,6 +63,13 @@ FRAME_MAX_AGE = 1.0  # s: an older USB frame (camera unplugged, recorder off) is
 DECODE_SIZE = (640, 400)  # the camera's frame shrunk to fit this (YOLO's input is 416 anyway)
 PARAMS_EVERY = 2.0
 THREADS = 2
+# People and bikes ahead (for the speed lock): the same YOLO pass's COCO person, bicycle, motorcycle (pedestrians.py)
+PEOPLE_FLAGS = {'person': 1, 'bicycle': 2, 'motorcycle': 4}
+PEOPLE_SCORE = 0.5
+# per camera: (left, right) edges of the middle of the picture a box's centre has to be in, and its least height (a
+# fraction of the picture's): roughly the road ahead within ~45 m on the narrow camera, ~10 m on the wide one
+PEOPLE_ZONE = {'narrow': (0.25, 0.75, 0.07), 'wide': (0.35, 0.65, 0.10), 'usb': (0.3, 0.7, 0.08)}
+PEOPLE_HITS, PEOPLE_WINDOW = 2, 3.0
 
 
 def small_model(params) -> bool:
@@ -86,12 +96,30 @@ def find_stop_signs(out: np.ndarray, ratio: float, img_h: int, min_score: float 
   return sorted(found, reverse=True)
 
 
-def payload(found) -> bytes:
-  """One message: version, stop sign 0/1, score in %, box height / 4 (px, capped at 255)."""
+def find_people(out: np.ndarray, ratio: float, img_w: int, img_h: int, cam: str | None) -> list[tuple[str, float, tuple]]:
+  """People, bicycles and motorcycles ahead near the road: sure enough (PEOPLE_SCORE), the box's centre in the middle
+  of the picture and tall enough to be close (PEOPLE_ZONE for this camera)."""
+  left, right, min_h = PEOPLE_ZONE.get(cam or 'narrow', PEOPLE_ZONE['narrow'])
+  ahead = []
+  for name, score, (x0, y0, x1, y1) in pedestrians.decode(out, ratio, PEOPLE_SCORE):
+    if left * img_w <= (x0 + x1) / 2 <= right * img_w and y1 - y0 >= min_h * img_h:
+      ahead.append((name, score, (x0, y0, x1, y1)))
+  return ahead
+
+
+def people_flags(people) -> int:
+  flags = 0
+  for name, _, _ in people:
+    flags |= PEOPLE_FLAGS.get(name, 0)
+  return flags
+
+
+def payload(found, people: int = 0) -> bytes:
+  """One message: version, stop sign 0/1, score in %, box height / 4 (px, capped at 255), people ahead (flags)."""
   if not found:
-    return bytes((YOLO_VERSION, 0, 0, 0))
+    return bytes((YOLO_VERSION, 0, 0, 0, people & 0xFF))
   score, (x0, y0, x1, y1) = found[0]
-  return bytes((YOLO_VERSION, 1, min(100, int(round(score * 100))), min(255, max(0, (y1 - y0) // 4))))
+  return bytes((YOLO_VERSION, 1, min(100, int(round(score * 100))), min(255, max(0, (y1 - y0) // 4)), people & 0xFF))
 
 
 def parse(raw: bytes) -> bool:
@@ -148,9 +176,13 @@ class StopSignDetector:
     self.input = self.sess.get_inputs()[0].name
 
   def detect(self, rgb: np.ndarray):
+    return self.detect_all(rgb)[0]
+
+  def detect_all(self, rgb: np.ndarray, cam: str | None = None):
+    """(stop signs, people and bikes ahead) from one YOLO pass."""
     x, r = pedestrians.letterbox(rgb)
     out = self.sess.run(None, {self.input: x})[0][0]
-    return find_stop_signs(out, r, rgb.shape[0])
+    return find_stop_signs(out, r, rgb.shape[0]), find_people(out, r, rgb.shape[1], rgb.shape[0], cam)
 
 
 def yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -243,6 +275,8 @@ def main() -> None:
   next_try = 0.0
   mode = 'starting'
   confirm = Confirm()
+  people_confirm = Confirm(PEOPLE_HITS, PEOPLE_WINDOW)
+  people_seen: list[dict] = []
   next_params, small = 0.0, False
   ms_avg, last_stop = None, None
   seen: list[dict] = []
@@ -287,7 +321,7 @@ def main() -> None:
         mode = 'checking ' + ' + '.join(available)
         try:
           t0 = time.monotonic()
-          found = det.detect(rgb)
+          found, people = det.detect_all(rgb, cam)
           ms = 1000 * (time.monotonic() - t0)
           ms_avg = ms if ms_avg is None else 0.9 * ms_avg + 0.1 * ms
           stop = confirm.update(bool(found), now)
@@ -299,7 +333,11 @@ def main() -> None:
           if stop:
             last_stop = {'t': round(time.time(), 1), 'cam': cam, 'score': round(found[0][0], 2),  # noqa: TID251
                          'box': found[0][1]}
-          pm.send(SERVICE, build_message(messaging, payload(found if stop else [])))
+          people_ok = people_confirm.update(bool(people), now)
+          if people:
+            people_seen = (people_seen + [{'t': round(time.time(), 1), 'cam': cam, 'what': sorted({p[0] for p in people}),  # noqa: TID251
+                                           'h': max(p[2][3] - p[2][1] for p in people), 'confirmed': people_ok}])[-SEEN_KEEP:]
+          pm.send(SERVICE, build_message(messaging, payload(found if stop else [], people_flags(people) if people_ok else 0)))
         except Exception as e:
           errors += 1
           last_error = repr(e)[:200]
@@ -307,7 +345,7 @@ def main() -> None:
             cloudlog.exception(f"stopsignd: frame failed ({errors} so far)")
             next_error_log = now + 60.0
     write_status({'mode': mode, 'ms': None if ms_avg is None else round(ms_avg), 'last_stop': last_stop,
-                  'seen': seen, 'errors': errors, 'last_error': last_error})
+                  'seen': seen, 'people': people_seen, 'errors': errors, 'last_error': last_error})
     time.sleep(max(0.0, 1.0 / CHECK_HZ - (time.monotonic() - now)))
 
 

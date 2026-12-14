@@ -78,7 +78,33 @@ The set speed stays where it was; only the speed lock ends. The screen shows **S
 - The **brake**, **disengaging**, any **cruise button**, or a set speed by voice
 - The set speed changed by anything else (speed limit assist)
 - A **real slowdown** with no car close ahead: 10 mph below the held speed, or under 25 mph (a stop, a turn, an exit,
-  traffic the radar hasn't got). It never speeds back up after one.
+  traffic the radar hasn't got). It doesn't speed back up after one, except after a red light (below).
+- A **person, bicycle or motorcycle ahead** near the road, seen by the comma's camera: **Speed lock off · Person or bike
+  ahead**. This one is for good, like the brake. It uses the same small YOLO detector that confirms stop signs (needs
+  **yolo stop sign** on), on the narrow and wide road cameras about twice a second, and counts a sighting seen twice
+  within 3 s, in the middle of the picture and close enough (roughly the road ahead within ~45 m). At night it misses
+  people outside the headlights: an extra layer, not a guarantee. openpilot's own braking is unchanged.
+
+## Back on after a red light
+
+A speed lock a red light ended comes back by itself (**Speed lock 45** again) once you're going, only when **all** of
+these are true:
+
+| Rule | Why |
+|---|---|
+| openpilot made the stop by itself | The brake, a cruise button or disengaging end it for good |
+| The car stood still, and no stop was over 2 minutes | A long stop is a different situation |
+| No turn signal and the wheel never past 30° since it ended | A turn onto another, maybe slower, street |
+| Back to 15 mph or more, within 60 s of moving off | Past the intersection |
+| No car close ahead, and the model isn't slowing or planning a stop | Nothing in the way |
+| No person or bike seen for 5 s | Pedestrians and cyclists at the crossing |
+| The held speed isn't over the speed limit (when the map knows it) | Never speeding up past the limit |
+
+It doesn't decide when to go on green: openpilot (or you) starts moving, exactly as before. Once back on, it speeds up
+as gently as any speed lock (at most 0.3 m/s², building up). Until you're back over the usual line (10 mph under the
+held speed, or 25 mph), slowing under 10 mph ends it again (the next light), and it can come back after that one too.
+The speed lock log has a **back on** line for each one (or **not back on** and why), and the black box saves a
+**speed lock on** clip.
 
 ## Settings
 
@@ -88,6 +114,8 @@ The set speed stays where it was; only the speed lock ends. The screen shows **S
 | **speed lock time** | Speed Lock Time | 2, 3 (default), 4 or 5 s |
 | **speed lock rounds to 5** | Speed Lock Rounds to 5 | Let go at 63 and it holds 65 |
 | **speed lock border** | Speed Lock Border | The purple border in the normal driving view (on by default) |
+| **speed lock after lights** | Speed Lock After Red Lights | Back on after a red light (on by default) |
+| **speed lock off for people** | Speed Lock Off For People And Bikes | A person or bike ahead ends it (on by default; needs yolo stop sign) |
 
 It needs openpilot's own longitudinal control and works best in Experimental Mode.
 

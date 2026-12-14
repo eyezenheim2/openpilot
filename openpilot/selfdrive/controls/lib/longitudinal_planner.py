@@ -4,6 +4,7 @@ import numpy as np
 import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
+from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -49,7 +50,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.closing_guard = ClosingGuard(dt)
     # the gas held 3 s to set the speed: the model's mild holding back is lifted, a car ahead that slowed us is
     # followed back up to the held speed (gently), never past it
-    self.speed_lock = speed_lock.PlannerHold(dt=dt)
+    self.speed_lock = speed_lock.PlannerHold(dt=dt, settings=self._speed_lock_settings)
+    self._people_mono = 0  # the last stopsignd message read for people ahead (speed lock)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -95,14 +97,17 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     prev_output_a_target = self.output_a_target  # the cruise law's lower bound, before update_targets reseeds it
     v_cruise, self.output_a_target = LongitudinalPlannerSP.update_targets(self, sm, self.v_desired_filter.x, self.output_a_target, v_cruise)
 
-    # a speed lock (selfdrive/car/speed_lock.py): on until the driver ends it or a real slowdown (not one a car ahead made)
+    # a speed lock (selfdrive/car/speed_lock.py): on until the driver ends it, a real slowdown (not one a car ahead made)
+    # or a person or bike ahead; back on after a red light openpilot stopped for by itself, going straight on
+    cs = sm['carState']
+    self.speed_lock.observe(v_ego, cs.steeringAngleDeg, cs.leftBlinker or cs.rightBlinker, self._people_ahead(sm))
     if reset_state:
       self.speed_lock.reset()
       v_hold = None
     else:
       lead = sm['radarState'].leadOne
-      v_hold = self.speed_lock.update(v_ego, sm['carState'].gasPressed, lead.present, lead.dRel,
-                                      speed_limit=self._speed_limit())
+      v_hold = self.speed_lock.update(v_ego, cs.gasPressed, lead.present, lead.dRel, self._plan_min_v(sm['modelV2'], v_ego),
+                                      self._plan_stops(sm['modelV2']), self._speed_limit())
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
@@ -164,6 +169,32 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+
+  @staticmethod
+  def _speed_lock_settings():
+    params = Params()
+    return params.get_bool(speed_lock.RESUME_PARAM), params.get_bool(speed_lock.PEOPLE_PARAM)
+
+  def _people_ahead(self, sm) -> bool:
+    """stopsignd's newest message (the comma's camera, YOLO) says a person or bike is ahead near the road."""
+    try:
+      mono = sm.logMonoTime[speed_lock.PEOPLE_SERVICE]
+      if not mono or mono == self._people_mono:
+        return False
+      self._people_mono = mono
+      return speed_lock.people_ahead(bytes(sm[speed_lock.PEOPLE_SERVICE]))
+    except (KeyError, AttributeError, TypeError):
+      return False
+
+  def _speed_limit(self) -> float | None:
+    """The map's (or the car's) speed limit here, m/s, or None if it isn't known (a speed lock comes back only under it)."""
+    r = getattr(self, 'resolver', None)
+    try:
+      if r is not None and (r.speed_limit_valid or r.speed_limit_last_valid) and r.speed_limit_last > 0:
+        return float(r.speed_limit_last)
+    except AttributeError:
+      pass
+    return None
 
   @staticmethod
   def _plan_min_v(model, v_ego: float) -> float:
