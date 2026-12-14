@@ -100,9 +100,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # a speed lock (selfdrive/car/speed_lock.py): on until the driver ends it, a real slowdown (not one a car ahead made)
     # or a person or bike ahead; back on after a red light openpilot stopped for by itself, going straight on
     cs = sm['carState']
-    lead = sm['radarState'].leadOne
-    self.speed_lock.observe(v_ego, cs.steeringAngleDeg, cs.leftBlinker or cs.rightBlinker, self._people_ahead(sm),
-                            cs.aEgo, cs.gasPressed, cs.brakePressed, lead.present, lead.dRel)
+    self.speed_lock.observe(v_ego, cs.steeringAngleDeg, cs.leftBlinker or cs.rightBlinker, self._people_ahead(sm))
     if reset_state:
       self.speed_lock.reset()
       v_hold = None

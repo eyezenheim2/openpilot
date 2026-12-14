@@ -215,7 +215,7 @@ class _Hold:
 
 
 def _ph(mph=65, since=1.0, log=None):
-  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None, pickup_path=None)
+  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None)
 
 
 def test_a_car_ahead_that_slows_you_down_keeps_the_hold():
@@ -584,7 +584,7 @@ def test_over_the_speed_limit_the_model_slows_as_it_likes():
   p.update(v, False, False, 0.0, v, False, None)  # no known limit: as before
   assert not p.over_limit
 
-# The driver's own pickup after a red light (pickup_learner)
+# The driver's pickup after a red light (a hand-tuned table)
 
 def _back_on(p, held=30):
   """A hold at held mph ends at a light openpilot stops for; pulling away, it comes back on (15 mph)."""
@@ -596,7 +596,7 @@ def _back_on(p, held=30):
 def test_back_on_after_a_light_it_picks_up_like_the_driver():
   p = _ph(30)
   v = _back_on(p, 30)
-  assert p.a_max() == pytest.approx(p.learner.a_max(v, 30 * MPH)) and p.a_max() > 1.0 > gh.HOLD_A_MAX
+  assert p.a_max() == pytest.approx(gh.pickup_a(v, 30 * MPH)) and p.a_max() > 1.0 > gh.HOLD_A_MAX
   a, steps = 0.3, []
   for _ in range(40):  # the cap rises to the driver's curve at PICKUP_JERK, not in one step
     a = p.a_max(a)
@@ -623,47 +623,15 @@ def test_back_on_after_a_light_it_picks_up_like_the_driver():
   assert not p.pickup and p.a_max() == gh.HOLD_A_MAX
 
 
-def test_the_learner_learns_the_drivers_pickup(tmp_path):
-  from openpilot.selfdrive.car import pickup_learner as pl
-  path = tmp_path / 'pickup.json'
-  log = []
-  L = pl.PickupLearner(path, 0.05, log.append)
-  assert L.curve == list(pl.DEFAULT_CURVE) and L.count == 0
-
-  def pickup(L, a_fast, top=35, steer=0.0, lead=None, brake_at=None):
-    v = 0.0
-    L.observe(0.0, 0.0, True, False)
-    s = 0
-    while v * pl.MS_TO_MPH < top:
-      under = top - v * pl.MS_TO_MPH
-      a = a_fast if under > pl.TAPER_MPH else 0.3
-      v += a * 0.05
-      s += 1
-      L.observe(v, a, True, brake_at is not None and s >= brake_at, steer, False, lead is not None, lead or 0.0)
-    for _ in range(int(pl.GAS_GAP_S / 0.05) + 2):  # let go at the speed
-      L.observe(v, 0.0, False, False)
-
-  pickup(L, 1.6)  # a brisk pickup to 35
-  assert L.count == 1 and path.exists()
-  assert L.curve[pl._bin(15, pl.CURVE_EDGES_MPH)] == pytest.approx(1.6)  # the first one counts fully
-  assert L.taper[0] == pytest.approx(0.3)
-  assert L.curve[-1] == pl.DEFAULT_CURVE[-1]  # speeds it never got to: as they were
-  assert log[-1]['ev'] == 'pickup learned' and log[-1]['top_mph'] == 35
-  pickup(L, 1.0)  # a calmer one: blended in
-  assert L.count == 2 and 1.0 < L.curve[pl._bin(15, pl.CURVE_EDGES_MPH)] < 1.6
-  assert pl.PickupLearner(path).curve == L.curve  # kept across drives
-  before = list(L.curve)
-  pickup(L, 1.6, steer=90.0)  # a turn from the light
-  pickup(L, 1.6, lead=10.0)  # a car close ahead
-  pickup(L, 1.6, brake_at=50)  # the brake
-  pickup(L, 1.6, top=15)  # not up to 20 mph
-  assert L.count == 2 and L.curve == before
-  pickup(L, 5.0)  # learned values stay sensible
-  assert max(L.curve) <= pl.A_LIMITS[1]
-  # the cap it gives: the curve, easing off near the locked speed
-  assert L.a_max(15 * MPH, 45 * MPH) == pytest.approx(pl._interp(15, pl.CURVE_EDGES_MPH, L.curve))
-  assert L.a_max(44 * MPH, 45 * MPH) < L.a_max(30 * MPH, 45 * MPH)
-  assert L.a_max(45 * MPH, 45 * MPH) >= pl.TAPER_MIN
-  # an unreadable file: the defaults
-  path.write_text('nope')
-  assert pl.PickupLearner(path).curve == list(pl.DEFAULT_CURVE)
+def test_the_pickup_table_is_like_the_driver():
+  """Dec 14 2026: the driver's own pickups took ~5 s from 15 to 30 mph."""
+  assert list(gh.PICKUP_MPH) == sorted(gh.PICKUP_MPH) and len(gh.PICKUP_MPH) == len(gh.PICKUP_A)
+  assert gh.pickup_a(15 * MPH, 50 * MPH) == gh.PICKUP_A[0] and gh.pickup_a(80 * MPH, 90 * MPH) == gh.PICKUP_A[-1]
+  assert gh.pickup_a(29.9 * MPH, 30 * MPH) < gh.pickup_a(25 * MPH, 30 * MPH)  # eases off near the locked speed
+  assert gh.pickup_a(30 * MPH, 30 * MPH) == pytest.approx(gh.PICKUP_EASE_A)
+  v, a, t = 15 * MPH, 1.3, 0.0
+  while v < 29 * MPH:
+    a = min(gh.pickup_a(v, 30 * MPH), a + gh.PICKUP_JERK * 0.05)
+    v += a * 0.05
+    t += 0.05
+  assert 4.0 <= t <= 6.0, t
