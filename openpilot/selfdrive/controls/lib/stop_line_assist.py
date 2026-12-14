@@ -6,8 +6,8 @@ In Experimental Mode the driving model decides where to stop. Drive logs and vid
 This aims ~5 m short of the model's stopping point and, at stop signs, turns the rolling stop into a full stop.
 
 Two triggers, both only with no lead car at or before the stop:
-  - full stop: the model's planned speed reaches ~0 within its horizon (lights, lines): gently at first (EARLY_A),
-    as firmly as needed once the plan has held COMMIT_S (a green light's brief stop plan gets only the gentle part)
+  - full stop: the model's planned speed reaches ~0 within its horizon (lights, lines), and has for COMMIT_S
+    (a green light's brief stop plan is left to the model)
   - rolling stop (unless CaliforniaStop is on): the model plans to slow below ROLL_V close ahead while we are at moderate speed,
     AND the car's own Traffic Sign Recognition reported a stop sign within SIGN_MEMORY (fresh messages only).
     Without that confirmation (other cars, decoder not running, stale data) no stop-sign stop happens.
@@ -49,15 +49,10 @@ LIGHT_COMFORT_DECEL = 1.6  # m/s2
 LIGHT_HARD_GAP = 1.0  # m
 # Green lights: DTRv6 often plans a stop for a moment and then drives on. Dec 14: its real light stops kept the stop
 # plan 5-13 s, the ones it drove on from (still over 10 mph) 0.3-3 s, and the assist added up to 1.7 m/s2 of braking
-# to those within 0.1 s (9:45:33: the model -0.87, the car -2.55). Until the stop plan has held COMMIT_S (gaps under
-# PLAN_GAP_S don't count as a break) the assist brakes no firmer than EARLY_A; then as firmly as it needs.
-# Brake early, like Chronos: DTRv6 first sees a light ~100 m out at 35 mph (Dec 14 logs: nothing in its plan before
-# that), then brakes -0.8 rising to -2.7 in the last 15 m. Chronos (Dec 2-12, 17 light stops) eased off from the
-# start, -0.3 to -0.6 in the first third of the stop, -1.5 in the last. So the assist starts the moment the stop is
-# planned, gently (EARLY_A), and the speed comes off evenly rather than all at the end.
+# to those within 0.1 s (9:45:33: the model -0.87, the car -2.55). The assist now waits until the stop plan has held
+# COMMIT_S (gaps under PLAN_GAP_S don't count as a break); until then the model brakes on its own.
 COMMIT_S = 2.5  # s
 PLAN_GAP_S = 0.5  # s
-EARLY_A = -1.0  # m/s2: the firmest the assist brakes before COMMIT_S
 
 # rolling stops (stop signs): the model slows below ROLL_V close ahead and drives on
 ROLL_V = 2.6  # m/s: planned minimum speed that counts as a rolling stop
@@ -158,7 +153,7 @@ class StopLineAssist:
 
   # ------------------------------------------------------------ triggers
   def _stop_plan_held(self, planned: bool) -> bool:
-    """The model's full-stop plan has held COMMIT_S (before that the assist stays gentle: EARLY_A)."""
+    """The model's full-stop plan has held COMMIT_S (a green light's brief stop plan never gets the assist)."""
     if planned:
       self.plan_t += self.dt
       self.gap_t = 0.0
@@ -187,8 +182,7 @@ class StopLineAssist:
     stopped = np.nonzero(v < STOP_V)[0]
     stop_x = float(x[stopped[0]]) if stopped.size else 0.0
     planned = stopped.size > 0 and not self._lead_before(sm, stop_x)
-    committed = self._stop_plan_held(planned)
-    if not planned or v_ego < MIN_SPEED:
+    if not self._stop_plan_held(planned) or v_ego < MIN_SPEED:
       return None
     target = max(MIN_TARGET_DIST, STOP_FRACTION * stop_x - STOP_MARGIN)
     if -v_ego * v_ego / (2.0 * target) > ENGAGE_DECEL:
@@ -202,8 +196,6 @@ class StopLineAssist:
       # the model itself braked 0.9 m/s2 and stopped fine), so chasing it gave a 1.8 m/s2 jab at the end. Cap at the
       # gentle tail; the output is still min(model, assist), so we never stop later than the model would.
       a = max(a, -_tail_a(v_ego))
-    if not committed:
-      a = max(a, EARLY_A)  # just seen: start easing off now, gently (a green light's brief stop plan gets no more)
     return a
 
   def _rolling_stop_dist(self, sm, v_ego: float, v, x) -> float | None:

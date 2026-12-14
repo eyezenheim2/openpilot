@@ -81,29 +81,20 @@ def _sm(v, stop_at):
               sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: b'', 'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: 0}})
 
 
-def test_a_green_lights_brief_stop_plan_gets_only_gentle_braking(monkeypatch):
+def test_a_green_lights_brief_stop_plan_gets_no_extra_braking(monkeypatch):
   """Dec 14, DTRv6: stop plans it drove on from held 0.3-3 s (real stops 5-13 s); 9:45:33 the model asked -0.87 and
-  the assist made it -2.55. Until the plan has held COMMIT_S the assist brakes no firmer than EARLY_A."""
+  the assist made it -2.55. Now the model brakes on its own until its stop plan has held COMMIT_S."""
   monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k == 'StopLineAssist', get=lambda k, **kw: None))
   assist = sla.StopLineAssist(DT)
-  v = 12.5  # 28 mph, a stop planned 40 m ahead (needs ~2.4 m/s2), the model asking -0.87
-  outs = [assist.update(_sm(v, 40.0), v, -0.87) for _ in range(int((sla.COMMIT_S - 0.2) / DT))]
-  assert min(outs) >= sla.EARLY_A - 1e-9 and min(outs) < -0.87  # gentle extra, never the old -2.55
-  for _ in range(int(1.0 / DT)):  # the light is green: the plan is gone, the assist lets go smoothly
-    out = assist.update(_sm(v, None), v, 0.3)
-  assert out == 0.3
-  # a flicker (one frame without the plan) doesn't restart the wait; held past COMMIT_S it brakes as it needs
+  v = 12.5  # 28 mph, a stop planned 40 m ahead, the model asking -0.9
+  for _ in range(int((sla.COMMIT_S - 0.2) / DT)):
+    assert assist.update(_sm(v, 40.0), v, -0.9) == -0.9
+  for _ in range(int(1.0 / DT)):  # the light is green: the plan goes on, nothing to let go of
+    assert assist.update(_sm(v, None), v, 0.3) == 0.3
+  # a flicker (one frame without the plan) doesn't restart the wait
   assist = sla.StopLineAssist(DT)
-  outs = [assist.update(_sm(v, None if k == 20 else 40.0), v, -0.87) for k in range(int((sla.COMMIT_S + 1.5) / DT))]
-  assert min(outs[:int(sla.COMMIT_S / DT) - 1]) >= sla.EARLY_A - 1e-9
-  assert min(outs) < sla.EARLY_A - 0.3
-
-
-def test_brakes_from_the_moment_the_light_is_seen(monkeypatch):
-  """Like Chronos: easing off starts as soon as the model plans the stop, not seconds later. DTRv6 at 34 mph, 89 m
-  from the light, asked only -0.79 at first (and -2.7 in the last 15 m)."""
-  monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k == 'StopLineAssist', get=lambda k, **kw: None))
-  assist = sla.StopLineAssist(DT)
-  v = 15.4
-  outs = [assist.update(_sm(v, 74.0), v, -0.3) for _ in range(int(1.0 / DT))]
-  assert outs[0] <= -0.3 and min(outs) == sla.EARLY_A  # within the first second: the gentle early braking
+  outs = []
+  for k in range(int((sla.COMMIT_S + 1.0) / DT)):
+    outs.append(assist.update(_sm(v, None if k == 20 else 40.0), v, -0.9))
+  assert min(outs) < -0.9 - 0.3  # the assist joined in once the plan had held COMMIT_S
+  assert all(o == -0.9 for o in outs[:int(sla.COMMIT_S / DT) - 1])
