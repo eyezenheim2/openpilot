@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import REAR_PREVIEW_
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
 from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
+from openpilot.selfdrive.ui.mici.onroad import offset_bar
 from openpilot.selfdrive.ui.mici.onroad.net_badge import NetBadge
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
@@ -269,13 +270,11 @@ class AugmentedRoadView(CameraView):
     # a tap while driving: the camera offset bar, as on the top view (a swipe still goes on to the home screen)
     if ui_state.started and start is not None and abs(mouse_pos.x - start[0]) <= 30 and abs(mouse_pos.y - start[1]) <= 30:
       now = rl.get_time()
-      if now < self._offset_controls_until:  # the left half -0.01, the right half +0.01
-        step = -0.01 if mouse_pos.x < self.rect.x + self.rect.width / 2 else 0.01
-        value = float(ui_state.params.get("CameraOffset", return_default=True))
-        value = round(max(-OFFSET_LIMIT, min(OFFSET_LIMIT, value + step)), 2)
-        ui_state.params.put("CameraOffset", value)
-        self._camera_offset_value = value
-        self._model_renderer._camera_offset = value
+      if now < self._offset_controls_until:  # a row's left half steps it down, the right half up (offset_bar.py)
+        value = offset_bar.tap(ui_state.params, self.rect, mouse_pos.x, mouse_pos.y)
+        if value is not None:
+          self._camera_offset_value = value
+          self._model_renderer._camera_offset = value
       else:
         self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
       self._offset_controls_until = now + OFFSET_BAR_S
@@ -420,24 +419,13 @@ class AugmentedRoadView(CameraView):
     self._bookmark_icon.render(self.rect)
 
   def _draw_offset_controls(self) -> None:
-    """The camera offset bar, as on the top view: the value, - and + on either side, CAMERA OFFSET under it."""
+    """The tap bar (offset_bar.py): CAMERA OFFSET, DAMPING and CENTERING, each with - and +."""
     now = rl.get_time()
     if now >= self._offset_controls_until:
       self._offset_controls_until = 0.0
       return
-    rect = self.rect
-    height = min(rect.height * 0.80, max(160.0, rect.height * 0.40))
-    top = rect.y + (rect.height - height) / 2
-    rl.draw_rectangle_rec(rl.Rectangle(rect.x, top, rect.width, height), rl.BLACK)
-    font = gui_app.font(FontWeight.DISPLAY)
-    value = f"{self._camera_offset_value:+.2f}"
-    measured = measure_text_cached(font, value, 82, 0)
-    rl.draw_text_ex(font, value, rl.Vector2(rect.x + (rect.width - measured.x) / 2, top + height * 0.24), 82, 0, rl.WHITE)
-    for symbol, x in (("-", rect.x + rect.width * 0.16), ("+", rect.x + rect.width * 0.84)):
-      m = measure_text_cached(font, symbol, 68, 0)
-      rl.draw_text_ex(font, symbol, rl.Vector2(x - m.x / 2, top + (height - m.y) / 2), 68, 0, rl.Color(0, 220, 80, 255))
-    m = measure_text_cached(font, "CAMERA OFFSET", 22, 0)
-    rl.draw_text_ex(font, "CAMERA OFFSET", rl.Vector2(rect.x + (rect.width - m.x) / 2, top + height * 0.72), 22, 0, rl.WHITE)
+    offset_bar.draw(ui_state.params, self.rect, gui_app.font(FontWeight.DISPLAY), self._camera_offset_value,
+                    ui_state.params.get_bool("PlantedSteering"), measure_text_cached)
 
   def _render_smart_camera(self) -> None:
     """Smart camera mode (SmartCameraMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the

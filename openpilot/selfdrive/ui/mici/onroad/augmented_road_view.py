@@ -12,6 +12,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.mici.onroad import offset_bar
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import MARGIN as TEMP_MARGIN, TEXT_SIZE as TEMP_TEXT_SIZE, TempBadge
@@ -358,14 +359,12 @@ class AugmentedRoadView(CameraView):
       self._steer_ratio_controls_until = now + 5.0
       return
 
-    if now < self._offset_controls_until:
-      midpoint = self.rect.x + self.rect.width / 2
-      step = -0.01 if mouse_pos.x < midpoint else 0.01
-      value = float(ui_state.params.get("CameraOffset", return_default=True))
-      value = round(max(-0.35, min(0.35, value + step)), 2)
-      ui_state.params.put("CameraOffset", value)
-      self._camera_offset_value = value
-      self._model_renderer._camera_offset = value
+    if now < self._offset_controls_until:  # a row's left half steps it down, the right half up (offset_bar.py)
+      value = offset_bar.tap(ui_state.params, self.rect, mouse_pos.x, mouse_pos.y)
+      if value is not None:
+        self._camera_offset_value = value
+        self._model_renderer._camera_offset = value
+      self._offset_controls_until = now + 5.0
       return
 
     # A tap on the speed or the speaker icon beside it mutes the narrator's voice; the next one unmutes it
@@ -829,6 +828,12 @@ class AugmentedRoadView(CameraView):
       self._volume_controls_until = 0.0
     if (not self._offset_controls_until and not self._steer_ratio_controls_until and not self._planted_controls_until and
         not self._volume_controls_until):
+      return
+
+    if self._offset_controls_until > now and not self._steer_ratio_controls_until and not self._planted_controls_until \
+       and not self._volume_controls_until:  # the tap bar: camera offset, damping, centering (offset_bar.py)
+      offset_bar.draw(ui_state.params, self.rect, gui_app.font(FontWeight.DISPLAY), self._camera_offset_value,
+                      ui_state.params.get_bool(PLANTED_STEERING_PARAM), measure_text_cached)
       return
 
     # Use the complete HUD rectangle so the black bar reaches both HUD edges.
