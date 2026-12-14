@@ -27,6 +27,10 @@ heading, road name, speed limit.
 
 - **comma connect:** each clip is written into that minute's drive log (qlog), which the comma uploads on its own
   whenever it has internet (Wi-Fi, hotspot or its own data). The "Ask AI" prompt's qlog links carry the clips.
+- **Google Drive:** each clip as its own file, `Comma-Blackbox/YYYY-MM-DD/HH-MM-SS.json`, right after it's saved.
+  Uses the dashcam's Google Drive sign-in and its **google drive** switch (off: nothing goes up). With no internet,
+  clips wait on the comma (`/data/media/0/blackbox/outbox`) and go up once it's back, at the latest on the next drive.
+  With Google Drive for desktop on your PC, Claude can read them there: "how's my drive today?"
 - **On the comma:** `/data/media/0/blackbox/YYYY-MM-DD.jsonl`, one clip a line, the last 30 days.
 
 ## The icon

@@ -6,7 +6,9 @@ saves a clip: from PRE_S before to POST_S after the last trigger (at most MAX_S)
 
   - written into the drive's own logs (the qlog, as a blackBox message), so it goes up to comma connect with the drive
     whenever the comma has internet, and comes with the "Ask AI" prompt's qlog links;
-  - kept on the comma too: /data/media/0/blackbox/YYYY-MM-DD.jsonl, one clip a line, the last KEEP_DAYS days.
+  - kept on the comma too: /data/media/0/blackbox/YYYY-MM-DD.jsonl, one clip a line, the last KEEP_DAYS days;
+  - sent to Google Drive, one file a clip: Comma-Blackbox/YYYY-MM-DD/HH-MM-SS.json, with the dashcam's rclone sign-in
+    and its "google drive" switch (BlindspotSmall). Clips wait in OUTBOX until there's internet (DriveSync).
 
 Triggers: the driver takes over (gas, brake, a push on the wheel, disengaging), "Hey comma, mark that" (MARK_PATH), a
 hard brake, a hard pull, a jerk of the wheel, Speed Lock starting or ending, openpilot stopping the car, and an alert
@@ -20,13 +22,18 @@ asking the driver to act. Each kind at most once every COOLDOWN_S (a mark always
 """
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 import zlib
 from collections import deque
 from pathlib import Path
 
 OUT_DIR = Path('/data/media/0/blackbox')
+OUTBOX = OUT_DIR / 'outbox'  # clips not in Google Drive yet: <day>/<time>.json
+REMOTE_FOLDER = 'Comma-Blackbox'
+SYNC_RETRY_S = 60.0
 STATUS_PATH = Path('/dev/shm/blackbox.json')
 MARK_PATH = Path('/dev/shm/blackbox_mark')  # the assistant writes the time here on "mark that"
 SPEED_LOCK_PATH = Path('/dev/shm/speed_lock.json')
@@ -146,6 +153,61 @@ class BlackBox:
       prune(self.out_dir, self.now_wall())
     except OSError:
       pass
+
+
+def _drive_on() -> bool:
+  from openpilot.selfdrive.dashcam import small, upload
+  return upload.configured() and small.enabled()
+
+
+class DriveSync:
+  """Clips to Google Drive: each one waits as a file in the outbox; rclone moves the outbox up (a clip leaves the
+  outbox once it's in Drive), right after a clip and every SYNC_RETRY_S while any wait (no internet, it fails and tries
+  again). Clips left from an earlier drive go up at the next start."""
+  def __init__(self, outbox: Path = OUTBOX, enabled=_drive_on, run=subprocess.run):
+    self.outbox, self.enabled, self.run = outbox, enabled, run
+    self.wake = threading.Event()
+
+  def add(self, clip: dict) -> bool:
+    """Puts the clip in the outbox (if Google Drive is on) and wakes the sender."""
+    try:
+      if not self.enabled():
+        return False
+      d = self.outbox / clip['local'][:10]
+      d.mkdir(parents=True, exist_ok=True)
+      (d / (clip['local'][11:].replace(':', '-') + '.json')).write_text(json.dumps(clip, separators=(',', ':')))
+      self.wake.set()
+      return True
+    except Exception:
+      return False
+
+  def waiting(self) -> int:
+    return sum(1 for _ in self.outbox.glob('*/*.json')) if self.outbox.exists() else 0
+
+  def send(self) -> bool:
+    """One try: everything in the outbox up to Drive. True when nothing is left waiting."""
+    if not self.waiting():
+      return True
+    try:
+      if not self.enabled():
+        return False
+      from openpilot.selfdrive.dashcam import upload
+      cmd = [str(upload.RCLONE), 'move', str(self.outbox), f"{upload.REMOTE}:{REMOTE_FOLDER}", '--include', '*/*.json',
+             '--delete-empty-src-dirs', '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
+      self.run(cmd, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+      pass
+    return not self.waiting()
+
+  def loop(self) -> None:
+    while True:
+      self.wake.wait(SYNC_RETRY_S)
+      self.wake.clear()
+      self.send()
+
+  def start(self) -> None:
+    threading.Thread(target=self.loop, daemon=True, name='blackbox-drive').start()
+    self.wake.set()  # anything left from before
 
 
 def prune(out_dir: Path, now: float, keep_days: int = KEEP_DAYS) -> None:
@@ -284,6 +346,8 @@ def main() -> None:
     return ctx
 
   box = BlackBox(context=context)
+  drive = DriveSync()
+  drive.start()
   n, lock, seen_mark, marked_until = 0, None, _mark_time(), 0.0
   write_status(False, 0.0)
   cloudlog.info("blackbox: started")
@@ -306,6 +370,7 @@ def main() -> None:
         msg.blackBox.data = pack(clip)
         pm.send('blackBox', msg)
         box.save(clip)
+        drive.add(clip)
         cloudlog.event("blackbox: clip", triggers=[h for _, h in clip['triggers']])
       if marked or box.saving != was or n % 500 == 0:
         write_status(box.saving, marked_until)

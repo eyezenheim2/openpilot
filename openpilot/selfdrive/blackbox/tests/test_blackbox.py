@@ -115,6 +115,37 @@ def test_mark_and_status_files(tmp_path):
   assert d == {'pid': os.getpid(), 'saving': True, 'marked_until': 123.0}
 
 
+def _clip(local='2026-12-14 07:15:02'):
+  return {'local': local, 'triggers': [[0.0, 'mark']], 'rows': []}
+
+
+def test_clips_wait_in_the_outbox_until_drive_takes_them(tmp_path):
+  calls = []
+  online = [False]
+
+  def rclone(cmd, **kw):  # a fake rclone move: with internet, the outbox goes up
+    calls.append(cmd)
+    if online[0]:
+      for f in list(tmp_path.glob('*/*.json')):
+        f.unlink()
+
+  sync = bb.DriveSync(outbox=tmp_path, enabled=lambda: True, run=rclone)
+  assert sync.add(_clip()) and sync.add(_clip('2026-12-14 07:20:10'))
+  assert sorted(p.name for p in tmp_path.glob('2026-12-14/*.json')) == ['07-15-02.json', '07-20-10.json']
+  assert not sync.send() and sync.waiting() == 2  # no internet: kept for later
+  online[0] = True
+  assert sync.send() and sync.waiting() == 0
+  cmd = calls[-1]
+  assert cmd[1] == 'move' and cmd[3] == 'gdrive:Comma-Blackbox'
+  n = len(calls)
+  assert sync.send() and len(calls) == n  # nothing waiting: rclone isn't run
+
+
+def test_nothing_goes_to_drive_with_google_drive_off(tmp_path):
+  sync = bb.DriveSync(outbox=tmp_path, enabled=lambda: False, run=lambda *a, **k: None)
+  assert not sync.add(_clip()) and sync.waiting() == 0
+
+
 def test_hey_comma_mark_that():
   assert parse(['mark', 'that']).name == 'mark'
   assert parse(['mark']).name == 'mark'
