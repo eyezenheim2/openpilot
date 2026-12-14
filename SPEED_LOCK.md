@@ -41,7 +41,7 @@ off, the videos stay green.
 
 - It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
   stays, locked at it.
-- Never over **80 mph** (the most the driving model handles): let go faster and the set speed is 80.
+- Never over **70 mph** (Dec 14 2026, was 80): let go faster and the set speed is 70.
 - A foot **resting** on the pedal while the car slows doesn't count: no speed lock.
 
 ## While it's locked
