@@ -354,6 +354,65 @@ class ReleaseHold:
     return cls._other_bend(request, wheel) or (model is not None and cls._other_bend(model, wheel))
 
 
+# Settle after a nudge. Dec 14 drives (steering recorder, 471 nudges: a press of 0.1-1.5 s while openpilot steered): in
+# the 1.5 s after a nudge the wheel bounced (back, past, back again) 30% of the time and openpilot's torque changed
+# direction 4+ times after 37% of nudges in a bend. The cause, in bends: a hand resting on the wheel flickers between
+# pressed and not (most of the target's jumps came as the hand went back on), and each flicker switched the target between
+# the driver's spot (ReleaseHold follows the wheel while they push into the turn) and the model's request: the motor chased
+# each switch, overshot and corrected. Now, from a press until SETTLE_S after it ends, the gap between the target and the
+# model's (smoothed) request moves toward the driver's hand at once (it never pulls against a push) but away from it only
+# gliding (SETTLE_RC): no snapping back on every flicker. The model's own turning passes straight through (only the switch
+# is smoothed, never the road). After a press of SETTLE_MIN_PRESS_S or more the damping is SETTLE_KD_SCALE stronger,
+# fading back to normal over the window, so the wheel settles once. Not while a release hold has the wheel (holding the
+# driver's angle starts at the wheel; handing over to the model, its full torque is the point), nor for a bend the other way.
+SETTLE_S = 1.5  # s after a press
+SETTLE_MIN_PRESS_S = 0.1  # s: a press at least this long gets the extra damping after it (a brush doesn't)
+SETTLE_RC = 0.3  # s: how gently the gap to the request glides away from the hand
+SETTLE_KD_SCALE = 2.0  # damping this much stronger as a nudge ends, back to normal by SETTLE_S (more risks the flutter an
+                       # unfiltered damping term once gave)
+
+
+class NudgeSettle:
+  def __init__(self, dt):
+    self.dt = dt
+    self.reset()
+
+  def reset(self):
+    self.press_for = 0.0
+    self.active = False  # a press now or within SETTLE_S
+    self.t: float | None = None  # s since the press ended (None: pressed, or not settling)
+    self.damp = False  # that press was a nudge (not a brush): extra damping
+    self.gap = 0.0  # the gap between the target and the request, as steered
+
+  def update(self, target: float, request: float, wheel: float, pressed: bool, holding: bool) -> tuple[float, float]:
+    """Returns (target, damping scale). request: the model's smoothed angle the target comes from. holding: the
+    release hold has the wheel (its target is used as is)."""
+    gap = target - request
+    if pressed:
+      if not self.active:
+        self.active, self.gap = True, gap
+      self.press_for += self.dt
+      self.t = None
+    elif self.active:
+      if self.t is None:  # the press just ended
+        self.t, self.damp = 0.0, self.press_for >= SETTLE_MIN_PRESS_S
+      self.press_for = 0.0
+      self.t += self.dt
+      if self.t >= SETTLE_S:
+        self.active, self.t = False, None
+    if not self.active:
+      self.gap = gap
+      return target, 1.0
+    if holding or ReleaseHold._other_bend(request, wheel) or abs(target - wheel) <= abs(request + self.gap - wheel):
+      self.gap = gap  # a hold, a bend the other way, or toward the hand: at once
+    else:
+      self.gap += (gap - self.gap) * self.dt / (SETTLE_RC + self.dt)  # away from the hand: gliding
+    damping = 1.0
+    if self.t is not None and self.damp:
+      damping += (SETTLE_KD_SCALE - 1.0) * (1.0 - self.t / SETTLE_S)
+    return request + self.gap, damping
+
+
 def _scale_gain(gain, scale):
   bp, v = gain
   return list(bp), [x * scale for x in v]
@@ -399,6 +458,7 @@ class LatControlPID(LatControl):
     self._oversteer_gate = OversteerGate(dt)
     self._wind_in_stop = WindInStop(dt)
     self._release_hold = ReleaseHold(dt)
+    self._nudge_settle = NudgeSettle(dt)
     self._update_planted()
 
   def _reset_planted_filters(self):
@@ -406,6 +466,7 @@ class LatControlPID(LatControl):
     self._oversteer_gate.reset()
     self._wind_in_stop.reset()
     self._release_hold.reset()
+    self._nudge_settle.reset()
     self._desired_angle.initialized = False
     self._wheel_rate.initialized = False
     self._desired_rate.x = 0.0
@@ -461,14 +522,19 @@ class LatControlPID(LatControl):
       driver_into_turn = CS.steeringPressed and CS.steeringTorque * angle_request_no_offset > 0.
       angle_steers_des_no_offset *= self._wind_in_stop.update(angle_request_no_offset, angle_steers_des_no_offset,
                                                               wheel_no_offset, CS.vEgo, driver_into_turn)
+      smoothed_request = angle_steers_des_no_offset  # the model's, smoothed (before the hold)
       # the driver helped it round a bend and let go: no spring back out of the turn (ReleaseHold)
       angle_steers_des_no_offset, release_torque = self._release_hold.update(angle_steers_des_no_offset, wheel_no_offset,
                                                                              CS.steeringPressed, CS.steeringTorque, CS.vEgo,
                                                                              CS.steeringRateDeg, angle_request_no_offset)
+      # a nudge just ended: glide to the target instead of jumping, with more damping for a moment (NudgeSettle)
+      angle_steers_des_no_offset, damping_scale = self._nudge_settle.update(
+        angle_steers_des_no_offset, smoothed_request, wheel_no_offset, CS.steeringPressed, self._release_hold.state is not None)
     else:
       angle_steers_des_no_offset = angle_request_no_offset
       rate_ref_no_offset = angle_steers_des_no_offset
       release_torque = 0.0
+      damping_scale = 1.0
     angle_steers_des = angle_steers_des_no_offset + params.angleOffsetDeg
     # the damping term follows the smoothed request, not the wind-in hold, so engaging the hold doesn't kick the wheel
     rate_ref = rate_ref_no_offset + params.angleOffsetDeg
@@ -486,7 +552,7 @@ class LatControlPID(LatControl):
       else:
         self._desired_rate.update((rate_ref - self._last_angle_des) / self.dt)
       self._last_angle_des = rate_ref
-      error_rate = self._desired_rate.x - self._wheel_rate.update(CS.steeringRateDeg)
+      error_rate = (self._desired_rate.x - self._wheel_rate.update(CS.steeringRateDeg)) * damping_scale
 
       # offset does not contribute to resistive torque
       ff = self.ff_factor * self.get_steer_feedforward(angle_steers_des_no_offset, CS.vEgo)

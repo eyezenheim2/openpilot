@@ -44,6 +44,18 @@ Push the wheel further in during a hold and the held angle moves in with you.
 - **Only in a real bend:** the wheel at least 10° off center. A plain let go needs 0.3 s of helping; a 0.1 s nudge
   arms it only while the model wants about the wheel's turn.
 
+## Settling after a nudge (Dec 14 2026)
+
+A hand resting on the wheel flickers between pressing and not, and each flicker switched openpilot's target between
+the driver's spot and the model's angle, so the wheel bounced. Now, from a press until 1.5 s after it:
+
+- the target moves **toward your hand at once** (it never pulls against a push) but **away from it only gliding**;
+- the model's own turning passes straight through;
+- after a nudge the damping is **twice as strong**, fading back to normal over 1.5 s, so the wheel settles once.
+
+Replay of the Dec 14 drives (471 nudges): the target switching back and forth 2+ times after a nudge in a bend went from
+69% to 52%. The bounce itself can only be measured on the road.
+
 ## Its limit
 
 It can't add torque the car doesn't have. When you let go, openpilot goes to full torque, and holding a wheel takes
