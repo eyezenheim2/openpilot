@@ -42,6 +42,13 @@ off, the videos stay green.
 - It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
   stays, locked at it.
 - Never over **70 mph** (Dec 14 2026, was 80): let go faster and the set speed is 70.
+- Safety (Dec 14 2026):
+  - At freeway speed the model's braking counts as firm sooner, so Speed Lock overrides it less.
+  - The model slowing steadily for 2 seconds or more at 40 mph and up goes through (stopped traffic far ahead).
+  - A car cutting in close: no speeding up for 3 seconds.
+  - Held more than 10 mph over a known speed limit: Speed Lock stops overriding the model's slowing.
+  - Closing guard (always on, lock or not, 40 mph and up): if the gap to the car ahead shrinks faster than its
+    reported speed says, the car brakes from how fast the gap really shrinks.
 - A foot **resting** on the pedal while the car slows doesn't count: no speed lock.
 
 ## While it's locked
