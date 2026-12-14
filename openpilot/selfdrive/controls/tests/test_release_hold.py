@@ -100,6 +100,36 @@ def test_no_hold_when_the_model_already_steers_into_the_next_bend():
   assert run(h, 0.5, -20.0, 40.0, False) == [(-20.0, 0.0)] * 50
 
 
+def test_no_hold_when_the_model_already_wants_the_other_way_but_the_smoothed_request_lags():
+  # Dec 13, 6:36:04, pulling away at 3 mph: the driver turned left (-21.6), the model already wanted right (+12.5),
+  # the smoothed request still near center (-5): the old check let it hold left at full torque for half a second
+  h = ReleaseHold(DT)
+  for _ in range(100):
+    h.update(-5.0, -21.6, True, -HELP, 1.2, 0.0, 12.5)
+  out = [h.update(-5.0, -21.6, False, 0.0, 1.2, 0.0, 12.5) for _ in range(50)]
+  assert out == [(-5.0, 0.0)] * 50 and h.state is None
+  h = ReleaseHold(DT)  # without the model's own angle it held (the bug)
+  run(h, 1.0, -5.0, -21.6, True, -HELP, 1.2)
+  assert run(h, 0.1, -5.0, -21.6, False, v=1.2)[-1] == (-21.6, -RELEASE_TORQUE)
+
+
+def test_a_hold_ends_once_the_model_turns_the_other_way_before_the_smoothed_request():
+  h = ReleaseHold(DT)
+  helped(h, request=40.0, wheel=55.0)
+  run(h, 0.2, 40.0, 55.0, False)
+  assert h.state == 'hold'
+  tg, tq = h.update(5.0, 55.0, False, 0.0, 8.0, 0.0, -15.0)  # the model wants the next bend; the smoothed request lags
+  assert h.state is None and tg == 5.0
+
+
+def test_the_models_own_angle_a_little_the_other_way_still_holds():
+  h = ReleaseHold(DT)  # Dec 12 pulling away from home: the model at -8.5 is not a bend the other way, either angle
+  for _ in range(100):
+    h.update(-8.5, 23.5, True, HELP, 2.0, 0.0, -8.5)
+  tg, tq = h.update(-8.5, 23.5, False, 0.0, 2.0, 0.0, -8.5)
+  assert tg == 23.5 and tq == RELEASE_TORQUE
+
+
 def test_pressing_again_starts_over():
   h = ReleaseHold(DT)
   helped(h)

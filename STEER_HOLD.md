@@ -38,7 +38,9 @@ Push the wheel further in during a hold and the held angle moves in with you.
 - **End of a turn:** when the model already wants much less turn and is straightening (more than 10° less than the
   wheel), the early catch and the ignored light touch are off, so it never holds the wheel in as the road straightens.
 - **Never into a bend the other way:** when the model asks for a real bend the other way (the next bend of an S),
-  there's no hold, and a hold in progress ends.
+  there's no hold, and a hold in progress ends. It goes by the model's own request as well as the smoothed one (Dec 13,
+  6:36:04: pulling away at 3 mph, the smoothed angle still lagged near center while the model already wanted the other
+  way, and the wheel was held against it for half a second).
 - **Only in a real bend:** the wheel at least 10° off center. A plain let go needs 0.3 s of helping; a 0.1 s nudge
   arms it only while the model wants about the wheel's turn.
 
