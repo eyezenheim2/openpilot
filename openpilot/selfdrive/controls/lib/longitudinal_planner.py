@@ -137,8 +137,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
     if v_hold is not None:  # in hold all speeding up stays gentle and rises gradually (a_cruise is one of the min()
-      # candidates below, so this caps the model too): speed_lock.HOLD_A_MAX, FOLLOW_A_MAX behind a close car, HOLD_JERK;
-      # twice that (PICKUP_A_MAX, PICKUP_JERK) picking back up after a red light
+      # candidates below, so this caps the model too): speed_lock.HOLD_A_MAX, FOLLOW_A_MAX behind a close car, HOLD_JERK
       self.a_cruise = min(self.a_cruise, self.speed_lock.a_max(prev_output_a_target))
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
