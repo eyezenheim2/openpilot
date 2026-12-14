@@ -66,12 +66,38 @@ def test_a_clip_is_never_longer_than_max(tmp_path):
   assert all(c['rows'][-1][0] <= bb.MAX_S + 0.1 for c in clips)
 
 
+def _push(box, t0, secs, drv=2500, turn=5.0, mph=40.0):
+  """A push on the wheel from t0 for secs: the triggers it set off."""
+  hits, p = [], _s(t0 - 0.05, wheel=0.0, mph=mph)
+  for i in range(int(secs * bb.HZ)):
+    s = _s(t0 + i / bb.HZ, press=1, drv=drv, wheel=turn * i / max(1, secs * bb.HZ - 1), mph=mph)
+    hits += box.triggers(p, s, False)
+    p = s
+  box.triggers(p, _s(t0 + secs, wheel=turn, mph=mph), False)  # let go
+  return hits
+
+
+def test_hands_resting_on_the_wheel_save_nothing(tmp_path):
+  box = bb.BlackBox(out_dir=tmp_path)
+  assert _push(box, 0, 0.3, drv=800, turn=0.2) == []  # a brief light touch
+  assert _push(box, 30, 3.0, drv=900, turn=0.5) == []  # holding lightly
+  assert _push(box, 60, 3.0, drv=2500, turn=0.5) == []  # firm but not turning it
+
+
+def test_a_firm_push_that_turns_the_wheel_counts_once(tmp_path):
+  box = bb.BlackBox(out_dir=tmp_path)
+  assert _push(box, 0, 3.0) == ['wheel push']
+
+
+def test_turning_corners_slowly_is_not_a_takeover(tmp_path):
+  assert _push(bb.BlackBox(out_dir=tmp_path), 0, 3.0, turn=90.0, mph=12.0) == []
+
+
 def test_the_same_kind_waits_out_its_cooldown(tmp_path):
   box = bb.BlackBox(out_dir=tmp_path)
-  p = _s(0.0)
-  assert box.triggers(p, _s(0.05, press=1), False) == ['wheel push']
-  assert box.triggers(_s(1.0), _s(1.05, press=1), False) == []  # 1 s later: too soon
-  assert box.triggers(_s(20.0), _s(20.05, press=1), False) == ['wheel push']
+  assert _push(box, 0, 2.0) == ['wheel push']
+  assert _push(box, 5, 2.0) == []  # too soon
+  assert _push(box, 30, 2.0) == ['wheel push']
 
 
 def test_what_counts(tmp_path):

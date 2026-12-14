@@ -45,6 +45,10 @@ COOLDOWN_S = 15.0
 MARKED_SHOW_S = 3.0  # s the icon shows amber after a mark
 HARD_BRAKE, HARD_PULL = -2.5, 2.0  # m/s2
 WHEEL_JERK_DPS, WHEEL_JERK_MPH = 150.0, 15.0  # deg/s on its own (no hands), above this speed
+# A real push on the wheel, not hands resting on it: steeringPressed alone came on 237 times in 13 minutes of the
+# Dec 13 drive (resting hands: under 0.3 s, torque 600-1000). A takeover lasts, is firm and turns the wheel; under
+# PUSH_MPH it's hand-over-hand corners (the steer recorder's job). Torque in the Accord's own units (steeringTorque).
+PUSH_S, PUSH_TORQUE, PUSH_DEG, PUSH_MPH = 1.0, 2000.0, 3.0, 20.0
 STOP_MPH = 0.5
 ACT_ALERTS = ('userPrompt', 'critical')
 MPH = 2.23694
@@ -77,6 +81,23 @@ class BlackBox:
     self.last: dict[str, float] = {}
     self.clip: dict | None = None
     self.saved = 0
+    self.push: dict | None = None  # the push on the wheel going on: start t, start wheel, peak torque, counted
+
+  def _push(self, s: dict) -> bool:
+    """True once per push, when it turns out to be a real one (PUSH_*)."""
+    if not (s['press'] and s['lat']):
+      self.push = None
+      return False
+    drv, wheel = abs(s.get('drv') or 0.0), s.get('wheel') or 0.0
+    if self.push is None:
+      self.push = {'t': s['t'], 'wheel': wheel, 'peak': drv, 'moved': 0.0, 'counted': False}
+    p = self.push
+    p['peak'], p['moved'] = max(p['peak'], drv), max(p['moved'], abs(wheel - p['wheel']))
+    if not p['counted'] and s['t'] - p['t'] >= PUSH_S and p['peak'] >= PUSH_TORQUE and p['moved'] >= PUSH_DEG \
+       and s['mph'] >= PUSH_MPH:
+      p['counted'] = True
+      return True
+    return False
 
   def triggers(self, p: dict, s: dict, marked: bool) -> list[str]:
     """What happened between two samples (p before s)."""
@@ -90,7 +111,7 @@ class BlackBox:
         out.append('disengaged')
       if s['mph'] < STOP_MPH <= p['mph']:
         out.append('stopped')
-    if s['lat'] and s['press'] and not p['press']:
+    if self._push(s):
       out.append('wheel push')
     if s['eng'] and not s['brake'] and s['a'] <= HARD_BRAKE < p['a']:
       out.append('hard brake')
