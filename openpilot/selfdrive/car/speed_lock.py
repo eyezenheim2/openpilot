@@ -84,14 +84,15 @@ STOP_V = 0.3  # m/s: a planned speed under this is a planned full stop
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
 FOLLOW_GAP_M = 5.0
-FOLLOW_A_MAX = 0.25  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
-HOLD_A_MAX = 0.3  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
+FOLLOW_A_MAX = 0.3  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
+HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
-                  # m/s2 (about double what was asked); the driver took over. 50 to 65 mph now takes ~22 s
-HOLD_JERK = 0.15  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.3 in 2 s), not
-                  # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
-                  # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
-                  # and the car followed it without overshooting
+                  # m/s2 (about double what was asked); the driver took over. Then 0.3 (0.25 following): 50 to 65 mph
+                  # took ~22 s. Dec 14, the driver: "a tad bit faster" when a car moves away: 0.4 (0.3), ~17 s
+HOLD_JERK = 0.2  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.4 in 2 s), not
+                 # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
+                 # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
+                 # and the car followed it without overshooting
 
 RESUME_PARAM = "SpeedLockResume"  # a hold a red-light stop ended comes back on when the car goes again
 PEOPLE_PARAM = "SpeedLockPedestrian"  # a person or bike ahead ends the hold
