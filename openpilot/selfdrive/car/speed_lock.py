@@ -66,6 +66,10 @@ MODEL_FIRM_BAND = 0.4  # m/s2: ... fully lifted from this much above it, -0.6 (b
 PLAN_S = 6.0  # s of the model's plan looked at ...
 PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the held one is a real slowdown: not lifted
 PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
+# A red light: the model plans a full stop (STOP_V) from far out and starts with gentle slowing, which looked like its
+# holding back and was lifted until it braked firmly or the stop came within PLAN_S: a later, harder stop. Now nothing
+# is lifted while its plan has a full stop anywhere in it (stop-line assist uses the same STOP_V).
+STOP_V = 0.3  # m/s: a planned speed under this is a planned full stop
 
 FOLLOW_GAP_S = 3.0  # s: a car ahead this close (time gap at our speed, plus FOLLOW_GAP_M) counts as close ...
 KEEP_GAP_S = 4.0  # s: ... and stays close until it's this far ahead
@@ -238,10 +242,11 @@ def _clip01(x: float) -> float:
   return min(1.0, max(0.0, x))
 
 
-def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float) -> float:
+def lift(a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
   """The model's accel with its mild holding back lifted toward the cruise accel (a_cruise, toward the held speed).
-  plan_min_v: the slowest speed in the model's plan over the next PLAN_S s."""
-  if a_cruise <= a_model:
+  plan_min_v: the slowest speed in the model's plan over the next PLAN_S s. plan_stops: the model plans a full stop
+  anywhere in its plan (a red light, a stop line): never lifted, so its early, gentle slowing for it goes through."""
+  if a_cruise <= a_model or plan_stops:
     return a_model
   w = _clip01((a_model - MODEL_FIRM_A) / MODEL_FIRM_BAND) * _clip01((plan_min_v - (v_hold - PLAN_SLACK)) / PLAN_BAND)
   return a_model + w * (a_cruise - a_model)
@@ -299,11 +304,13 @@ class PlannerHold:
       return cap
     return min(cap, max(a_prev, 0.0) + HOLD_JERK * self.dt)
 
-  def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float) -> float:
-    out = lift(a_model, a_cruise, plan_min_v, v_hold)
+  def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
+    out = lift(a_model, a_cruise, plan_min_v, v_hold, plan_stops)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
-      if out > a_model + 0.5 * (a_cruise - a_model):
+      if plan_stops:
+        st['stop_s'] = round(st.get('stop_s', 0.0) + self.dt, 2)  # slowing for a planned stop (a red light)
+      elif out > a_model + 0.5 * (a_cruise - a_model):
         st['lifted_s'] += self.dt
       elif a_model < MODEL_FIRM_A + MODEL_FIRM_BAND:
         st['firm_s'] += self.dt
