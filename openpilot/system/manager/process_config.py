@@ -130,6 +130,10 @@ def record_potholes(started: bool, params: Params, CP: car.CarParams) -> bool:
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
+def parked(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # offroad, or "onroad at home" (HomeOnroad: the comma parked at home goes onroad for its cameras): not on a drive
+  return not started or home(started, params, CP)
+
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")
 
@@ -198,7 +202,7 @@ procs = [
   PythonProcess("stop_recorderd", "openpilot.selfdrive.controls.lib.stop_recorder", and_(only_onroad, not_home), enabled=not PC),  # saves clean stops
   PythonProcess("steer_recorderd", "openpilot.selfdrive.controls.lib.steer_recorder", and_(only_onroad, not_home), enabled=not PC),  # let-gos in bends
   PythonProcess("blackboxd", "openpilot.selfdrive.blackbox.blackbox", and_(only_onroad, not_home), enabled=not PC),  # clips around takeovers and marks
-  PythonProcess("blackbox_syncd", "openpilot.selfdrive.blackbox.sync", only_offroad, enabled=not PC),  # its clips to Google Drive once parked
+  PythonProcess("blackbox_syncd", "openpilot.selfdrive.blackbox.sync", parked, enabled=not PC),  # its clips to Google Drive once parked
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run),
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview),
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", and_(only_onroad, not_home)),
