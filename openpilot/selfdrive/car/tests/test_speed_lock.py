@@ -368,3 +368,115 @@ def test_the_border_purple_dim_or_off():
   assert gh.border_level(held, 64 * MPH, True, 200.0) == 1.0  # a car ahead, but far
   assert gh.border_level(held, 50 * MPH, True, 30.0) == gh.BORDER_DIM  # a close car holding you under it: dimmer
   assert gh.border_level(held, 65 * MPH, True, 30.0) == 1.0  # close, but at the locked speed: you're keeping it
+
+
+# Back on after a red light, and off for people ahead
+
+def _red_light(p, held=45, stop_s=30.0, steer=0.0, blinker=False, lead=False, people=False, limit=None, go_mph=25,
+               slowing_plan=False, dt=0.05):
+  """A hold at held mph, openpilot stops for a light by itself (it ends there), stands stop_s, then the light turns
+  green and it pulls away to go_mph. Returns what update() gave each step pulling away: (mph, held m/s or None)."""
+  v = held * MPH
+  while v > 0:  # slowing for the light: a planned stop
+    p.observe(v, steer, False, people)
+    p.update(v, False, False, 0.0, plan_min_v=0.0, plan_stops=True, speed_limit=limit)
+    v = max(0.0, v - 1.5 * dt)
+  for _ in range(int(stop_s / dt)):  # standing at the light
+    p.observe(0.0, steer, blinker, people)
+    p.update(0.0, False, lead, 6.0, plan_min_v=0.0, plan_stops=False, speed_limit=limit)
+  out = []
+  while v < go_mph * MPH:  # green: openpilot pulls away
+    v += 1.5 * dt
+    p.observe(v, steer, blinker, people)
+    plan = v - 3.0 if slowing_plan else v
+    out.append((v / MPH, p.update(v, False, lead, 6.0 + v, plan_min_v=plan, plan_stops=False, speed_limit=limit)))
+  return out
+
+
+def test_back_on_after_a_red_light_going_straight_on():
+  log = []
+  p = _ph(45, log=log.append)
+  went = _red_light(p)
+  first_on = next(mph for mph, h in went if h is not None)
+  assert gh.RESUME_MPH <= first_on < gh.RESUME_MPH + 1  # back on at 15 mph
+  assert all(h == 45 * MPH for mph, h in went if mph >= first_on)  # and stays on pulling away
+  assert any(e['ev'] == 'back on' and e['held_mph'] == 45 and 30.0 <= e['stop_s'] <= 30.5 for e in log)
+
+
+@pytest.mark.parametrize('why', ['turn signal', 'wheel turned', 'long stop', 'car close ahead', 'person', 'over the limit',
+                                 'switched off', 'model slowing'])
+def test_not_back_on(why):
+  p = _ph(45)
+  if why == 'switched off':
+    p.settings = lambda: (False, True)
+  went = _red_light(p, blinker=why == 'turn signal', steer=90.0 if why == 'wheel turned' else 0.0,
+                    stop_s=150.0 if why == 'long stop' else 30.0, lead=why == 'car close ahead', people=why == 'person',
+                    limit=35 * MPH if why == 'over the limit' else None, slowing_plan=why == 'model slowing')
+  assert all(h is None for _, h in went)
+
+
+def test_under_the_speed_limit_it_comes_back():
+  assert any(h for _, h in _red_light(_ph(45), limit=45 * MPH))
+
+
+def test_the_brake_at_the_light_ends_it_for_good():
+  p = _ph(45)
+  r = p.reader
+  v = 45 * MPH
+  while v > 0:
+    p.observe(v)
+    p.update(v, False, False, 0.0, plan_min_v=0.0, plan_stops=True)
+    v = max(0.0, v - 1.5 * 0.05)
+  assert p.pending is not None
+  r.h, r.why = None, 'brake'  # card ended it
+  p.observe(0.0)
+  assert p.update(0.0, False, False, 0.0) is None and p.pending is None
+
+
+def test_back_on_and_the_next_light_ends_it_again_and_it_comes_back_again():
+  p = _ph(45)
+  assert any(h for _, h in _red_light(p, go_mph=20))  # back on, still under the 35 mph line
+  assert p.resumed
+  went = _red_light(p, held=20)  # the next light, from 20 mph: ends under 10 mph, back on after it
+  assert went[-1][1] == 45 * MPH
+
+
+def test_a_person_ahead_ends_it_for_good():
+  log = []
+  p = _ph(45, log=log.append)
+  p.observe(45 * MPH)
+  assert p.update(45 * MPH, False, False, 0.0) == 45 * MPH
+  p.observe(45 * MPH, people=True)
+  assert p.update(45 * MPH, False, False, 0.0) is None
+  assert any(e['ev'] == 'hold done' and e['why'] == 'person or bike ahead' for e in log)
+  for _ in range(400):  # 20 s later, nobody there: still off (not a slowdown: it doesn't come back)
+    p.observe(45 * MPH)
+    assert p.update(45 * MPH, False, False, 0.0, plan_min_v=45 * MPH) is None
+
+
+def test_people_switched_off_dont_end_it():
+  p = _ph(45)
+  p.settings = lambda: (True, False)
+  p.observe(45 * MPH, people=True)
+  assert p.update(45 * MPH, False, False, 0.0) == 45 * MPH
+
+
+def test_settings_that_cant_be_read_mean_no_coming_back():
+  p = _ph(45)
+  p.settings = lambda: 1 / 0
+  assert all(h is None for _, h in _red_light(p))
+
+
+def test_the_screen_hears_of_a_person_and_of_back_on(tmp_path):
+  ended = tmp_path / 'ended.json'
+  r = _Hold(45, 1.0)
+  w = gh.HoldWatch(r, ended)
+  p = gh.PlannerHold(r, log=lambda e: None, ended_path=ended)
+  assert w.update()[1][0][0] == 'start'
+  _red_light(p, go_mph=10)  # ended at the light, not back on yet
+  assert w.update() == (None, [('end', 'slowdown')])
+  _red_light(p, held=10, stop_s=0.0, go_mph=20)  # ... and now back on
+  assert w.update()[1] == [('start', 45 * MPH * 3.6)]
+  p.observe(20 * MPH, people=True)
+  p.update(20 * MPH, False, False, 0.0)
+  assert w.update() == (None, [('end', 'pedestrian')])

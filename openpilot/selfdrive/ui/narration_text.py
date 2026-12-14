@@ -229,7 +229,8 @@ HOLD_CAPTION_TITLE = "Speed lock {n}"  # while a speed lock is on, in the captio
 HOLD_CAPTION_SUB = "Locked in"
 HOLD_OFF_TITLE = "Speed lock off"
 HOLD_OFF_WHY = {'brake': "Brake", 'cruise button': "Cruise button", 'disengaged': "Disengaged",
-                'set speed changed': "Set speed changed", 'switched off': "Switched off", 'slowdown': "Slowing down"}
+                'set speed changed': "Set speed changed", 'switched off': "Switched off", 'slowdown': "Slowing down",
+                'pedestrian': "Person or bike ahead"}
 ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT, HOLDING, HOLD_OFF]
 
 

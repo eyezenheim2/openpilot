@@ -75,6 +75,18 @@ sections:
     description: "A purple border round the normal driving view while a speed lock is on: dimmer while a car ahead holds you under the locked speed, fading out when the speed lock ends. Hidden under openpilot's alerts."
     enablement:
     - $ref: '#/macros/longitudinal'
+  - key: SpeedLockResume
+    widget: toggle
+    title: Speed Lock After Red Lights
+    description: "A speed lock that ended at a red light comes back on at 15 mph or more when openpilot made the stop by itself, you go straight on (no turn signal, no turn), nothing is close ahead, the model isn't slowing and the stop was under 2 minutes. Never over the speed limit. The brake, a cruise button or disengaging still end it for good."
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: SpeedLockPedestrian
+    widget: toggle
+    title: Speed Lock Off For People And Bikes
+    description: "A person, bicycle or motorcycle ahead near the road, seen by the comma's camera, ends the speed lock (and keeps it from coming back after a light). Needs YOLO Stop Sign on. It misses people outside the headlights at night."
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: IntelligentCruiseButtonManagement
     widget: toggle
     title: Intelligent Cruise Button Management (ICBM) (Alpha)

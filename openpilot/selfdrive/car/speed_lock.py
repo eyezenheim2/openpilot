@@ -26,6 +26,16 @@ curve, a turn, an exit), curve speed and stop-line assist. It blends in over a b
   distance), is a real slowdown (a stop, a turn, an exit, traffic the radar hasn't got): the hold ends there
   (ENDED_PATH tells the screen), and it never pulls the car back up after one. Decided when the speed falls past
   that line; under it, the hold stays as it was until the speed is back over it.
+- People ahead (PEOPLE_PARAM): a person, a bicycle or a motorcycle near the road ahead, seen by the comma's camera
+  (stopsignd's YOLO, with YoloStopSign on: people_ahead()), ends the hold for good (the brake's way, not a slowdown's).
+- Back on after a red light (RESUME_PARAM): a hold a real slowdown ended comes back by itself once the car is going
+  again, only when all of these hold: openpilot made the stop itself (the brake, a button or disengaging end the hold
+  in card, and nothing comes back), the car stood still (STOPPED_V) and no stop was longer than RESUME_STOP_MAX_S,
+  no turn signal and no turn of the wheel past RESUME_TURN_DEG since it ended (a turn onto another street), it's
+  back to RESUME_MPH, no car close ahead, the model isn't slowing (its plan stays within RESUME_PLAN_SLACK of the
+  speed now, no planned stop), no person or bike seen for PEOPLE_CLEAR_S, the held speed isn't over the map's speed
+  limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up as gently as any hold; until the speed is
+  back over the slowdown line a fall under RESUME_AGAIN_MPH ends it again (the next light).
 
 The hold log (LOG_PATH, one JSON a line): every let go (held or not, and why), every hold's end and why, and the
 planner's numbers for each hold: how long the model's holding back was lifted, and how firmly it braked where it
@@ -82,6 +92,27 @@ HOLD_JERK = 0.15  # m/s3: and the speeding up in hold rises to that cap at most 
                   # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
                   # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
                   # and the car followed it without overshooting
+
+RESUME_PARAM = "SpeedLockResume"  # a hold a red-light stop ended comes back on when the car goes again
+PEOPLE_PARAM = "SpeedLockPedestrian"  # a person or bike ahead ends the hold
+STOPPED_V = 0.3  # m/s: standing still
+RESUME_STOP_MAX_S = 120.0  # s: a longer stop and it doesn't come back
+RESUME_WINDOW_S = 60.0  # s after moving off: not back on by then, it stays off
+RESUME_MPH = 15.0  # back on at this speed or more ...
+RESUME_TURN_DEG = 30.0  # ... unless the wheel turned this far (or a turn signal was on) since it ended
+RESUME_PLAN_SLACK = 2.0  # m/s: ... or the model plans slowing more than this in the next PLAN_S s
+RESUME_AGAIN_MPH = 10.0  # back on and still under the slowdown line: falling under this ends it again
+SPEED_LIMIT_MARGIN = 0.5  # m/s: a held speed more than this over the map's speed limit doesn't come back
+PEOPLE_CLEAR_S = 5.0  # s with no person or bike seen before it comes back
+PEOPLE_RECENT_S = 1.0  # s a sighting counts for (stopsignd sends ~2 a second)
+PEOPLE_SERVICE = 'customReservedRawData2'  # stopsignd (selfdrive/dashcam/stopsignd.py)
+YOLO_VERSION = 1  # stopsignd's message: (version, stop 0/1, score %, box height / 4, people flags)
+
+
+def people_ahead(raw: bytes) -> bool:
+  """stopsignd's message says a person, bicycle or motorcycle is ahead near the road (confirmed)."""
+  return len(raw) >= 5 and raw[0] == YOLO_VERSION and raw[4] != 0
+
 
 LOG_PATH = Path('/data/media/0/speed_lock/locks.jsonl')  # the hold log: every let go, hold, end and why, one JSON a line
 LOG_MAX_BYTES = 2_000_000  # then it's moved to locks.jsonl.1 (one old file kept)
@@ -258,9 +289,15 @@ class PlannerHold:
   lift(): the model's accel lifted (lift()), with the numbers for the hold log kept. Each hold's numbers go in the
   hold log when it ends: how much of it was lifted, and how the model braked where it wasn't (to tune MODEL_FIRM_A)."""
   def __init__(self, reader: HoldReader | None = None, dt: float = 0.05, log=append_log,
-               ended_path: Path | None = ENDED_PATH):
+               ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True)):
     self.reader = reader if reader is not None else HoldReader()
-    self.dt, self.log, self.ended_path = dt, log, ended_path
+    self.dt, self.log, self.ended_path, self.settings = dt, log, ended_path, settings
+    self.t = 0.0
+    self.next_param = 0.0
+    self.resume_on, self.people_on = True, True
+    self.people_t = -1e9  # when a person or bike ahead was last seen
+    self.pending: dict | None = None  # a hold a slowdown ended that may come back (resume)
+    self.resumed = False  # back on, still under the slowdown line
     self.close = False
     self.ended: float | None = None  # the hold (its start) a real slowdown ended
     self.below = False  # under the slowdown line, kept through it (a car ahead made it)
@@ -271,11 +308,78 @@ class PlannerHold:
     self.close = self.below = False
     self._finish(self.reader.why or 'disengaged')
 
-  def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float) -> float | None:
+  def _read_settings(self) -> None:
+    if self.t < self.next_param:
+      return
+    self.next_param = self.t + PARAM_S
+    try:
+      resume_on, people_on = self.settings()
+      self.resume_on, self.people_on = bool(resume_on), bool(people_on)
+    except Exception:
+      self.resume_on, self.people_on = False, True  # can't read them: the safe way (no coming back, people still end it)
+
+  def observe(self, v_ego: float, steer_deg: float = 0.0, blinker: bool = False, people: bool = False) -> None:
+    """Every planner cycle, engaged or not (the gas pressed at the light resets the rest): the clock, the settings, people
+    ahead, and, for a hold that may come back, the stop and any turn."""
+    self.t += self.dt
+    self._read_settings()
+    if people:
+      self.people_t = self.t
+    p = self.pending
+    if p is None:
+      return
+    if blinker or abs(steer_deg) > RESUME_TURN_DEG:
+      p['no'] = p['no'] or 'turned'
+    if v_ego < STOPPED_V:
+      p['stopped_at'] = self.t if p['stopped_at'] is None else p['stopped_at']
+      p['moving_at'] = None
+      if self.t - p['stopped_at'] > RESUME_STOP_MAX_S:
+        p['no'] = p['no'] or 'long stop'
+    elif p['stopped_at'] is not None:
+      if p['moving_at'] is None:
+        p['moving_at'], p['stop_s'] = self.t, round(self.t - p['stopped_at'], 1)
+        p['stopped_at'] = None  # a stop-and-go's next stop is timed on its own
+      elif self.t - p['moving_at'] > RESUME_WINDOW_S:
+        p['no'] = p['no'] or 'took too long'
+
+  def _people_recent(self, s: float) -> bool:
+    return self.people_on and self.t - self.people_t <= s
+
+  def _try_resume(self, v_ego: float, v_hold: float, since: float, plan_min_v: float | None, plan_stops: bool,
+                  speed_limit: float | None) -> bool:
+    """The hold a slowdown ended comes back now (all the rules in the module's notes), or not yet."""
+    p = self.pending
+    if p is None or p['since'] != since or not self.resume_on:
+      return False
+    if p['no']:
+      self.log({'ev': 'not back on', 'why': p['no']})
+      self.pending = None
+      return False
+    if speed_limit is not None and speed_limit > 0 and v_hold > speed_limit + SPEED_LIMIT_MARGIN:
+      self.log({'ev': 'not back on', 'why': f'over the speed limit ({speed_limit * MS_TO_MPH:.0f} mph)'})
+      self.pending = None
+      return False
+    if p['moving_at'] is None or v_ego * MS_TO_MPH < RESUME_MPH or self.close or plan_stops or plan_min_v is None:
+      return False
+    if plan_min_v < v_ego - RESUME_PLAN_SLACK or self._people_recent(PEOPLE_CLEAR_S):
+      return False
+    self.ended, self.pending, self.resumed, self.below = None, None, True, False
+    self._note_ended(None, 'back on')
+    self.log({'ev': 'back on', 'mph': round(v_ego * MS_TO_MPH, 1), 'held_mph': round(v_hold * MS_TO_MPH),
+              'stop_s': p.get('stop_s')})
+    return True
+
+  def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float, plan_min_v: float | None = None,
+             plan_stops: bool = False, speed_limit: float | None = None) -> float | None:
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
     self.close = bool(lead_present) and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
     h = self.reader.hold()
-    if h is None or h[1] == self.ended:
+    if h is None:
+      self.below = self.resumed = False
+      self.pending = None  # card ended it (the brake, a button, disengaged): it doesn't come back
+      self._finish(self.reader.why or 'ended')
+      return None
+    if h[1] == self.ended and not self._try_resume(v_ego, h[0], h[1], plan_min_v, plan_stops, speed_limit):
       self.below = False
       self._finish(self.reader.why or 'ended')
       return None
@@ -287,11 +391,24 @@ class PlannerHold:
     self.stats['s'] += self.dt
     self.stats['close_s'] += self.dt if self.close else 0.0
     mph = v_ego * MS_TO_MPH
-    below = mph < max(MIN_MPH, v_hold * MS_TO_MPH - DROP_MPH)
+    if self._people_recent(PEOPLE_RECENT_S):  # a person or bike ahead: off for good
+      self.ended, self.below, self.resumed, self.pending = since, False, False, None
+      self._finish('person or bike ahead')
+      self._note_ended(since, 'pedestrian')
+      return None
+    line = max(MIN_MPH, v_hold * MS_TO_MPH - DROP_MPH)
+    if self.resumed:  # back on after a light: until it's over the usual line, only a fall under RESUME_AGAIN_MPH counts
+      if mph >= line:
+        self.resumed = False
+      else:
+        line = RESUME_AGAIN_MPH
+    below = mph < line
     if below and not self.below and not gas and not self.close:
-      self.ended, self.below = since, False  # a real slowdown: an exit, a curve, a stop, traffic the radar hasn't got
+      self.ended, self.below, self.resumed = since, False, False  # a real slowdown: an exit, a curve, a stop, traffic
       self._finish(f'real slowdown, no car close ahead ({mph:.0f} mph)')
-      self._note_ended(since)
+      self._note_ended(since, 'slowdown')
+      if self.resume_on:  # it may come back after the stop (observe(), _try_resume())
+        self.pending = {'since': since, 'stopped_at': None, 'moving_at': None, 'no': None}
       return None
     self.below = below and (self.below or not gas)  # crossed with a car close ahead (or the gas down): kept
     return v_hold
@@ -320,12 +437,13 @@ class PlannerHold:
         st['plan_s'] += self.dt  # a real slowdown in the model's plan
     return out
 
-  def _note_ended(self, since: float) -> None:
+  def _note_ended(self, since: float | None, why: str) -> None:
+    """Tell the screen (HoldWatch) and the black box the planner ended the hold since started (why), or None: it's back."""
     if self.ended_path is None:
       return
     try:
       tmp = self.ended_path.with_name(self.ended_path.name + '.tmp')
-      tmp.write_text(json.dumps({'since': since, 'why': 'slowdown'}))
+      tmp.write_text(json.dumps({'since': since, 'why': why}))
       os.replace(tmp, self.ended_path)
     except OSError:
       pass
@@ -355,29 +473,31 @@ def border_level(held_kph: float | None, v_ego: float, lead: bool, d_rel: float)
 class HoldWatch:
   """For the screen and the narrator: update() -> (held km/h or None, events). Events: ('start', km/h) when a hold
   starts, ('end', why) when it ends: why is 'brake', 'cruise button', 'disengaged', 'set speed changed',
-  'switched off' (card's) or 'slowdown' (the planner's)."""
+  'switched off' (card's) or 'slowdown', 'pedestrian' (the planner's). A hold back on after a light starts again."""
   def __init__(self, reader: HoldReader | None = None, ended_path: Path | None = ENDED_PATH):
     self.reader = reader if reader is not None else HoldReader()
     self.ended_path = ended_path
     self.since: float | None = None  # the hold on now (its start)
     self.kph = 0.0
 
-  def _planner_ended(self) -> float | None:
+  def _planner_ended(self) -> tuple[float | None, str]:
+    """The hold the planner ended (its start) and why, or (None, '')."""
     try:
-      return float(json.loads(self.ended_path.read_text())['since']) if self.ended_path is not None else None
-    except (OSError, ValueError, KeyError, TypeError):
-      return None
+      d = json.loads(self.ended_path.read_text()) if self.ended_path is not None else None
+      return (None if d.get('since') is None else float(d['since'])), str(d.get('why', 'slowdown'))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+      return None, ''
 
   def update(self) -> tuple[float | None, list[tuple[str, object]]]:
     events: list[tuple[str, object]] = []
     h = self.reader.hold()
-    ended = self._planner_ended()
+    ended, ended_why = self._planner_ended()
     on = h is not None and h[1] != ended
     if on and (h[1] != self.since or abs(h[0] * 3.6 - self.kph) > 0.6):
       self.since, self.kph = h[1], h[0] * 3.6
       events.append(('start', self.kph))
     elif not on and self.since is not None:
-      why = 'slowdown' if h is not None or ended == self.since else (self.reader.why or 'ended')
+      why = (ended_why or 'slowdown') if h is not None or ended == self.since else (self.reader.why or 'ended')
       self.since = None
       events.append(('end', why))
     return (self.kph if self.since is not None else None), events

@@ -37,6 +37,7 @@ SYNC_RETRY_S = 60.0
 STATUS_PATH = Path('/dev/shm/blackbox.json')
 MARK_PATH = Path('/dev/shm/blackbox_mark')  # the assistant writes the time here on "mark that"
 SPEED_LOCK_PATH = Path('/dev/shm/speed_lock.json')
+SPEED_LOCK_ENDED_PATH = Path('/dev/shm/speed_lock_ended.json')  # the planner ended it (a slowdown, a person ahead)
 HZ = 20
 PRE_S, POST_S, MAX_S = 10.0, 10.0, 60.0
 KEEP_DAYS = 30
@@ -304,7 +305,14 @@ def sample(sm, gps_service: str, lock_mph) -> dict:
 def _lock_mph() -> float | None:
   try:
     d = json.loads(SPEED_LOCK_PATH.read_text())
-    return _r(d['kph'] / 1.609344, 0) if d.get('active') else None
+    if not d.get('active'):
+      return None
+    try:
+      if json.loads(SPEED_LOCK_ENDED_PATH.read_text()).get('since') == d.get('since'):
+        return None  # card still has it, but the planner ended it: off (and on again if it comes back after a light)
+    except (OSError, ValueError, AttributeError):
+      pass
+    return _r(d['kph'] / 1.609344, 0)
   except (OSError, ValueError, KeyError, TypeError):
     return None
 
