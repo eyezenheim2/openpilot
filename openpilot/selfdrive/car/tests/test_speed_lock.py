@@ -329,8 +329,8 @@ def test_back_up_to_the_locked_speed_gently_and_gradually():
   # Dec 13, 6:38:04: a car ahead moved over, the old cap (0.8) was asked for at once and the car overshot to 1.58 m/s2
   p = _ph()
   p.update(48 * MPH, False, False, 0.0)
-  assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= 0.3
-  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 20.0  # 50 to 65 mph: 20 s or more
+  assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= 0.4  # Dec 14: a tad faster than 0.3, still far from the 0.8 that overshot
+  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 15.0  # 50 to 65 mph: 15 s or more
   # the planner caps a_cruise with a_max(its last output); a_cruise is one of its min() candidates, so it caps all
   a, steps = -0.15, []
   for _ in range(100):
@@ -342,7 +342,7 @@ def test_back_up_to_the_locked_speed_gently_and_gradually():
   assert 1.5 <= steps.index(gh.HOLD_A_MAX) * p.dt <= 3.0  # up to the cap in about 2 s: as smooth as the drive's best
   assert p.a_max(gh.HOLD_A_MAX) == gh.HOLD_A_MAX  # at the cap: stays there
   p.update(48 * MPH, False, True, 30.0)  # a car close ahead
-  assert p.a_max(0.3) == gh.FOLLOW_A_MAX
+  assert p.a_max(gh.HOLD_A_MAX) == gh.FOLLOW_A_MAX
 
 
 def test_the_screen_hears_of_start_and_end(tmp_path):
