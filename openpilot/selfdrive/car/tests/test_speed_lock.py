@@ -112,9 +112,9 @@ def test_a_set_speed_changed_otherwise_ends_it(tmp_path):
 
 def test_holding_again_sets_a_new_speed(tmp_path):
   h, clock = _held(tmp_path)
-  _run(h, clock, 3.2, 72, gas=True)
-  got = _run(h, clock, 0.1, 72)
-  assert len(got) == 1 and abs(got[0] - 72 * gh.MPH_TO_KPH) < 1e-6 and h.active
+  _run(h, clock, 3.2, 68, gas=True)
+  got = _run(h, clock, 0.1, 68)
+  assert len(got) == 1 and abs(got[0] - 68 * gh.MPH_TO_KPH) < 1e-6 and h.active
 
 
 def test_the_planner_only_believes_a_fresh_hold(tmp_path):
@@ -158,6 +158,30 @@ def test_a_planned_full_stop_is_never_lifted():
   assert p.lift(-0.4, 0.3, v_hold - 2.0, v_hold, True) == -0.4
 
 
+def test_the_model_slows_for_a_car_the_moment_its_seen():
+  """Dec 14 9:29:26: at 70 mph the camera saw a ~50 mph car 117 m ahead (judged at 65-70 mph). DTRv6 eased off -0.14
+  to -0.53 and the hold lifted it to ~0 until the driver braked hard 35-46 m behind it."""
+  log = []
+  p = _ph(70, log=log.append)
+  v = 70 * MPH
+  assert p.update(v, False, False, 0.0) == 70 * MPH
+  assert p.lift(-0.3, 0.0, v, v) == pytest.approx(0.0)  # no car seen: the mild holding back is lifted, as before
+  assert p.update(v, False, True, 117.0) == 70 * MPH  # a car far ahead (not close): the hold stays on ...
+  assert not p.close and p.lead_seen
+  assert p.lift(-0.14, 0.0, v, v) == -0.14  # ... and the model's easing off goes through
+  assert p.lift(-0.53, 0.0, v, v) == -0.53
+  for mph in range(70, 49, -1):  # it slows to the car's 50 mph: not a "real slowdown", the hold stays on
+    assert p.update(mph * MPH, False, True, 60.0) == 70 * MPH
+  # the car moves over: still the model's own for LEAD_KEEP_S (no flicker), then lifted again
+  for _ in range(int(gh.LEAD_KEEP_S / p.dt)):
+    p.update(50 * MPH, False, False, 0.0)
+    assert p.lift(-0.2, 0.3, 50 * MPH, 70 * MPH) == -0.2
+  p.update(50 * MPH, False, False, 0.0)
+  p.update(50 * MPH, False, False, 0.0)
+  assert not p.lead_seen and p.lift(-0.2, 0.3, 69 * MPH, 70 * MPH) == pytest.approx(0.3)
+  assert p.stats['lead_s'] > 0  # the hold log says how long the model slowed for a car on its own
+
+
 def test_a_drive_the_model_would_take_at_60_stays_at_65():
   """The model wants 60 mph (traffic at 65); planner: min(model, cruise toward the set speed). Without a hold the car
   drops to 60; with one it stays at 65. Then the model plans a real slowdown: the car slows with it."""
@@ -191,7 +215,7 @@ class _Hold:
 
 
 def _ph(mph=65, since=1.0, log=None):
-  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None)
+  return gh.PlannerHold(_Hold(mph, since), log=log or (lambda e: None), ended_path=None, pickup_path=None)
 
 
 def test_a_car_ahead_that_slows_you_down_keeps_the_hold():
@@ -250,16 +274,22 @@ def test_city_streets_from_25_mph(tmp_path):
   assert len(got) == 1 and abs(got[0] - 26 * gh.MPH_TO_KPH) < 1e-6 and h.active
 
 
-def test_never_over_80(tmp_path):
+def test_never_over_70(tmp_path):
+  assert gh.CEILING_MPH == 70 and gh.CEILING_KPH / gh.MPH_TO_KPH <= 70.0
   h, clock = _hold(tmp_path)
-  _run(h, clock, 3.2, 86, gas=True, v_cruise=65 * gh.MPH_TO_KPH)
-  got = _run(h, clock, 0.05, 86, v_cruise=65 * gh.MPH_TO_KPH)
-  assert len(got) == 1 and abs(got[0] - 80 * gh.MPH_TO_KPH) < 1e-6  # let go at 86: 80
-  # the set speed already over 80 (the buttons): no hold
+  _run(h, clock, 3.2, 78, gas=True, v_cruise=65 * gh.MPH_TO_KPH)
+  got = _run(h, clock, 0.05, 78, v_cruise=65 * gh.MPH_TO_KPH)
+  assert len(got) == 1 and abs(got[0] - 70 * gh.MPH_TO_KPH) < 1e-6  # let go at 78: 70
+  # let go at 70 exactly: 70
   h, clock = _hold(tmp_path)
-  _run(h, clock, 3.2, 70, gas=True, v_cruise=85 * gh.MPH_TO_KPH)
-  assert _run(h, clock, 0.1, 70, v_cruise=85 * gh.MPH_TO_KPH) == [] and not h.active
-  # km/h: 128 at most
+  _run(h, clock, 3.2, 70, gas=True, v_cruise=60 * gh.MPH_TO_KPH)
+  got = _run(h, clock, 0.05, 70, v_cruise=60 * gh.MPH_TO_KPH)
+  assert len(got) == 1 and abs(got[0] - 70 * gh.MPH_TO_KPH) < 1e-6
+  # the set speed already over 70 (the buttons): no hold
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 3.2, 65, gas=True, v_cruise=75 * gh.MPH_TO_KPH)
+  assert _run(h, clock, 0.1, 65, v_cruise=75 * gh.MPH_TO_KPH) == [] and not h.active
+  # km/h: 112 at most
   h, clock = _hold(tmp_path)
   for _ in range(310):
     h.update(True, 140 / 3.6, True, False, False, 100.0, True)
@@ -321,16 +351,19 @@ def test_relaxed_all_through_the_hold():
   p = _ph()
   p.update(65 * MPH, False, False, 0.0)
   assert p.a_max() == gh.HOLD_A_MAX
-  p.update(65 * MPH, False, True, 30.0)
-  assert p.a_max() == gh.FOLLOW_A_MAX < gh.HOLD_A_MAX
+  p.update(65 * MPH, False, True, 30.0)  # a car appears 30 m ahead: a cut-in, no speeding up at first ...
+  assert p.a_max() == 0.0
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(65 * MPH, False, True, 30.0)
+  assert p.a_max() == gh.FOLLOW_A_MAX < gh.HOLD_A_MAX  # ... then the gentle cap behind a close car
 
 
 def test_back_up_to_the_locked_speed_gently_and_gradually():
   # Dec 13, 6:38:04: a car ahead moved over, the old cap (0.8) was asked for at once and the car overshot to 1.58 m/s2
   p = _ph()
   p.update(48 * MPH, False, False, 0.0)
-  assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= 0.3
-  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 20.0  # 50 to 65 mph: 20 s or more
+  assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= 0.4  # Dec 14: a tad faster than 0.3, still far from the 0.8 that overshot
+  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 15.0  # 50 to 65 mph: 15 s or more
   # the planner caps a_cruise with a_max(its last output); a_cruise is one of its min() candidates, so it caps all
   a, steps = -0.15, []
   for _ in range(100):
@@ -341,8 +374,9 @@ def test_back_up_to_the_locked_speed_gently_and_gradually():
   assert steps[-1] == gh.HOLD_A_MAX and max(steps) == gh.HOLD_A_MAX
   assert 1.5 <= steps.index(gh.HOLD_A_MAX) * p.dt <= 3.0  # up to the cap in about 2 s: as smooth as the drive's best
   assert p.a_max(gh.HOLD_A_MAX) == gh.HOLD_A_MAX  # at the cap: stays there
-  p.update(48 * MPH, False, True, 30.0)  # a car close ahead
-  assert p.a_max(0.3) == gh.FOLLOW_A_MAX
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(48 * MPH, False, True, 30.0)  # a car close ahead (past the cut-in pause)
+  assert p.a_max(gh.HOLD_A_MAX) == gh.FOLLOW_A_MAX
 
 
 def test_the_screen_hears_of_start_and_end(tmp_path):
@@ -480,3 +514,152 @@ def test_the_screen_hears_of_a_person_and_of_back_on(tmp_path):
   p.observe(20 * MPH, people=True)
   p.update(20 * MPH, False, False, 0.0)
   assert w.update() == (None, [('end', 'pedestrian')])
+
+def test_firm_braking_counts_earlier_on_the_freeway():
+  assert gh.firm_a(None) == gh.MODEL_FIRM_A and gh.firm_a(30 * MPH) == gh.MODEL_FIRM_A
+  assert gh.firm_a(65 * MPH) == pytest.approx(gh.MODEL_FIRM_A_FAST)
+  assert gh.MODEL_FIRM_A < gh.firm_a(48 * MPH) < gh.MODEL_FIRM_A_FAST
+  v = 70 * MPH
+  assert gh.lift(-0.75, 0.0, v, v, v_ego=v) == -0.75  # at 70: -0.75 is firm, not lifted
+  assert gh.lift(-0.55, 0.0, v, v, v_ego=30 * MPH) == pytest.approx(0.0)  # in town -0.55 is still lifted ...
+  assert gh.lift(-0.55, 0.0, v, v, v_ego=v) < -0.3  # ... at 70 it mostly isn't
+  assert gh.lift(-0.2, 0.0, v, v, v_ego=v) == pytest.approx(0.0)  # mild holding back still lifted at 70
+
+
+def test_the_model_slowing_for_a_while_on_the_freeway_goes_through():
+  """Stopped traffic too far ahead to be seen as a car: the model keeps slowing; after SUSTAIN_S it's its own."""
+  p = _ph(70)
+  v = 70 * MPH
+  p.update(v, False, False, 0.0)
+  n = int(gh.SUSTAIN_S / p.dt)
+  for _ in range(n - 1):
+    assert p.lift(-0.45, 0.0, v, v) > -0.2  # mostly lifted at first (a dip is a dip)
+  outs = [p.lift(-0.45, 0.0, v, v) for _ in range(3)]
+  assert outs[-1] == -0.45  # 2 s without a break: the model's own
+  assert p.lift(-0.2, 0.0, v, v) == -0.2  # still its own while it eases off ...
+  assert p.lift(-0.05, 0.0, v, v) == pytest.approx(0.0)  # ... until it's back to -0.1
+  assert p.stats['sustain_s'] > 0
+  # in town (under SUSTAIN_MPH) the same slowing stays lifted
+  p = _ph(35)
+  v = 35 * MPH
+  p.update(v, False, False, 0.0)
+  for _ in range(n * 2):
+    out = p.lift(-0.45, 0.0, v, v)
+  assert out == pytest.approx(0.0)
+
+
+def test_a_cut_in_stops_the_speeding_up():
+  p = _ph(65)
+  v = 60 * MPH
+  p.update(v, False, False, 0.0)
+  assert p.a_max() == gh.HOLD_A_MAX
+  p.update(v, False, True, 25.0)  # a car appears 25 m ahead at 60 mph (under 2 s)
+  assert p.cut_in and p.a_max() == 0.0 and p.a_max(0.3) == 0.0
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(v, False, True, 40.0)
+  assert not p.cut_in and p.a_max() == gh.FOLLOW_A_MAX  # 3 s later: the usual gentle cap behind a close car
+  # a car followed steadily that gets a bit closer isn't a cut-in
+  p = _ph(65)
+  p.update(v, False, True, 60.0)
+  for d in range(59, 40, -1):
+    p.update(v, False, True, float(d))
+  assert not p.cut_in
+  # far ahead isn't one either
+  p = _ph(65)
+  p.update(v, False, True, 90.0)
+  assert not p.cut_in
+
+
+def test_over_the_speed_limit_the_model_slows_as_it_likes():
+  p = _ph(70)
+  v = 70 * MPH
+  p.update(v, False, False, 0.0, v, False, 55 * MPH)  # 70 held in a 55: more than 10 over
+  assert p.over_limit and p.lift(-0.3, 0.0, v, v) == -0.3
+  assert p.update(v, False, False, 0.0, v, False, 65 * MPH) == 70 * MPH  # 70 in a 65: within 10, lifted as before
+  assert not p.over_limit and p.lift(-0.3, 0.0, v, v) == pytest.approx(0.0)
+  p.update(v, False, False, 0.0, v, False, None)  # no known limit: as before
+  assert not p.over_limit
+
+# The driver's own pickup after a red light (pickup_learner)
+
+def _back_on(p, held=30):
+  """A hold at held mph ends at a light openpilot stops for; pulling away, it comes back on (15 mph)."""
+  went = _red_light(p, held=held, go_mph=gh.RESUME_MPH + 0.5)
+  assert went[-1][1] == held * MPH and p.pickup
+  return went[-1][0] * MPH
+
+
+def test_back_on_after_a_light_it_picks_up_like_the_driver():
+  p = _ph(30)
+  v = _back_on(p, 30)
+  assert p.a_max() == pytest.approx(p.learner.a_max(v, 30 * MPH)) and p.a_max() > 1.0 > gh.HOLD_A_MAX
+  a, steps = 0.3, []
+  for _ in range(40):  # the cap rises to the driver's curve at PICKUP_JERK, not in one step
+    a = p.a_max(a)
+    steps.append(a)
+  assert all(b - a <= gh.PICKUP_JERK * p.dt + 1e-9 for a, b in zip(steps, steps[1:]))
+  # the model holding back while picking up is lifted to it (the model's plan isn't slowing below the speed now)
+  assert p.lift(0.3, 1.2, v, 30 * MPH) == pytest.approx(1.2)
+  # ... but not when the model plans to slow under the speed now (another light) or brakes firmly
+  assert p.lift(0.3, 1.2, v - 5.0, 30 * MPH) == 0.3
+  assert p.lift(-1.5, 1.2, v, 30 * MPH) == -1.5
+  # a car further up the road doesn't stop the pickup; one near ahead does (the model slows for it)
+  p.update(v, False, True, 120.0)
+  assert p.lift(0.3, 1.2, v, 30 * MPH) == pytest.approx(1.2)
+  for _ in range(5):
+    p.update(v, False, True, 30.0)
+  assert p.lift(0.3, 1.2, v, 30 * MPH) == 0.3
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(v, False, True, 20.0)
+  assert p.a_max(1.0) == gh.FOLLOW_A_MAX  # and a close car ahead: the usual gentle follow
+  # up to the locked speed: the usual gentle hold from there
+  p = _ph(30)
+  _back_on(p, 30)
+  p.update(29.2 * MPH, False, False, 0.0, plan_min_v=29 * MPH)
+  assert not p.pickup and p.a_max() == gh.HOLD_A_MAX
+
+
+def test_the_learner_learns_the_drivers_pickup(tmp_path):
+  from openpilot.selfdrive.car import pickup_learner as pl
+  path = tmp_path / 'pickup.json'
+  log = []
+  L = pl.PickupLearner(path, 0.05, log.append)
+  assert L.curve == list(pl.DEFAULT_CURVE) and L.count == 0
+
+  def pickup(L, a_fast, top=35, steer=0.0, lead=None, brake_at=None):
+    v = 0.0
+    L.observe(0.0, 0.0, True, False)
+    s = 0
+    while v * pl.MS_TO_MPH < top:
+      under = top - v * pl.MS_TO_MPH
+      a = a_fast if under > pl.TAPER_MPH else 0.3
+      v += a * 0.05
+      s += 1
+      L.observe(v, a, True, brake_at is not None and s >= brake_at, steer, False, lead is not None, lead or 0.0)
+    for _ in range(int(pl.GAS_GAP_S / 0.05) + 2):  # let go at the speed
+      L.observe(v, 0.0, False, False)
+
+  pickup(L, 1.6)  # a brisk pickup to 35
+  assert L.count == 1 and path.exists()
+  assert L.curve[pl._bin(15, pl.CURVE_EDGES_MPH)] == pytest.approx(1.6)  # the first one counts fully
+  assert L.taper[0] == pytest.approx(0.3)
+  assert L.curve[-1] == pl.DEFAULT_CURVE[-1]  # speeds it never got to: as they were
+  assert log[-1]['ev'] == 'pickup learned' and log[-1]['top_mph'] == 35
+  pickup(L, 1.0)  # a calmer one: blended in
+  assert L.count == 2 and 1.0 < L.curve[pl._bin(15, pl.CURVE_EDGES_MPH)] < 1.6
+  assert pl.PickupLearner(path).curve == L.curve  # kept across drives
+  before = list(L.curve)
+  pickup(L, 1.6, steer=90.0)  # a turn from the light
+  pickup(L, 1.6, lead=10.0)  # a car close ahead
+  pickup(L, 1.6, brake_at=50)  # the brake
+  pickup(L, 1.6, top=15)  # not up to 20 mph
+  assert L.count == 2 and L.curve == before
+  pickup(L, 5.0)  # learned values stay sensible
+  assert max(L.curve) <= pl.A_LIMITS[1]
+  # the cap it gives: the curve, easing off near the locked speed
+  assert L.a_max(15 * MPH, 45 * MPH) == pytest.approx(pl._interp(15, pl.CURVE_EDGES_MPH, L.curve))
+  assert L.a_max(44 * MPH, 45 * MPH) < L.a_max(30 * MPH, 45 * MPH)
+  assert L.a_max(45 * MPH, 45 * MPH) >= pl.TAPER_MIN
+  # an unreadable file: the defaults
+  path.write_text('nope')
+  assert pl.PickupLearner(path).curve == list(pl.DEFAULT_CURVE)

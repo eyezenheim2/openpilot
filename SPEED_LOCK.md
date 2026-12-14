@@ -42,6 +42,11 @@ off, the videos stay green.
 - It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
   stays, locked at it.
 - Never over **70 mph** (Dec 14 2026, was 80): let go faster and the set speed is 70.
+- Your own pickup (Dec 14 2026): when Speed Lock comes back on after a red light (at 15 mph), it climbs to the
+  locked speed the way you do. It learns from your pickups from a stop (on the gas, going straight, no car close
+  ahead, up to 20 mph or more); a couple of pickups make it yours, and each one after refines it. Started from your
+  Dec 14 drives. Kept in /data/media/0/speed_lock/pickup.json (delete it to start over); each learned pickup is in the
+  hold log. A car near ahead, firm braking or a planned stop still win.
 - Safety (Dec 14 2026):
   - At freeway speed the model's braking counts as firm sooner, so Speed Lock overrides it less.
   - The model slowing steadily for 2 seconds or more at 40 mph and up goes through (stopped traffic far ahead).
