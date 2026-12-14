@@ -1,10 +1,12 @@
-"""A purple border round the stock driving view while a speed lock is on (selfdrive/car/speed_lock.py), SpeedLockBorder:
-  - locked, keeping your speed: purple
-  - locked, a car close ahead holding you under the locked speed: dimmer purple (you'll follow it back up)
-  - the lock ended: it fades out (the caption and the narrator say why)
-A soft glowing edge just inside the view's rounded corners. Only while engaged, and hidden under openpilot's alerts.
-It can never take the screen down: any error turns the border off (logged once) and the drive goes on (the Dec 13 drive:
-a wrong field name crashed the whole UI the moment a lock started, and openpilot disengaged)."""
+"""Two borders round the stock driving view (selfdrive/car/speed_lock.py), SpeedLockBorder:
+  - the outside one, the speed lock (SpeedLockBorder setting): purple while a lock is on, dimmer purple while a car close
+    ahead holds you under the locked speed (you'll follow it back up), fading out when the lock ends (the caption and the
+    narrator say why); black with no lock (so the inside one never moves). Only while engaged, hidden under alerts.
+  - the inside one, openpilot's state, always: the stock colors (selfdrive/ui/onroad/augmented_road_view.py BORDER_COLORS,
+    kept here so this file stays light):
+    green engaged, gray while overriding with the gas, dark blue disengaged (sunnypilot's lateral/long-only colors too).
+It can never take the screen down: any error turns the borders off (logged once) and the drive goes on (the Dec 13
+drive: a wrong field name crashed the whole UI the moment a lock started, and openpilot disengaged)."""
 import time
 
 import raylib_nb as rl
@@ -16,11 +18,34 @@ from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 PURPLE = (170, 80, 255)
 ROUNDNESS = 0.2 * 1.02  # the stock view's rounded corners (its black "fake rounded border")
 SEGMENTS = 16
-GLOW = ((0, 7, 1.0), (7, 13, 0.45), (13, 22, 0.18))  # bands in from the edge (px, px, brightness): a solid line and its glow
+OUTER = (0, 7)  # px in from the edge: the speed lock (purple, black without one)
+INNER = (9, 16)  # ... openpilot's state (engaged, overriding, disengaged); black between the two
 FADE_IN_S = 0.3
 FADE_OUT_S = 0.6
 WATCH_S = 0.2  # s between looks at the lock (files in /dev/shm)
 PARAM_S = 2.0  # s between looks at the setting
+STATE_COLORS = {  # UIStatus name: the stock border's color
+  'DISENGAGED': (0x12, 0x28, 0x39),  # dark blue
+  'OVERRIDE': (0x89, 0x92, 0x8D),  # gray: the driver's gas
+  'ENGAGED': (0x16, 0x7F, 0x40),  # green
+  'LAT_ONLY': (0x00, 0xC8, 0xC8),  # cyan: steering only (sunnypilot)
+  'LONG_ONLY': (0x96, 0x1C, 0xA8),  # purple: gas and brake only (sunnypilot)
+}
+
+
+def state_color(status) -> tuple:
+  for name, color in STATE_COLORS.items():
+    if getattr(UIStatus, name, None) == status:
+      return color
+  return STATE_COLORS['DISENGAGED']
+
+
+def _band(rect: rl.Rectangle, radius: float, d0: float, d1: float, color: rl.Color) -> None:
+  """Fill the band d0..d1 px in from rect's edge, following its rounded corners. raylib draws a rounded outline outside
+  its rectangle: an inner rectangle d1 in, with the corners' radius less d1, and a line d1 - d0 thick."""
+  inner = rl.Rectangle(rect.x + d1, rect.y + d1, rect.width - 2 * d1, rect.height - 2 * d1)
+  r = max(radius - d1, 0.0)
+  rl.draw_rectangle_rounded_lines_ex(inner, 2 * r / min(inner.width, inner.height), SEGMENTS, d1 - d0, color)
 
 
 class SpeedLockBorder:
@@ -55,7 +80,8 @@ class SpeedLockBorder:
     return self._alpha
 
   def render(self, rect: rl.Rectangle, hidden: bool = False) -> None:
-    """hidden: an alert is showing (its colors win). Never raises: an error turns the border off."""
+    """hidden: an alert is showing (the speed lock's border hides; the state's stays). Never raises: an error turns
+    the borders off."""
     if self._broken:
       return
     try:
@@ -66,14 +92,8 @@ class SpeedLockBorder:
 
   def _render(self, rect: rl.Rectangle, hidden: bool) -> None:
     alpha = self._update(time.monotonic(), hidden)
-    if alpha <= 0.01:
-      return
-    w, h = rect.width, rect.height
-    radius = ROUNDNESS * min(w, h) / 2
-    for d0, d1, k in GLOW:
-      # raylib draws a rounded outline outside its rectangle: an inner rectangle d1 in, with the corners' radius less
-      # d1, and a line d1 - d0 thick fills the band d0..d1 in from the edge, following the rounded corners
-      inner = rl.Rectangle(rect.x + d1, rect.y + d1, w - 2 * d1, h - 2 * d1)
-      r = max(radius - d1, 0.0)
-      color = rl.Color(*PURPLE, round(255 * alpha * k))
-      rl.draw_rectangle_rounded_lines_ex(inner, 2 * r / min(inner.width, inner.height), SEGMENTS, d1 - d0, color)
+    radius = ROUNDNESS * min(rect.width, rect.height) / 2
+    _band(rect, radius, OUTER[0], INNER[0], rl.BLACK)  # the outside ring and the gap: black under the purple
+    if alpha > 0.01:
+      _band(rect, radius, OUTER[0], OUTER[1], rl.Color(*PURPLE, round(255 * alpha)))
+    _band(rect, radius, INNER[0], INNER[1], rl.Color(*state_color(ui_state.status), 255))
