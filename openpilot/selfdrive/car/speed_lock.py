@@ -36,8 +36,8 @@ curve, a turn, an exit), curve speed and stop-line assist. It blends in over a b
   no turn signal and no turn of the wheel past RESUME_TURN_DEG since it ended (a turn onto another street), it's
   back to RESUME_MPH, no car close ahead, the model isn't slowing (its plan stays within RESUME_PLAN_SLACK of the
   speed now, no planned stop), no person or bike seen for PEOPLE_CLEAR_S, the held speed isn't over the map's speed
-  limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up the driver's own way (pickup_learner.py:
-  learned from the driver's pickups from a stop, PICKUP_JERK) to PICKUP_DONE_MPH under the locked speed; until the speed is
+  limit, and it happens within RESUME_WINDOW_S of moving off. Then it speeds up the driver's way (pickup_a(): PICKUP_MPH /
+  PICKUP_A, tuned by hand, rising at PICKUP_JERK) to PICKUP_DONE_MPH under the locked speed; until the speed is
   back over the slowdown line a fall under RESUME_AGAIN_MPH ends it again (the next light).
 - Safety pass (Dec 14 2026, so a lock never keeps the car going toward something):
   - firm braking at speed: the model's braking counts as firm earlier on the freeway (firm_a(): MODEL_FIRM_A in town,
@@ -65,8 +65,6 @@ import json
 import os
 import time
 from pathlib import Path
-
-from openpilot.selfdrive.car import pickup_learner
 
 PARAM = "GasHoldSetSpeed"
 TIME_PARAM = "GasHoldTime"  # how long the gas has to stay down: an index into HOLD_TIMES
@@ -134,6 +132,12 @@ RESUME_PLAN_SLACK = 2.0  # m/s: ... or the model plans slowing more than this in
 RESUME_AGAIN_MPH = 10.0  # back on and still under the slowdown line: falling under this ends it again
 PICKUP_JERK = 1.0  # m/s3: back on after a light, the speeding up rises to the driver's own curve this fast ...
 PICKUP_DONE_MPH = 1.0  # ... until this close to the locked speed (then the usual gentle hold)
+# Back on after a light: the most speeding up at each speed (tuned by hand). Dec 14 2026: the driver's own pickups from a
+# stop took ~5 s from 15 to 30 mph; this table: ~4.8 s (lock 30), 30 mph in ~4.6 s and 40 in ~9 s (lock 50).
+PICKUP_MPH = (15, 20, 25, 30, 40, 50, 70)
+PICKUP_A = (1.8, 1.7, 1.4, 1.1, 0.9, 0.7, 0.5)  # m/s2
+PICKUP_EASE_MPH = 5.0  # eases off over the last this many mph under the locked speed ...
+PICKUP_EASE_A = 0.4  # m/s2: ... down to this
 PICKUP_LEAD_S, PICKUP_LEAD_M = 4.0, 15.0  # picking up, a car ahead within this (time gap + m) has the model slow for it;
 # one further up the road doesn't stop the driver's pickup (the car-following logic still handles it)
 SPEED_LIMIT_MARGIN = LIMIT_MARGIN  # a held speed more than this (10 mph) over the map's speed limit doesn't come back.
@@ -305,6 +309,24 @@ class HoldReader:
     return None
 
 
+def pickup_a(v_ego: float, v_hold: float) -> float:
+  """Back on after a light: the most speeding up (m/s2) at v_ego on the way up to v_hold (PICKUP_MPH / PICKUP_A, easing
+  off to PICKUP_EASE_A over the last PICKUP_EASE_MPH)."""
+  mph, a = v_ego * MS_TO_MPH, PICKUP_A[-1]
+  if mph <= PICKUP_MPH[0]:
+    a = PICKUP_A[0]
+  else:
+    for i in range(1, len(PICKUP_MPH)):
+      if mph <= PICKUP_MPH[i]:
+        f = (mph - PICKUP_MPH[i - 1]) / (PICKUP_MPH[i] - PICKUP_MPH[i - 1])
+        a = PICKUP_A[i - 1] + f * (PICKUP_A[i] - PICKUP_A[i - 1])
+        break
+  under = v_hold * MS_TO_MPH - mph
+  if under < PICKUP_EASE_MPH:
+    a = min(a, PICKUP_EASE_A + (a - PICKUP_EASE_A) * max(under, 0.0) / PICKUP_EASE_MPH)
+  return a
+
+
 def _clip01(x: float) -> float:
   return min(1.0, max(0.0, x))
 
@@ -336,10 +358,8 @@ class PlannerHold:
   lift(): the model's accel lifted (lift()), with the numbers for the hold log kept. Each hold's numbers go in the
   hold log when it ends: how much of it was lifted, and how the model braked where it wasn't (to tune MODEL_FIRM_A)."""
   def __init__(self, reader: HoldReader | None = None, dt: float = 0.05, log=append_log,
-               ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True),
-               pickup_path: Path | None = pickup_learner.PATH):
+               ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True)):
     self.reader = reader if reader is not None else HoldReader()
-    self.learner = pickup_learner.PickupLearner(pickup_path, dt, log)  # the driver's own pickups from a stop
     self.pickup = False  # back on after a light and not up to the locked speed yet: the driver's pickup (a_max())
     self.v_hold = 0.0
     self.dt, self.log, self.ended_path, self.settings = dt, log, ended_path, settings
@@ -376,14 +396,11 @@ class PlannerHold:
     except Exception:
       self.resume_on, self.people_on = False, True  # can't read them: the safe way (no coming back, people still end it)
 
-  def observe(self, v_ego: float, steer_deg: float = 0.0, blinker: bool = False, people: bool = False,
-              a_ego: float = 0.0, gas: bool = False, brake: bool = False, lead_present: bool = False,
-              d_rel: float = 0.0) -> None:
+  def observe(self, v_ego: float, steer_deg: float = 0.0, blinker: bool = False, people: bool = False) -> None:
     """Every planner cycle, engaged or not (the gas pressed at the light resets the rest): the clock, the settings, people
-    ahead, the driver's own pickups (the learner), and, for a hold that may come back, the stop and any turn."""
+    ahead, and, for a hold that may come back, the stop and any turn."""
     self.t += self.dt
     self._read_settings()
-    self.learner.observe(v_ego, a_ego, gas, brake, steer_deg, blinker, lead_present, d_rel)
     if people:
       self.people_t = self.t
     p = self.pending
@@ -495,8 +512,8 @@ class PlannerHold:
     last output), it also rises from there (from 0 when braking) at most HOLD_JERK."""
     cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
     jerk = HOLD_JERK
-    if self.pickup and not self.close:  # back on after a light: the driver's own pickup (pickup_learner)
-      cap, jerk = max(cap, self.learner.a_max(self.v_ego, self.v_hold)), PICKUP_JERK
+    if self.pickup and not self.close:  # back on after a light: the driver's pickup (pickup_a())
+      cap, jerk = max(cap, pickup_a(self.v_ego, self.v_hold)), PICKUP_JERK
     if self.cut_in:
       cap = 0.0  # a car just cut in close ahead: no speeding up
     if a_prev is None:
