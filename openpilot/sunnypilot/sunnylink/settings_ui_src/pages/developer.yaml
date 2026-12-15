@@ -220,6 +220,14 @@ sections:
     - type: param
       key: BlindspotCamRecord
       equals: true
+  - key: SideCarWarning
+    widget: toggle
+    title: Side Camera Blind Spot
+    description: 'The right side camera watches the right blind spot (YOLO by day, headlights at night). With the right blinker on at 15 mph or more and a car there, or a car staying beside you 5 s at 25 mph or more: "Car on your right." Warns only: never steers, brakes or blocks a lane change. Needs the right camera plugged in.'
+    enablement:
+    - type: param
+      key: BlindspotCam
+      equals: true
   - key: SideCamRecord
     widget: toggle
     title: Side Camera Pictures

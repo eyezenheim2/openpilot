@@ -373,6 +373,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotCamPorts", {PERSISTENT | BACKUP, STRING}},  // {"left": "3-1.2", ...}: which USB port is which camera (blindspot/cameras.py)
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
     {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},
+    {"SideCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // a car in the right blind spot, from the USB right camera (sided.py): warns only
     {"SideCamRecord", {PERSISTENT | BACKUP, BOOL, "0"}},  // the right USB camera's pictures for YOLO, /data/media/0/sidecam (side_rec.py)
     {"HomeFeatures", {PERSISTENT | BACKUP, BOOL, "0"}},  // master switch for the at-home modes (onroad at home, smart camera, selfie, wifi webcam, YouTube live); off: stock
     {"GoLive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // go_live.py: streaming to YouTube (not on a drive); off after a reboot

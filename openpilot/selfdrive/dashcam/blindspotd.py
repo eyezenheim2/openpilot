@@ -30,7 +30,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.dashcam import storage
 from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 from openpilot.selfdrive.dashcam import cameras
-from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, side_rec, stopsignd, usb_share
+from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, side_rec, sided, stopsignd, usb_share
 from openpilot.selfdrive.dashcam.car_sentry import ACTIVE_PARAM as CAR_SENTRY_PARAM
 from openpilot.selfdrive.dashcam.car_sentry import SENTRY_LOW_S, SENTRY_MAX_S, SENTRY_MIN_VOLTAGE, VoltageFilter, update_low_since
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
@@ -431,6 +431,7 @@ def main():
   stop_signs, next_sign_frame = False, 0.0  # YoloStopSign: the front camera's newest frame for stopsignd.py
   side_pics = params.get_bool(side_rec.PARAM)  # SideCamRecord: the right camera's pictures for YOLO (side_rec.py)
   side_recorder = side_rec.SideRecorder()
+  side_warn, next_side_frame = params.get_bool(sided.PARAM), 0.0  # SideCarWarning: the right camera for sided.py
   side_driving = False  # out of Park with the car on: pictures only then, never from a parked or sentry car
   t0 = time.monotonic()
   outcome = 'failed'
@@ -468,6 +469,7 @@ def main():
         car_sentry = params.get_bool(CAR_SENTRY_PARAM)
         stop_signs = params.get_bool(stopsignd.PARAM)
         side_pics = params.get_bool(side_rec.PARAM)
+        side_warn = params.get_bool(sided.PARAM)
         mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
@@ -689,6 +691,14 @@ def main():
               tmp = stopsignd.FRAME_PATH.with_name(stopsignd.FRAME_PATH.name + '.tmp')
               tmp.write_bytes(ensure_dht(sl.frame))  # some cameras leave the Huffman tables out
               os.replace(tmp, stopsignd.FRAME_PATH)
+            except OSError:
+              pass
+          if side_warn and now >= next_side_frame and sl.role == side_rec.pick_role(list(slots)):
+            next_side_frame = now + 1.0 / sided.FRAME_HZ
+            try:
+              tmp = sided.FRAME_PATH.with_name(sided.FRAME_PATH.name + '.tmp')
+              tmp.write_bytes(ensure_dht(sl.frame))
+              os.replace(tmp, sided.FRAME_PATH)
             except OSError:
               pass
           if side_pics and side_driving and sl.role == side_rec.pick_role(list(slots)):

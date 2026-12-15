@@ -60,22 +60,24 @@ REPEAT_S = 30.0  # s at least between two warnings
 MS_TO_MPH = 2.237
 
 
-def find_vehicles(out: np.ndarray, ratio: float, w: int, h: int) -> list[tuple[str, float, tuple[int, int, int, int]]]:
-  """YOLOX's raw output (3549 x 85) for the window picture (w x h) -> [(kind, score, box)] close beside the car."""
+def find_vehicles(out: np.ndarray, ratio: float, w: int, h: int, min_score: float = MIN_SCORE, max_area: float = MAX_BOX_AREA,
+                  min_h: float = MIN_BOX_H) -> list[tuple[str, float, tuple[int, int, int, int]]]:
+  """YOLOX's raw output (3549 x 85) for the window picture (w x h) -> [(kind, score, box)] close beside the car.
+  (sided.py, the USB side camera, uses it with its own limits.)"""
   xy = (out[:, :2] + pedestrians.GRID) * pedestrians.STRIDE
   wh = np.exp(np.clip(out[:, 2:4], -10, 10)) * pedestrians.STRIDE
   scores = out[:, 4:5] * out[:, 5:]
   found = []
   for cid, name in VEHICLES.items():
     s = scores[:, cid]
-    keep = np.where(s >= MIN_SCORE)[0]
+    keep = np.where(s >= min_score)[0]
     if not len(keep):
       continue
     boxes = np.concatenate((xy[keep] - wh[keep] / 2, xy[keep] + wh[keep] / 2), 1) / ratio
     for i in pedestrians._nms(boxes, s[keep]):
       x0, y0, x1, y1 = boxes[i]
       bw, bh = max(0.0, x1 - x0), max(0.0, y1 - y0)
-      if bw * bh > MAX_BOX_AREA * w * h or bh < MIN_BOX_H * h:
+      if bw * bh > max_area * w * h or bh < min_h * h:
         continue
       found.append((name, float(s[keep][i]), (int(x0), int(y0), int(x1), int(y1))))
   return sorted(found, key=lambda f: -f[1])

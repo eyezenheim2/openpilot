@@ -232,6 +232,10 @@ class DeveloperLayoutMici(NavScroller):
                                                   description="Swap rough spots felt on 3+ drives with other commas " +
                                                               "through the shared pothole-map Google Drive folder. " +
                                                               "Never within half a mile of where you park. Needs rclone.")
+    self._side_warn_toggle = BigParamControl("side camera blind spot", "SideCarWarning",
+                                             description="The right side camera watches the right blind spot " +
+                                                         "(YOLO). Right blinker on with a car there, or one staying " +
+                                                         "beside you: \"Car on your right.\" Warns only.")
     self._side_pics_toggle = BigParamControl("side camera pictures", "SideCamRecord",
                                              description="2 pictures a second from the right side camera while driving, " +
                                                          "for training YOLO. Kept on the comma (about 4 GB); " +
@@ -341,6 +345,7 @@ class DeveloperLayoutMici(NavScroller):
       self._small_toggle,
       self._redo_btn,
       self._mic_toggle,
+      self._side_warn_toggle,
       self._side_pics_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,
@@ -379,6 +384,7 @@ class DeveloperLayoutMici(NavScroller):
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotSmall", self._small_toggle),
       ("BlindspotMic", self._mic_toggle),
+      ("SideCarWarning", self._side_warn_toggle),
       ("SideCamRecord", self._side_pics_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
