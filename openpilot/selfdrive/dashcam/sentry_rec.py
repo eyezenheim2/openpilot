@@ -299,9 +299,9 @@ def _cameras():
   from msgq.visionipc import VisionIpcClient
   from openpilot.cereal.visionipc import VisionStreamType
   from openpilot.selfdrive.dashcam import sentry_grid as g
-  # no driver camera: it's never recorded (Dec 15 2026, the driver's ask), so its square stays blank
   return {g.ROAD: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True),
-          g.WIDE: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_WIDE_ROAD, True)}
+          g.WIDE: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_WIDE_ROAD, True),
+          g.DRIVER: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_CABIN, True)}
 
 
 def main() -> None:
