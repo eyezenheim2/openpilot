@@ -94,3 +94,8 @@ class CommaAccelBoost:
     gas_boost = gate * gain * max(output_a_target_e2e, 0.0)  # boost gas only while the road ahead is clear, braking is left to the model
     self.total_boost = float(gas_boost + self.bias_filter.x)
     return output_a_target_e2e + self.total_boost
+
+
+# this model's tuning (model_profiles.py): the constants above are Chronos's, a model with no profile uses them
+from openpilot.selfdrive.controls.lib import model_profiles  # noqa: E402
+model_profiles.apply(globals(), "accel_boost")

@@ -352,3 +352,8 @@ class StopLineAssist:
       out = min(follow, a_e2e + LIGHT_LIFT_MAX, 0.0)
     self.extra = a_e2e - out
     return out
+
+
+# this model's tuning (model_profiles.py): the constants above are Chronos's, a model with no profile uses them
+from openpilot.selfdrive.controls.lib import model_profiles  # noqa: E402
+model_profiles.apply(globals(), "stop_line_assist")
