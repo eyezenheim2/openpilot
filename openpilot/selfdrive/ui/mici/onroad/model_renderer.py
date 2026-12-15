@@ -105,7 +105,6 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     self._lead_car_view = LeadCarView(self)
     self._status = StatusFade(0.1)
     self._visible = 0.0
-    self._available_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
   def _draw_offset(self) -> np.ndarray:
     # car space transform maps to rect-origin space
@@ -134,21 +133,10 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     extrinsics_calibration = sm['extrinsicsCalibration']
     self._path_offset_z = extrinsics_calibration.height[0] if extrinsics_calibration.height else HEIGHT_INIT[0]
 
-    if sm.updated['carParams']:
-      self._longitudinal_control = sm['carParams'].openpilotLongitudinalControl
-
-    # while disengaged, lane lines fade out and the path narrows to half width and turns black
-    self._visible = 1 - self._status.weight(UIStatus.DISENGAGED)
-    if abs((path_half_width := 0.45 * (1 + self._visible)) - self._path_half_width) > 1e-3:
-      self._path_half_width, self._transform_dirty = path_half_width, True
-    # the black path and lead bars hide while openpilot is unavailable, e.g. calibrating or dashcam mode
-    available = openpilot_available()
-    self._available_filter.update(available)
-
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
-    render_lead_indicator = self._longitudinal_control and radar_state is not None
+    render_lead_indicator = ui_state.has_longitudinal_control and radar_state is not None
 
     # Update model data when needed
     model_updated = sm.updated['modelV2']
@@ -179,13 +167,13 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
       self.blendful.draw(self._rect)
 
     if render_lead_indicator:
-      self._update_lead_bars(sm, available)
+      self._update_lead_bars(sm)
       self._draw_lead_indicator()
     else:
       self._lead_bars = [LeadVehicle(), LeadVehicle()]
       self._stop_point = StopPoint()
 
-  def _update_lead_bars(self, sm, available: bool):
+  def _update_lead_bars(self, sm):
     plan = sm['longitudinalPlan']
     if plan.longitudinalPlanSource == log.LongitudinalPlan.LongitudinalPlanSource.e2e and len(sm['modelV2'].leadsV3) > 1:
       leads = [(lead.prob > 0.5, lead.x[0], -lead.y[0]) for lead in list(sm['modelV2'].leadsV3)[:2]]
@@ -196,6 +184,9 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     # both leads can be the same vehicle
     if leads[0][0] and abs(leads[1][1] - leads[0][1]) < 3.0:
       leads[1] = (False, 0.0, 0.0)
+    ss, cs = sm['selfdriveState'], sm['carState']
+    # braking disengages without making openpilot unavailable
+    available = ss.enabled or ss.engageable or cs.brakePressed
     self.has_lead = available and (leads[0][0] or leads[1][0])
 
     lane = self._path.raw_points
@@ -211,7 +202,7 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
 
     # the radar is at the front of the car, which is what stops at the planned stop
     lead_distances = [d_rel for present, d_rel, _ in leads if present]
-    planning_stop = self._stop_point.update(sm['modelV2'], sm.updated['modelV2'], sm['carState'].vEgo, lead_distances)
+    planning_stop = self._stop_point.update(sm['modelV2'], sm.updated['modelV2'], cs.vEgo, lead_distances)
     d_stop = self._stop_point.d + RADAR_TO_CAMERA
     visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0
     # brighter than a lead bar to tell them apart
