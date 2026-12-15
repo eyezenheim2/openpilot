@@ -1,0 +1,36 @@
+"""The brake bar: the stronger of the driver's pedal pressure and openpilot's braking, 0..1."""
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+
+def _bar():
+  rl = types.ModuleType('raylib_nb')
+  rl.Color = lambda *c: c
+  rl.Rectangle = object
+  saved = sys.modules.get('raylib_nb')
+  sys.modules['raylib_nb'] = rl
+  try:
+    spec = importlib.util.spec_from_file_location('brake_bar', Path(__file__).parents[1] / 'mici/onroad/brake_bar.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+  finally:
+    if saved is None:
+      sys.modules.pop('raylib_nb', None)
+    else:
+      sys.modules['raylib_nb'] = saved
+  return mod
+
+
+def test_nothing_when_not_braking():
+  bb = _bar()
+  assert bb.brake_fraction(-0.016, 0.5, True) == 0.0  # the pedal's resting value, openpilot speeding up
+  assert bb.brake_fraction(0.0, -2.0, False) == 0.0  # openpilot not controlling the speed: its request isn't braking
+
+
+def test_the_stronger_of_foot_and_openpilot():
+  bb = _bar()
+  assert abs(bb.brake_fraction(0.0, -1.75, True) - 0.5) < 1e-9
+  assert abs(bb.brake_fraction(0.45, -0.35, True) - 0.5) < 1e-9
+  assert bb.brake_fraction(2.0, -9.0, True) == 1.0  # never past full
