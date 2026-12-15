@@ -302,6 +302,7 @@ SPEED_BUMPS_AHEAD = "Speed bumps ahead."
 BUMP_CAPTION = ("Speed bump", "Ahead")
 BUMPS_CAPTION_TITLE = "Speed bumps"
 SMALL_MODEL_NAMES = {  # small model name (before the first parenthesis) -> clip; add one per model you run
+  "Scarab": "Scarab.",
   "Crumbly Cheddar": "Crumbly Cheddar.",
   "Smoked Cheddar": "Smoked Cheddar.",
 }

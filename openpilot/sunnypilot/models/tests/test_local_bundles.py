@@ -40,10 +40,10 @@ def remote():
 def test_shows_when_bundled_model_is_ch3(onnx):
   path = onnx(b"crumbly", claim_ch3=True)
   bundles = with_local_bundles("qcom", remote())
-  assert [b.internalName for b in bundles] == ["SC", "CH3"]
+  assert [b.internalName for b in bundles] == ["SC", "SCB"]
   ch3 = bundles[1]
   assert ch3.runner == custom.ModelManagerSP.Runner.stock
-  assert ch3.displayName == "Crumbly Cheddar (CH3) (November 24, 2026)"
+  assert ch3.displayName == "Scarab (SCB) (December 14, 2026)"
   assert len(ch3.models) == 0
   assert local_bundle_dicts("qcom", path)
 

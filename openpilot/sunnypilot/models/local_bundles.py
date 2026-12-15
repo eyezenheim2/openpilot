@@ -17,15 +17,17 @@ BUNDLED_ONNX = os.path.join(BASEDIR, "openpilot", "selfdrive", "modeld", "models
 
 # same shape as the sunnypilot catalog's bundles; "onnx_sha256" is local-only.
 # Modelled on the catalog's Sharp Cheddar (SC, index 78) entry: same folder, generation and flags.
+# Scarab is upstream's Dec 14 2026 model (commaai/openpilot 64dce15d2, "Scarab Model (model rename)"): Crumbly Cheddar
+# (CH3, sha256 962396e7...) renamed, every weight the same; the file differs only by an empty ONNX domain field.
 # is_20hz and the lat/long smoothing overrides are only read by sunnypilot's own runner (modeld_v2);
 # these entries run on the stock runner, so they're kept for parity and have no effect.
 LOCAL_QCOM_BUNDLES = [
   {
     "index": 1000,
-    "short_name": "CH3",
-    "display_name": "Crumbly Cheddar (CH3) (November 24, 2026)",
-    "ref": "local-ch3-962396e7",
-    "onnx_sha256": "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548",
+    "short_name": "SCB",
+    "display_name": "Scarab (SCB) (December 14, 2026)",
+    "ref": "local-scb-586696c9",
+    "onnx_sha256": "586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c",
     "runner": "stock",
     "models": [],
     "generation": "12",
