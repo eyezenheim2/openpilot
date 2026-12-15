@@ -17,10 +17,11 @@ The blind-spot camera itself must be on too. It is.
 
 ## When it says "Car on your right."
 
-- **Right blinker on, at 15 mph or faster, with a car there:** it warns right away, once per signal.
-- **A car stays beside you for 5 seconds, at 25 mph or faster:** it warns once for that car.
+- **Right blinker on, at 10 mph or faster, with a car close beside or behind you:** it warns right away, once per signal.
+- **The same car stays beside you for 5 seconds, at 25 mph or faster:** it warns once for that car. A row of parked cars doesn't count.
 - **Parked, in parking lots and at slow turns:** it stays quiet.
-- **A car counts once YOLO sees it twice within 1.5 seconds.** A single glimpse can be a mistake. The car stays counted for 1 second after it's last seen.
+- **A car counts once YOLO sees it twice within 1.5 seconds,** or at once when it's big and clear (right beside you). The car stays counted for 1 second after it's last seen.
+- **Cars far away don't count:** across the street, or lanes over (smaller than a quarter of the picture's height).
 - **At night,** when the picture is too dark for YOLO, it goes by headlights instead.
 - **Your own window frame and door:** it learns where they sit in the picture while you drive at 10 mph or faster, then ignores them.
 
@@ -36,6 +37,8 @@ The comma tells cameras apart by the USB port they're plugged into, saved as `Bl
 - With only that camera plugged in, it goes with the **right** blinker.
 - If you move it to another port, it's treated as the left camera until it's set again.
 
-## Still to do
+## Tuning
 
-- **Tune the detector to your camera's view.** Right now it looks at the whole picture, and the smallest car size it accepts is a guess. After a drive, copy the pictures, and I'll set the right part of the picture and the right car size.
+Tuned on Dec 15, 2026 from the first drive's 1,409 pictures. Replaying that drive, it warned 4 times, every time for a
+real car beside you, including the merge right at 10:45. Before tuning it also warned for far-away cars and missed
+that merge.
