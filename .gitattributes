@@ -23,3 +23,6 @@ openpilot/selfdrive/assets/sounds/narration/** -filter -diff -merge -text
 openpilot/selfdrive/dashcam/docs/*.png -filter -diff -merge -text
 # FINGERPRINT_UPDATE.md's pictures: regular files, so they show on GitHub without the LFS server
 openpilot/selfdrive/car/docs/*.png -filter -diff -merge -text
+# comma 1.0's sleep-alert icons, kept in git: they're in comma's own LFS bucket, not sunnypilot's
+openpilot/selfdrive/assets/icons_mici/onroad/driver_monitoring/eye.png -filter -diff -merge -text
+openpilot/selfdrive/assets/icons_mici/onroad/driver_monitoring/phone.png -filter -diff -merge -text
