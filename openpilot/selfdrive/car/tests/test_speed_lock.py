@@ -615,7 +615,15 @@ def test_back_on_after_a_light_it_picks_up_like_the_driver():
   assert p.lift(0.3, 1.2, v, 30 * MPH) == 0.3
   for _ in range(int(gh.CUTIN_S / p.dt) + 2):
     p.update(v, False, True, 20.0)
-  assert p.a_max(1.0) == gh.FOLLOW_A_MAX  # and a close car ahead: the usual gentle follow
+  # a close car ahead: under LAUNCH_FREE_MPH still the driver's pickup (Dec 15: the gentle cap made pulling away
+  # behind a car slow; the planner still follows the car), the usual gentle follow from there up
+  assert v * gh.MS_TO_MPH < gh.LAUNCH_FREE_MPH and p.a_max(1.0) > 1.0
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(25 * MPH, False, True, 25.0)
+  a = 1.0
+  for _ in range(100):
+    a = p.a_max(a)
+  assert a == gh.FOLLOW_A_MAX
   # up to the locked speed: the usual gentle hold from there
   p = _ph(30)
   _back_on(p, 30)
@@ -684,3 +692,45 @@ def test_a_new_car_ahead_starts_the_gap_over():
   assert p.pulling_away
   p.update(v, False, True, 60.0)  # a different car, 40 m closer
   assert not p.pulling_away
+
+
+def test_pulling_away_from_a_stop_isnt_held_back():
+  # Dec 15 2026, 7:06 / 7:14 / 7:16: a lock kept through a stop behind a car held the pickup to FOLLOW_A_MAX
+  p = _ph()
+  p.update(40 * MPH, False, False, 0.0)
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(0.0, False, True, 5.0)  # stopped 5 m behind a car, the hold still on
+  assert p.close
+  assert p.a_max() >= 1.5  # the driver's own pickup, not 0.3
+  a, t = 0.0, 0.0
+  while a < 1.5:  # rising from a stop at PICKUP_JERK: about 1.5 s to 1.5 m/s2
+    a = p.a_max(a)
+    t += p.dt
+  assert t <= 2.0
+  p.update(12 * MPH, False, True, 9.0)
+  assert p.a_max(1.5) >= 1.5
+
+
+def test_past_20_mph_it_eases_down_to_the_hold_cap():
+  p = _ph()
+  p.update(40 * MPH, False, False, 0.0)
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(10 * MPH, False, True, 12.0)
+  assert p.a_max(1.5) >= 1.5
+  for _ in range(int(gh.CUTIN_S / p.dt) + 2):
+    p.update(22 * MPH, False, True, 15.0)  # past LAUNCH_FREE_MPH behind the car
+  a, steps = 1.5, []
+  for _ in range(100):
+    a = p.a_max(a)
+    steps.append(a)
+  assert all(x - y <= gh.LAUNCH_EASE_JERK * p.dt + 1e-9 for x, y in zip([1.5] + steps, steps))  # no step down
+  assert steps[-1] == gh.FOLLOW_A_MAX  # then the usual gentle cap
+  assert 2.0 <= steps.index(gh.FOLLOW_A_MAX) * p.dt <= 3.0
+  assert p.a_max(gh.FOLLOW_A_MAX) == gh.FOLLOW_A_MAX and not p.launch_ease
+
+
+def test_a_cut_in_still_stops_the_pickup_from_a_stop():
+  p = _ph()
+  p.update(40 * MPH, False, False, 0.0)
+  p.update(5 * MPH, False, True, 3.0)  # a car appears 3 m ahead while creeping
+  assert p.cut_in and p.a_max(0.5) == 0.0
