@@ -98,8 +98,8 @@ public:
 
 // Smart camera mode / selfie cam at home (HomeOnroadActive): record only the camera(s) on the screen (SmartCameraView:
 // 0 road, 1 wide, 2 driver, 3 all; SelfieCam: the driver camera). The UI restarts the recorder when the view changes.
-// cam: 0 road, 1 wide, 2 driver. On a drive: road and wide always, the driver camera only with RecordFront (stock
-// openpilot's upload switch). RecordDriverLocal (record it on the comma only) was removed Dec 15 2026, the driver's ask.
+// cam: 0 road, 1 wide, 2 driver. On a drive: road and wide always. The driver camera is never recorded (Dec 15 2026,
+// the driver's ask): not with RecordFront, RecordDriverLocal, the selfie view or the smart camera's driver view.
 // the mic's sound in the logs and on the qcamera: RecordAudio, or at home with sentry on (smart camera mode)
 inline bool audio_recorded() {
   Params params;
@@ -107,9 +107,12 @@ inline bool audio_recorded() {
 }
 
 inline bool camera_recorded(int cam) {
+  if (cam == 2) {
+    return false;  // never the driver camera, anywhere (the driver's ask, Dec 15 2026): no drive, selfie or smart-camera recording
+  }
   Params params;
   if (!params.getBool("HomeOnroadActive")) {
-    return cam != 2 || params.getBool("RecordFront");
+    return true;
   }
   if (params.getBool("SelfieCam")) {
     return cam == 2;
