@@ -8,7 +8,7 @@ braked hard 35-46 m behind it. The gap itself can't be faked that way.
 Every cycle the gap to leadOne is kept for WINDOW_S; its slope (a straight-line fit, robust to the camera's jitter) is
 how fast we're really closing. When that is CLOSING_MIN or more, at least MISMATCH faster than the speeds reported
 (vLead), and we'd be within SAFE_S (+ SAFE_M) of it in TTC_S or less, the guard asks for the braking that sheds the
-closing speed by then: closing^2 / (2 * room), at most A_MIN, rising at most JERK (let go at RELEASE_JERK).
+closing speed by then: closing^2 / (2 * room), at most A_MIN (and much less far back: CAP_GAP_S / CAP_A), rising at most JERK (let go at RELEASE_JERK).
 It only ever adds braking: the planner takes min(its output, the guard). A lead lost, or its gap jumping (another car),
 starts the window again. Only at SPEED_MIN or more, and only for a gap shrinking steadily (FIT_M), and only when\nit's at least MARGIN_A firmer than the planner already is. Dec 14 replay of the whole day's clips: 9 times, mostly\n0.1-0.5 m/s2 more; at 9:29:33 (70 mph, 96 m) 4 s before the driver had to brake. Any internal error disables it for the drive.
 """
@@ -18,7 +18,7 @@ import numpy as np
 
 from openpilot.common.swaglog import cloudlog
 
-WINDOW_S = 2.5  # s of gap kept for the slope
+WINDOW_S = 3.5  # s of gap kept for the slope (was 2.5: a jump in the camera's distance moved the slope too much)
 MIN_FILL = 0.8  # ... at least this share of it before the slope is trusted
 SPEED_MIN = 17.9  # m/s (40 mph): the guard works from here up (in town it stepped in for nothing: Dec 14 replay)
 CLOSING_MIN = 2.5  # m/s (~6 mph) of real closing ...
@@ -32,6 +32,14 @@ RELEASE_JERK = 2.0  # m/s3: how fast it lets go
 JUMP_M, JUMP_FRAC = 12.0, 0.15  # a gap jumping more than this (m, + share of the gap) between cycles: another car
 FIT_M, FIT_FRAC = 1.5, 0.02  # the gap must follow a straight line this closely (m, + share of the gap)
 MARGIN_A = 0.3  # m/s2: steps in only when it would brake at least this much more than the planner already does
+# How firmly it may brake, by how far back we are (the gap in seconds at our speed). Dec 14 2026 night, freeway: far out
+# the camera's distance jumps (101 to 91 m in 0.2 s at 22:31:38), the slope read that as fast closing and the guard braked
+# up to ~1 m/s2 at 80-90 m behind cars only 2-6 mph slower, 5 times in 5 minutes ("brakes way too far from the car, the
+# car behind me will get mad"). Now 3 s or more back it doesn't brake at all, and it firms up as the gap really closes.
+# Replay of the whole day: tonight's 11 guard brakes at 30-90 m go to 2 short ones at 40-50 m; 9:29 is still caught.
+# Closed-loop sim (70 mph, a 45-55 mph car judged ~3 mph slower than us, guard alone): it keeps more room than before.
+CAP_GAP_S = (1.2, 2.2, 3.0)  # s
+CAP_A = (A_MIN, -0.6, -0.2)  # m/s2 (-0.2 is A_START: nothing)
 
 
 class ClosingGuard:
@@ -75,6 +83,7 @@ class ClosingGuard:
     if room / closing > TTC_S:
       return None
     a = -closing * closing / (2.0 * max(room, 5.0))
+    a = max(a, float(np.interp(d_now / max(v_ego, 1.0), CAP_GAP_S, CAP_A)))  # gentle far back (CAP_GAP_S)
     return a if a < A_START else None
 
   def update(self, v_ego: float, present: bool, d_rel: float, v_lead: float, a_out: float) -> float:

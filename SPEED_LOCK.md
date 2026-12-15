@@ -52,7 +52,9 @@ off, the videos stay green.
   - A car cutting in close: no speeding up for 3 seconds.
   - Held more than 10 mph over a known speed limit: Speed Lock stops overriding the model's slowing.
   - Closing guard (always on, lock or not, 40 mph and up): if the gap to the car ahead shrinks faster than its
-    reported speed says, the car brakes from how fast the gap really shrinks.
+    reported speed says, the car brakes from how fast the gap really shrinks. Dec 14 2026 night: it braked at 80-90 m
+    behind cars only a few mph slower (the camera's distance jumping), so now it doesn't brake at all 3 s or more back,
+    only eases off at ~2 s, and brakes firmly only close in; it judges the gap over 3.5 s instead of 2.5.
 - A foot **resting** on the pedal while the car slows doesn't count: no speed lock.
 
 ## While it's locked
