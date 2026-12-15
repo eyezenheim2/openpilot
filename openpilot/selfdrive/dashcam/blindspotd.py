@@ -249,6 +249,21 @@ def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool
     return None
 
 
+def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_right: bool):
+  """The camera for the driving screen's side view: (its slot or None, whether it's the right view). Signalling right:
+  the right camera, or the only camera when its port is saved as the right one (lone_right: Dec 15 2026, the driver's
+  one camera moved to the right side showed on the LEFT blinker). Otherwise the rear one after a flash (rear), else the
+  left camera, or the only camera unless it's the right one."""
+  right_cam = slots.get('right') or (slots.get(None) if lone_right else None)
+  if right_blinker and right_cam is not None:
+    return right_cam, True
+  if rear:
+    return stalk_cam, False
+  if lone_right:
+    return None, False
+  return slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front'), False
+
+
 def stalk_pushed(frames) -> bool | None:
   """The HIGH_BEAM_HOLD bit (it flips with each push of the stalk forward) from the car's stalk message in one `can`
   packet, or None if it isn't in this one."""
@@ -383,6 +398,7 @@ def main():
   usb_thread.start()
 
   slots: dict[str | None, CamSlot] = {}  # role -> slot: one per camera plugged in
+  lone_right = False  # one camera, its port saved as the right one: it's the right blinker's (view_camera())
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
@@ -481,7 +497,9 @@ def main():
       if now >= next_cams:  # which cameras are plugged in, and which is which
         next_cams = now + CAMS_CHECK_EVERY
         found = {c['port']: c for c in find_uvc_cameras()}
-        roles = cameras.assign(list(found), cameras.saved_roles(params))
+        saved = cameras.saved_roles(params)
+        roles = cameras.assign(list(found), saved)
+        lone_right = None in roles and saved.get('right') == roles[None]
         if dict(roles) != {r: sl.port for r, sl in slots.items()}:
           gone = [r for r, sl in slots.items() if roles.get(r) != sl.port]
           if gone or (None in roles) != (None in slots):
@@ -775,14 +793,14 @@ def main():
           if pushed is not None and push != pushed and any(r in slots for r in STALK_VIEW):
             rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
           pushed = push
-      # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
+      # the blinker view: the camera on the side being signalled (view_camera(): the only camera goes with the side
+      # its port is saved as, left unless it's the right one);
       # with no blinker, the rear camera for a while after a flash
       if view and now >= next_preview and slots:
         blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
-        right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
         stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
         rear = not blinker and now < rear_until and stalk_cam is not None
-        src = slots['right'] if right else stalk_cam if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
+        src, right = view_camera(slots, bool(sm.seen['carState'] and sm['carState'].rightBlinker), rear, stalk_cam, lone_right)
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
           if (rgba := preview_rgba(ensure_dht(src.frame), psize, mirror=src.role != 'front')) is not None:
