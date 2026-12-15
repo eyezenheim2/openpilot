@@ -327,7 +327,7 @@ class AugmentedRoadView(CameraView):
       ui_state.selfie_recording = on
 
   def _toggle_selfie_recording(self) -> None:
-    self._set_selfie_recording(not ui_state.selfie_recording)
+    self._set_selfie_recording(False)  # the driver camera is never recorded (loggerd.h): the button can't start one
     self._smart_camera_since = None  # REC from 0:00 when it starts
 
   def _next_smart_camera(self) -> None:

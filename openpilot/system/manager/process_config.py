@@ -235,7 +235,7 @@ procs = [
   PythonProcess("blindspotd", "openpilot.selfdrive.dashcam.blindspotd", blindspot_cam),
   PythonProcess("stopsignd", "openpilot.selfdrive.dashcam.stopsignd", and_(yolo_stop_sign, not_home)),
   PythonProcess("passengerd", "openpilot.selfdrive.dashcam.passengerd", and_(passenger_car_warning, not_home)),
-  PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=not PC),  # selfie video + sound at home
+  PythonProcess("selfie_recd", "openpilot.selfdrive.dashcam.selfie_rec", home, enabled=False),  # off: the driver camera is never recorded (loggerd.h)
   PythonProcess("sentry_recd", "openpilot.selfdrive.dashcam.sentry_rec", home, enabled=not PC),  # home sentry minutes -> media/0/sentry
   PythonProcess("golived", "openpilot.selfdrive.dashcam.go_live", go_live, enabled=not PC),  # live on YouTube (walking / parked)
   PythonProcess("webcamd", "openpilot.selfdrive.dashcam.webcam", wifi_webcam, enabled=not PC),  # webcam over USB-C
