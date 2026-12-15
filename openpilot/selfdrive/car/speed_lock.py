@@ -648,3 +648,8 @@ class HoldWatch:
       self.since = None
       events.append(('end', why))
     return (self.kph if self.since is not None else None), events
+
+
+# this model's tuning (model_profiles.py): the constants above are Chronos's, a model with no profile uses them
+from openpilot.selfdrive.controls.lib import model_profiles  # noqa: E402
+model_profiles.apply(globals(), "speed_lock")
