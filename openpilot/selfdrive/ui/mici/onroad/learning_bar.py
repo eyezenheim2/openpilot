@@ -1,7 +1,8 @@
-"""The learning bar, bottom left just above the brake bar: how much of the driving model's stopping the comma has
-collected for a review of its profile (selfdrive/controls/lib/learning.py), on one line: the short model name, a thin
-pill that fills blue (green once it's ready for review) and "lights 12/20 signs 4/10 you 3" (you: the stops you
-stepped in on). Read every few seconds."""
+"""The learning circle, in the icon row at the top right of the driving view, just left of the black box (net_badge.py):
+how much of the driving model's stopping the comma has collected for a review of its profile
+(selfdrive/controls/lib/learning.py), as a percent inside a ring that fills clockwise from the top, blue, and turns
+green at 100% (ready for review). It replaced the bar above the brake bar (Dec 15 2026, the driver's choice). Read
+every few seconds."""
 import time
 
 import raylib_nb as rl
@@ -11,19 +12,19 @@ from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 CHECK_EVERY = 10.0  # s between reads of the saved stops (a new one comes at most once a stop)
-BAR_W, BAR_H = 90, 7
-LEFT, ABOVE_BOTTOM = 12, 22  # px: clear of the brake bar (12 px, 3 px up)
-FONT = 16
+RADIUS = 16  # px: 32 px across, a little taller than the row's 26 px icons
+THICK = 3.5
+FONT = 13
 TRACK = rl.Color(255, 255, 255, 60)
 FILL = rl.Color(70, 150, 255, 230)
 READY = rl.Color(80, 220, 120, 240)
-TEXT = rl.Color(255, 255, 255, 200)
+TEXT = rl.Color(255, 255, 255, 230)
 SHADOW = rl.Color(0, 0, 0, 150)
 
 
-def short_name(display_name: str) -> str:
-  """'Chronos (December 02, 2026)' -> 'Chronos'."""
-  return display_name.split(' (')[0].strip()
+def percent(p: dict) -> int:
+  """The fill as a whole percent, rounded down: 100 only once it's ready."""
+  return 100 if p['ready'] else min(99, int(p['fill'] * 100))
 
 
 def model_display_name(big: bool) -> str:
@@ -34,7 +35,7 @@ def model_display_name(big: bool) -> str:
     return ''
 
 
-class LearningBar:
+class LearningRing:
   def __init__(self):
     self._checked = -CHECK_EVERY
     self._model = ''
@@ -53,24 +54,26 @@ class LearningBar:
     self._model = model_display_name(big)
     self._progress = learning.progress(learning.read_stops(), self._model) if self._model else None
 
-  def render(self, rect: rl.Rectangle, sm) -> None:
+  def render(self, right: float, top: float, sm) -> None:
+    """Draws with its right edge at `right` and its top at `top`."""
     self._update(sm)
     p = self._progress
     if p is None:
       return
+    pct = percent(p)
+    color = READY if p['ready'] else FILL
+    c = rl.Vector2(right - RADIUS, top + RADIUS - 3)  # centred on the row's 26 px icons
+    rl.draw_circle_v(c, RADIUS, rl.Color(0, 0, 0, 110))
+    rl.draw_ring(c, RADIUS - THICK, RADIUS, 0, 360, 40, TRACK)
+    if pct > 0:
+      rl.draw_ring(c, RADIUS - THICK, RADIUS, -90, -90 + 360 * pct / 100, 40, color)
     font = gui_app.font(FontWeight.BOLD)
-    x = rect.x + LEFT
-    y = rect.y + rect.height - ABOVE_BOTTOM - BAR_H
-    name = short_name(self._model)
-    ty = y + BAR_H / 2 - FONT / 2
-    rl.draw_text_ex(font, name, rl.Vector2(x + 1, ty + 1), FONT, 0, SHADOW)
-    rl.draw_text_ex(font, name, rl.Vector2(x, ty), FONT, 0, TEXT)
-    x += measure_text_cached(font, name, FONT).x + 8
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, BAR_W, BAR_H), 1.0, 8, TRACK)
-    if p['fill'] > 0:
-      w = max(BAR_H, BAR_W * p['fill'])
-      rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, BAR_H), 1.0, 8, READY if p['ready'] else FILL)
-    text = learning.label(p)
-    tx = x + BAR_W + 8
-    rl.draw_text_ex(font, text, rl.Vector2(tx + 1, ty + 1), FONT, 0, SHADOW)
-    rl.draw_text_ex(font, text, rl.Vector2(tx, ty), FONT, 0, READY if p['ready'] else TEXT)
+    text = f"{pct}%"
+    size = FONT
+    ext = measure_text_cached(font, text, size, 0)
+    while ext.x > 2 * (RADIUS - THICK) - 2 and size > 9:
+      size -= 1
+      ext = measure_text_cached(font, text, size, 0)
+    pos = rl.Vector2(c.x - ext.x / 2, c.y - ext.y / 2)
+    rl.draw_text_ex(font, text, rl.Vector2(pos.x + 1, pos.y + 1), size, 0, SHADOW)
+    rl.draw_text_ex(font, text, pos, size, 0, TEXT)
