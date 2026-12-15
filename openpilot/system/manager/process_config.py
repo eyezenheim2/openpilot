@@ -81,8 +81,12 @@ def records(started: bool, params: Params, CP: car.CarParams) -> bool:
   # of the camera(s) on the screen (loggerd.h camera_recorded); restarted for a moment when the camera changes
   if not_home(started, params, CP):
     return True
-  if params.get_bool("SmartCameraSwitching") or not (params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")):
+  if params.get_bool("SmartCameraSwitching"):
     return False
+  if params.get_bool("CarSentryActive") or not (params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")):
+    # sentry alone at home, or in the car after it turns off (car_sentry.py): loggerd's minute folders pace
+    # sentry_rec.py's files (no HEVC: loggerd.h camera_recorded)
+    return params.get_bool("BlindspotCamSentry")
   selfie = params.get_bool("SelfieCam") or params.get("SmartCameraView", return_default=True) == 2
   # selfie: only while its on-screen record button is on; the other cameras: with sentry on
   return params.get_bool("SelfieRecording") if selfie else params.get_bool("BlindspotCamSentry")

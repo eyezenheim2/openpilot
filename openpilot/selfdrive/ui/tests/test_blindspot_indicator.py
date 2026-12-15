@@ -64,3 +64,18 @@ def test_storage_tag():
   assert storage_tag({'storage': 'card'}) == ("SD", False)
   assert storage_tag({'storage': 'card', 'full': True}) == ("SD FULL", True)
   assert storage_tag({'storage': 'internal', 'full': True}) is None  # looping on the comma: no tag
+
+
+def test_nothing_shows_with_no_camera_plugged_in():
+  # what blindspotd writes with no camera: waiting, no frames (Dec 15 2026: "no video" on screen with nothing plugged in)
+  nothing = {'state': 'reconnecting', 'time': 999.8, 'frames': 0, 'last_frame_age': None, 'reconnects': 0}
+  assert classify(nothing, 1000.0) == (OFF, "")
+  assert classify(dict(nothing, plugged=0), 1000.0) == (OFF, "")
+  assert classify(dict(nothing, time=980.0, plugged=0), 1000.0) == (OFF, "")  # nor "recorder not running"
+
+
+def test_a_plugged_in_camera_still_warns():
+  waiting = {'state': 'reconnecting', 'time': 999.8, 'frames': 0, 'last_frame_age': None, 'reconnects': 0, 'plugged': 1}
+  assert classify(waiting, 1000.0)[0] == NO_VIDEO  # plugged in but no picture
+  dropped = {'state': 'reconnecting', 'time': 999.8, 'frames': 500, 'last_frame_age': None, 'reconnects': 1, 'plugged': 0}
+  assert classify(dropped, 1000.0)[0] == NO_VIDEO  # it was working this drive and dropped off: still warned

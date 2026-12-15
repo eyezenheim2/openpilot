@@ -289,7 +289,8 @@ class UIState(UIStateSP):
   def home_onroad(self) -> bool:
     """Onroad at home: no car harness and the HomeOnroad (or SmartCameraMode) toggle on, as hardwared decides."""
     return not self.in_car and self.panda_type != log.PandaState.PandaType.unknown and self.home_features and \
-      (self.home_onroad_param or self.smart_camera_param or self.selfie_cam_param or self.wifi_webcam_param or self.go_live_param)
+      (self.home_onroad_param or self.smart_camera_param or self.selfie_cam_param or self.wifi_webcam_param or self.go_live_param or
+       self.sentry_param)
 
   @property
   def home_active(self) -> bool:

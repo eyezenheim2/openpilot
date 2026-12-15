@@ -26,6 +26,7 @@ from openpilot.system.loggerd.config import get_available_percent
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.system.statsd import statlog
 from openpilot.system.hardware.power_monitoring import PowerMonitoring
+from openpilot.selfdrive.dashcam.car_sentry import ACTIVE_PARAM as CAR_SENTRY_PARAM, CarSentry
 from openpilot.system.hardware.fan_controller import FanController
 from openpilot.system.hardware.chestnut.monitoring import chestnut_state_thread
 from openpilot.system.hardware.chestnut.status import ChestnutStatus
@@ -236,6 +237,8 @@ def hardware_thread(end_event, hw_queue) -> None:
   in_car = False
   home_onroad = False
   home_onroad_active = False
+  car_sentry = CarSentry()  # in the car: sentry on the comma's cameras after the car turns off
+  car_sentry_active: bool | None = None  # None: write CarSentryActive on the first look (a stale True after a restart)
   engaged_prev = False
   pwrsave = False
   network_metered_prev: bool | None = None
@@ -286,12 +289,18 @@ def hardware_thread(end_event, hw_queue) -> None:
       # HomeOnroad: plugged in at home (no car harness), go onroad anyway to see the driving screen. Never in a car: with
       # the harness connected, only the car's own ignition counts
       if in_car:
-        home_onroad = False
+        # sentry mode with no USB camera: straight from the drive to recording the comma's cameras (car_sentry.py)
+        home_onroad = car_sentry.update(params, onroad_conditions["ignition"], pandaState.voltage / 1000.0, time.monotonic())
+        if home_onroad != car_sentry_active:
+          car_sentry_active = home_onroad
+          params.put_bool(CAR_SENTRY_PARAM, home_onroad)
+          cloudlog.warning(f"car sentry: {'recording the comma cameras, car off' if home_onroad else 'off: ' + str(car_sentry.stop_why)}")
       elif sm.frame % HOME_ONROAD_CHECK == 0:
         # HomeFeatures: the master switch (off: stock, none of the home modes start)
         home_onroad = params.get_bool("HomeFeatures") and (
           params.get_bool("HomeOnroad") or params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam") or
-          params.get_bool("WifiWebcam") or params.get_bool("GoLive"))  # GoLive: streaming (go_live.py)
+          params.get_bool("WifiWebcam") or params.get_bool("GoLive") or  # GoLive: streaming (go_live.py)
+          params.get_bool("BlindspotCamSentry"))  # sentry alone: sentry_rec.py records the three cameras
       active = home_onroad and not onroad_conditions["ignition"]  # onroad only because of it: process_config keeps
       if active != home_onroad_active:                              # the driving processes (models etc.) off, cooler
         if home_onroad_active and onroad_conditions["ignition"]:

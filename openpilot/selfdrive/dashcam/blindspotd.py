@@ -31,6 +31,8 @@ from openpilot.selfdrive.dashcam import storage
 from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 from openpilot.selfdrive.dashcam import cameras
 from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, stopsignd, usb_share
+from openpilot.selfdrive.dashcam.car_sentry import ACTIVE_PARAM as CAR_SENTRY_PARAM
+from openpilot.selfdrive.dashcam.car_sentry import SENTRY_LOW_S, SENTRY_MAX_S, SENTRY_MIN_VOLTAGE, VoltageFilter, update_low_since
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -74,15 +76,6 @@ MOVED_SPEED = 2.0  # m/s (~4.5 mph): faster than this once and Park saves the dr
                    # 2 s after starting the car saved a few-second clip and showed "saving" just as the drive began
 REOPEN_BACKOFF_MAX = 30.0  # s: a camera that keeps dropping (not enough power) is retried less and less often,
                            # since every reconnect costs the USB bus and the CPU something
-SENTRY_MIN_VOLTAGE = 12.2  # V: sentry mode stops below this for SENTRY_LOW_S. Was 11.9, just above the comma's own
-                           # low-battery shutdown (11.8 V, power_monitoring.py): it ran the Accord Hybrid's 12 V battery
-                           # down to 11.8 V, near empty, and a hybrid with a flat 12 V battery won't go READY. 12.2 V
-                           # keeps about half the charge. A resting battery with the comma and hub on reads ~12.0 V, so
-                           # sentry now runs mainly while the battery is well charged (after a drive), not for hours.
-SENTRY_LOW_S = 60.0
-SENTRY_RECOVER_V = 0.05  # V above the cutoff the smoothed voltage must climb before a low-battery timer resets
-SENTRY_VOLTAGE_TAU = 30.0  # s: the battery reading bounces ~0.15 V with the load; the cutoff goes by this smoothed value
-SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
 # Every camera failing at once (LIBUSB_ERROR_IO on submit, all together, again on every reopen) is the hub's USB 2 side
 # stuck, not the cameras: resetting each camera doesn't help, only a reboot did. Disconnecting and reconnecting the hub
@@ -298,30 +291,6 @@ def car_voltage(sm) -> float | None:
   return None
 
 
-class VoltageFilter:
-  """Smoothed car battery voltage: a single reading above the cutoff no longer restarts the low-battery timer."""
-  def __init__(self, tau: float = SENTRY_VOLTAGE_TAU):
-    self.tau = tau
-    self.v: float | None = None
-    self.t: float | None = None
-
-  def update(self, volts: float, now: float) -> float:
-    if self.v is None or self.t is None:
-      self.v = volts
-    else:
-      a = min(1.0, max(0.0, now - self.t) / self.tau)
-      self.v += a * (volts - self.v)
-    self.t = now
-    return self.v
-
-
-def update_low_since(low_since: float | None, smooth: float, now: float) -> float | None:
-  """When the smoothed voltage went below the cutoff; it has to recover by SENTRY_RECOVER_V to count as back up."""
-  if smooth < SENTRY_MIN_VOLTAGE:
-    return low_since if low_since is not None else now
-  if low_since is not None and smooth < SENTRY_MIN_VOLTAGE + SENTRY_RECOVER_V:
-    return low_since
-  return None
 
 
 def sentry_stop_reason(sm, now: float, off_since: float, low_since: float | None) -> str | None:
@@ -415,7 +384,7 @@ def main():
 
   slots: dict[str | None, CamSlot] = {}  # role -> slot: one per camera plugged in
   next_cams = 0.0
-  record = params.get_bool("BlindspotCamRecord")
+  record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
   fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
   rec_dir: Path | None = None
@@ -428,6 +397,7 @@ def main():
   pushed: bool | None = None  # HIGH_BEAM_HOLD in the last STALK_STATUS seen (None: none seen yet)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
+  car_sentry = params.get_bool(CAR_SENTRY_PARAM)  # onroad only for the comma cameras' sentry: the car is off
   mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
   mic = audio.Mic()
   next_mic = 0.0
@@ -489,9 +459,10 @@ def main():
         sharing = usb_share.wanted()
         next_share_check = now + 1.0
       if now >= next_params:
-        record = params.get_bool("BlindspotCamRecord")
+        record = params.get_bool("BlindspotCamRecord") or sentry  # sentry records whatever Record says
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
+        car_sentry = params.get_bool(CAR_SENTRY_PARAM)
         stop_signs = params.get_bool(stopsignd.PARAM)
         mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
@@ -547,7 +518,7 @@ def main():
           now = time.monotonic()
 
       sm.update(0)
-      car_on = not sm.seen['deviceState'] or sm['deviceState'].started
+      car_on = not sm.seen['deviceState'] or (sm['deviceState'].started and not car_sentry)
       # sentry mode keeps recording in park: nothing to save until it stops
       in_park = sm.seen['carState'] and sm['carState'].gearShifter == car.CarState.GearShifter.park and not sentry
       park_since = (park_since or now) if in_park else None
@@ -629,7 +600,7 @@ def main():
         streaming = any(sl.cam is not None for sl in slots.values())
         write_status('parked' if paused else 'recording' if streaming else 'reconnecting', frames, age, reconnects,
                      storage='card' if on_card else 'internal', sentry=sentry and not car_on,
-                     cams=cam_ages(), drops=drops_before + reconnects, full=full)
+                     cams=cam_ages(), drops=drops_before + reconnects, full=full, plugged=len(slots))
         next_status = now + STATUS_EVERY
 
       if usb_error.is_set():

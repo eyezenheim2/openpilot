@@ -36,7 +36,10 @@ def test_home_sentry_only_at_home_with_sentry_on_and_not_selfie():
   assert not is_home_sentry(FakeParams(SmartCameraView=2))  # selfie view: its own continuous recording
   assert not is_home_sentry(FakeParams(SelfieCam=True))
   assert not is_home_sentry(FakeParams(SmartCameraSwitching=True))
-  assert not is_home_sentry(FakeParams(SmartCameraMode=False))
+  assert is_home_sentry(FakeParams(SmartCameraMode=False))  # sentry alone at home: all three cameras
+  assert is_home_sentry(FakeParams(SmartCameraMode=False, SmartCameraView=2))  # the view only matters in smart camera mode
+  assert not is_home_sentry(FakeParams(SmartCameraMode=False, BlindspotCamSentry=False))
+  assert is_home_sentry(FakeParams(SmartCameraMode=False, CarSentryActive=True))  # in the car, car off, no USB camera
 
 
 def test_sd_card_first(tmp_path):

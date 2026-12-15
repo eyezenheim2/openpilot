@@ -399,6 +399,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DashcamRedoToTime", {PERSISTENT, INT, "47"}},  // ... at the end of this half hour
     {"DashcamRedoGo", {PERSISTENT, BOOL, "0"}},  // on: remake that time's qcamera videos (dashcam.py turns it off)  // {"from": s, "to": s}: remake the qcamera overlay videos of that time (developer settings; dashcam.py clears it)  // a separate USB mic's sound on the front camera's videos (blindspot/audio.py)
     {"BlindspotCamFollow", {PERSISTENT | BACKUP, INT, "0"}},  // the gimbal camera (OBSBOT) turns: 0 never, 1 toward the blinker, 2 with the steering, 3 both
+    {"CarSentryActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // car off, sentry on, no USB camera: onroad for the comma's cameras (car_sentry.py)
     {"BlindspotSentryStopped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // low car battery / time limit  // 0 video (.avi, 30 fps), 1 JPEG frames at 2/s for detector tests
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
