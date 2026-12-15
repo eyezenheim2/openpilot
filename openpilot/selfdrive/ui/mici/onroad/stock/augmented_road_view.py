@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
 from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
 from openpilot.selfdrive.ui.mici.onroad.net_badge import NetBadge
+from openpilot.selfdrive.ui.mici.onroad import bar_pages
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.stock.hud_renderer import HudRenderer
@@ -90,6 +91,7 @@ class BookmarkIcon(Widget):
     self._triggered_time: float = 0.0
     self._triggered_duration = 1.5
     self._swipe_expired = False
+    self.blocked = lambda: False  # the tap bar is open: its screens get the swipe, not the bookmark (bar_pages.py)
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -130,6 +132,9 @@ class BookmarkIcon(Widget):
 
   def _handle_mouse_event(self, mouse_event: MouseEvent):
     if not ui_state.started:
+      return
+    if self.blocked() and self._state != BookmarkState.DRAGGING:
+      self._is_swiping = self._is_swiping_left = False
       return
 
     if mouse_event.left_pressed:
@@ -229,10 +234,15 @@ class AugmentedRoadView(CameraView):
     self._control_press: tuple[float, float] | None = None
     self._offset_controls_until = 0.0
     self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
+    self._bar_page = 0  # which of the bar's screens: camera offset, damping, centering (bar_pages.py)
+    self._bookmark_icon.blocked = self._bar_open
+
+  def _bar_open(self) -> bool:
+    return ui_state.started and rl.get_time() < self._offset_controls_until
 
   def is_swiping_left(self) -> bool:
-    """Check if currently swiping left (for scroller to disable)."""
-    return self._bookmark_icon.is_swiping_left()
+    """Check if currently swiping left (for scroller to disable). While the tap bar is open, its screens get the swipes."""
+    return self._bookmark_icon.is_swiping_left() or self._bar_open()
 
   def _update_state(self):
     super()._update_state()
@@ -266,10 +276,23 @@ class AugmentedRoadView(CameraView):
       else:
         self._next_smart_camera()
       return
+    # the bar open: a left swipe to the next screen, a right swipe back (from camera offset: closes it)
+    if self._bar_open() and start is not None:
+      page = bar_pages.swipe(self._bar_page, mouse_pos.x - start[0], mouse_pos.y - start[1])
+      if page is not None:
+        if page < 0:
+          self._offset_controls_until = 0.0
+        else:
+          self._bar_page = page
+          self._offset_controls_until = rl.get_time() + OFFSET_BAR_S
+        return
     # a tap while driving: the camera offset bar, as on the top view (a swipe still goes on to the home screen)
     if ui_state.started and start is not None and abs(mouse_pos.x - start[0]) <= 30 and abs(mouse_pos.y - start[1]) <= 30:
       now = rl.get_time()
-      if now < self._offset_controls_until:  # the left half -0.01, the right half +0.01
+      up = mouse_pos.x >= self.rect.x + self.rect.width / 2
+      if now < self._offset_controls_until and self._bar_page:  # damping or centering: the left half down, the right half up
+        bar_pages.step_trim(ui_state.params, self._bar_page, up)
+      elif now < self._offset_controls_until:  # the left half -0.01, the right half +0.01
         step = -0.01 if mouse_pos.x < self.rect.x + self.rect.width / 2 else 0.01
         value = float(ui_state.params.get("CameraOffset", return_default=True))
         value = round(max(-OFFSET_LIMIT, min(OFFSET_LIMIT, value + step)), 2)
@@ -278,6 +301,7 @@ class AugmentedRoadView(CameraView):
         self._model_renderer._camera_offset = value
       else:
         self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
+        self._bar_page = 0
       self._offset_controls_until = now + OFFSET_BAR_S
       return
     super()._handle_mouse_release(mouse_pos)
@@ -420,10 +444,15 @@ class AugmentedRoadView(CameraView):
     self._bookmark_icon.render(self.rect)
 
   def _draw_offset_controls(self) -> None:
-    """The camera offset bar, as on the top view: the value, - and + on either side, CAMERA OFFSET under it."""
+    """The camera offset bar, as on the top view: the value, - and + on either side, CAMERA OFFSET under it. Swiped to
+    damping or centering, that screen instead (bar_pages.py)."""
     now = rl.get_time()
     if now >= self._offset_controls_until:
       self._offset_controls_until = 0.0
+      return
+    if self._bar_page:
+      bar_pages.draw_trim(ui_state.params, self.rect, gui_app.font(FontWeight.DISPLAY), self._bar_page,
+                          ui_state.params.get_bool("PlantedSteering"), measure_text_cached)
       return
     rect = self.rect
     height = min(rect.height * 0.80, max(160.0, rect.height * 0.40))
@@ -438,6 +467,7 @@ class AugmentedRoadView(CameraView):
       rl.draw_text_ex(font, symbol, rl.Vector2(x - m.x / 2, top + (height - m.y) / 2), 68, 0, rl.Color(0, 220, 80, 255))
     m = measure_text_cached(font, "CAMERA OFFSET", 22, 0)
     rl.draw_text_ex(font, "CAMERA OFFSET", rl.Vector2(rect.x + (rect.width - m.x) / 2, top + height * 0.72), 22, 0, rl.WHITE)
+    bar_pages.draw_dots(rect, 0)
 
   def _render_smart_camera(self) -> None:
     """Smart camera mode (SmartCameraMode, at home): the road camera on the whole screen, no overlays, and a REC icon with the
