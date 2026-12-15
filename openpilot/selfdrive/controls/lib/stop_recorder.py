@@ -170,7 +170,10 @@ def _model_name(big: bool) -> str:
   try:
     from openpilot.sunnypilot.models.helpers import get_active_bundle
     bundle = get_active_bundle(chestnut=big)
-    return bundle.displayName if bundle else ('default big model' if big else 'default model')
+    if not bundle:
+      return 'default big model' if big else 'default model'
+    from openpilot.selfdrive.controls.lib.model_profiles import stops_name
+    return stops_name(bundle.internalName, bundle.displayName)  # a model the same as another: that one's stops
   except Exception:
     return ''
 

@@ -36,6 +36,10 @@ def test_scarab_has_its_own_profile_starting_from_chronos():
   assert "SCB" in mp.PROFILES  # Scarab's internalName is its short_name (fetcher.py / local_bundles.py)
   g = {"LIGHT_GAP": 1.0}
   assert mp.apply(g, "stop_line_assist", "SCB") == {} and g["LIGHT_GAP"] == 1.0
+  # Crumbly Cheddar in the model list is the same model: Scarab's profile, trims and stops
+  assert mp.model_name({"internalName": "CCM", "displayName": "Crumbly Cheddar Model (November 24, 2026)"}) == "SCB"
+  assert mp.stops_name("CCM", "Crumbly Cheddar Model (November 24, 2026)") == "Scarab (SCB) (December 14, 2026)"
+  assert mp.stops_name("CHRONOS", "Chronos (December 02, 2026)") == "Chronos (December 02, 2026)"
 
 
 def test_a_profile_changes_only_its_own_constants(monkeypatch):

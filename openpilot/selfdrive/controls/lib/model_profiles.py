@@ -33,6 +33,15 @@ PROFILES: dict[str, dict[str, dict[str, object]]] = {
   "SCB": {},
 }
 
+# a model listed under another name that is the same model: internalName -> (the profile's internalName, its name in
+# the stops). Crumbly Cheddar in sunnypilot's list (CCM) is Scarab's weights, so it shares Scarab's profile, trims and stops.
+SAME_AS = {"CCM": ("SCB", "Scarab (SCB) (December 14, 2026)")}
+
+
+def stops_name(internal_name: str, display_name: str) -> str:
+  """The name a model's stops are saved under: the profile's model's, for a model that is the same as another."""
+  return SAME_AS[internal_name][1] if internal_name in SAME_AS else display_name
+
 
 def model_name(bundle) -> str:
   """The internalName out of the active bundle (a dict, or its JSON), '' when there's none."""
@@ -42,7 +51,8 @@ def model_name(bundle) -> str:
     except ValueError:
       return ""
   if isinstance(bundle, dict):
-    return str(bundle.get("internalName") or "")
+    name = str(bundle.get("internalName") or "")
+    return SAME_AS[name][0] if name in SAME_AS else name
   return ""
 
 
