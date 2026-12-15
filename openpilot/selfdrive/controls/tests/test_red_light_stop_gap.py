@@ -127,3 +127,38 @@ def test_a_stop_point_that_creeps_ahead_isnt_followed_further(monkeypatch):
 def test_with_a_car_ahead_the_models_braking_is_its_own(monkeypatch):
   _, outs = _hard_brake_stop(monkeypatch, lead_d=34.0)
   assert all(out <= a_model + 1e-9 for a_model, out in outs)
+
+
+def _loop_stop(monkeypatch, line=60.0, v0=12.0):
+  """Dec 15 2026, 40 mph light: the model kept its stop point at the line, with dips a few metres short now and then,
+  and once the car was slower than its own plan the point slid in to just ahead of the car. The model itself brakes for
+  the line all along. Returns where the car stopped."""
+  monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k == 'StopLineAssist', get=lambda k, **kw: None))
+  assist = sla.StopLineAssist(DT)
+  x, v, a_car = 0.0, v0, 0.0
+  plan_decel = v0 * v0 / (2.0 * line)
+  for n in range(int(40 / DT)):
+    d = line - x
+    point = d - 6.0 if n % 50 < 8 else d  # a dip 6 m short for 0.4 s every 2.5 s
+    if v < (2.0 * plan_decel * max(d, 0.0)) ** 0.5 - 1.0:
+      point = min(point, 4.0)  # slower than its plan: the point slides in to just ahead of the car
+    grid = np.linspace(0.5, 300, 600)
+    plan_v = np.sqrt(np.maximum(v * v * (1.0 - grid / max(point, 0.5)), 0.0))
+    a_model = -v * v / (2.0 * max(d, 0.5)) if v > sla.MIN_SPEED else -1.0
+    sm = _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False),
+              'radarState': ns(leadOne=ns(present=False, dRel=0.0)),
+              'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
+              sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: b'', 'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: 0}})
+    out = assist.update(sm, v, a_model)
+    a_car += (out - a_car) * DT / 0.3
+    v = max(0.0, v + a_car * DT)
+    x += v * DT
+    if v == 0.0:
+      break
+  assert v == 0.0, 'never stopped'
+  return x
+
+
+def test_its_own_braking_doesnt_pull_the_stop_point_in(monkeypatch):
+  x = _loop_stop(monkeypatch)
+  assert 57.0 < x <= 60.0, x  # near the line (was ~12 m short on the road), never past it
