@@ -53,9 +53,12 @@ POLL_S = 0.5
 
 
 def is_home_sentry(params) -> bool:
-  """Sentry recording at home: the smart camera's road / wide / driver / all views (not the selfie view)."""
+  """Sentry recording at home: the smart camera's road / wide / driver / all views (not the selfie view), or sentry
+  alone. Or in the car with the car off and no USB camera (car_sentry.py, CarSentryActive). Always all three cameras."""
   if not params.get_bool("HomeOnroadActive") or params.get_bool("SmartCameraSwitching"):
     return False
+  if params.get_bool("CarSentryActive") or not (params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam")):
+    return params.get_bool("BlindspotCamSentry")  # sentry alone (no smart camera mode), or in the car: all three
   if not params.get_bool("SmartCameraMode") or params.get_bool("SelfieCam"):
     return False
   if params.get("SmartCameraView", return_default=True) == 2:
