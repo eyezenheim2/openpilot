@@ -357,7 +357,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UsbAudioOutput", {PERSISTENT | BACKUP, BOOL, "0"}},  // play all sounds on a USB speaker when one is plugged in
     {"UsbAudioAlarmBackup", {PERSISTENT | BACKUP, BOOL, "1"}},  // urgent alarms also on the built-in speaker while on USB
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "0"}},  // 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
-    {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "0"}},  // off by default on the 1.0 test branch: a fresh install drives as plain 1.0
     {"GasHoldSetSpeed", {PERSISTENT | BACKUP, BOOL, "0"}},  // hold the gas 3 s at 30 mph+ and let go: the set speed goes up to that speed (never down, never over 80) and the model's mild holding back is lifted until the brake, a button or a real slowdown (selfdrive/car/speed_lock.py)
     {"GasHoldTime", {PERSISTENT | BACKUP, INT, "1"}},  // how long the gas has to stay down for a speed lock: 0-3 = 2, 3, 4, 5 s
     {"GasHoldRound5", {PERSISTENT | BACKUP, BOOL, "0"}},  // a speed lock rounds the speed to 5 mph (km/h)

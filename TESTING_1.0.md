@@ -34,6 +34,8 @@ Turn these off to drive on plain 1.0:
 | california stop | already off |
 | SPLC (StarPilot Lane Centering) | already off |
 
+On a fresh install all of these start off, so someone installing this branch drives on plain 1.0 until they turn one on. Still on from sunnypilot itself: MADS (steering that stays on with cruise off) and its steering-lag learning.
+
 With **speed lock** and **stop-line assist** both off, your closing guard turns itself off and comma's own gas boost is used, the same as 1.0.
 
 Also choose **Scarab** under Models, so you're driving on comma's 1.0 model. Chronos is selected now.
