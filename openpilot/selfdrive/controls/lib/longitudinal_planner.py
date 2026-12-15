@@ -22,15 +22,23 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 
+A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]  # mvl's cruise speed-up cap without Experimental Mode (mvl mode only)
+A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
-def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt):
+def get_max_accel(v_ego):
+  return float(np.interp(v_ego, A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS))
+
+
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, capped=False):
+  # capped (mvl mode, no Experimental Mode): the cruise target is the only upper bound on acceleration, keep it comfortable
+  max_accel = get_max_accel(v_ego) if capped else ACCEL_MAX
   target_accel = smooth_value(v_cruise - v_ego, a_cruise_prev, tau=1.0, dt=dt)
-  target_accel = np.clip(target_accel, A_CRUISE_MIN, ACCEL_MAX)
+  target_accel = np.clip(target_accel, A_CRUISE_MIN, max_accel)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
@@ -137,7 +145,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
+    self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt,
+                                     capped=self.mvl_mode and not sm['selfdriveState'].experimentalMode)
     if v_hold is not None:  # in hold all speeding up stays gentle and rises gradually (a_cruise is one of the min()
       # candidates below, so this caps the model too): speed_lock.HOLD_A_MAX, FOLLOW_A_MAX behind a close car, HOLD_JERK
       self.a_cruise = min(self.a_cruise, self.speed_lock.a_max(prev_output_a_target))
@@ -161,7 +170,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     # the closing guard (closing_guard.py): brakes for a car ahead whose speed was misjudged, from how fast the gap really
     # shrinks; it only ever adds braking
-    if reset_state or not self.CP.openpilotLongitudinalControl:
+    if reset_state or not self.CP.openpilotLongitudinalControl or self.mvl_mode:  # mvl mode: mvl has no closing guard
       self.closing_guard.reset()
     else:
       lead = sm['radarState'].leadOne
