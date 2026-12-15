@@ -173,7 +173,7 @@ def test_the_model_slows_for_a_car_the_moment_its_seen():
   for mph in range(70, 49, -1):  # it slows to the car's 50 mph: not a "real slowdown", the hold stays on
     assert p.update(mph * MPH, False, True, 60.0) == 70 * MPH
   # the car moves over: still the model's own for LEAD_KEEP_S (no flicker), then lifted again
-  for _ in range(int(gh.LEAD_KEEP_S / p.dt)):
+  for _ in range(int(gh.LEAD_KEEP_S / p.dt) - 1):
     p.update(50 * MPH, False, False, 0.0)
     assert p.lift(-0.2, 0.3, 50 * MPH, 70 * MPH) == -0.2
   p.update(50 * MPH, False, False, 0.0)
@@ -635,3 +635,52 @@ def test_the_pickup_table_is_like_the_driver():
     v += a * 0.05
     t += 0.05
   assert 4.0 <= t <= 6.0, t
+
+
+def test_on_the_freeway_the_models_cruising_under_the_lock_is_lifted():
+  """Dec 14 2026 night, lock 65: Chronos cruised at 53-56 mph planning ~54-55 (10 under 65). That counted as a "real
+  slowdown" (PLAN_SLACK under the held speed), so it was never lifted and the driver had to set the lock again. A real
+  slowdown is now one under the speed now."""
+  p = _ph(65)
+  v = 56 * MPH
+  assert p.update(v, False, False, 0.0, plan_min_v=54 * MPH) == 65 * MPH
+  assert p.lift(0.0, 0.4, 54 * MPH, 65 * MPH) == pytest.approx(0.4)  # picks back up toward 65
+  assert p.lift(0.0, 0.4, 45 * MPH, 65 * MPH) == 0.0  # the model planning ~10 under the speed now: a real slowdown
+
+
+def _gap_run(p, v, d0, rate, seconds):
+  d = d0
+  for _ in range(int(seconds / p.dt)):
+    p.update(v, False, True, d)
+    d += rate * p.dt
+  return d
+
+
+def test_a_car_well_ahead_pulling_away_doesnt_hold_you_back():
+  """Dec 14 2026 night, lock 60: a car 90-112 m ahead at 56-58 mph, Chronos held 55 behind it the whole time."""
+  p = _ph(60)
+  v = 55 * MPH
+  _gap_run(p, v, 95.0, 0.9, 1.0)
+  assert p.lead_seen and not p.pulling_away  # not long enough yet
+  assert p.lift(0.0, 0.4, v, 60 * MPH) == 0.0
+  _gap_run(p, v, 96.0, 0.9, 3.5)
+  assert p.pulling_away and p.lift(0.0, 0.4, v, 60 * MPH) == pytest.approx(0.4)
+
+
+def test_a_car_well_ahead_that_isnt_pulling_away_still_counts():
+  """The misjudged slower car (9:29:26): the gap shrinks, so the model's slowing for it goes through. A car keeping
+  pace, or a close one pulling away, counts too."""
+  for d0, rate in ((117.0, -9.0), (100.0, 0.0), (35.0, 2.0)):
+    p = _ph(70)
+    _gap_run(p, 60 * MPH, d0, rate, 4.0)
+    assert not p.pulling_away, (d0, rate)
+    assert p.lift(-0.3, 0.4, 60 * MPH, 70 * MPH) == -0.3, (d0, rate)
+
+
+def test_a_new_car_ahead_starts_the_gap_over():
+  p = _ph(60)
+  v = 55 * MPH
+  _gap_run(p, v, 95.0, 1.0, 4.0)
+  assert p.pulling_away
+  p.update(v, False, True, 60.0)  # a different car, 40 m closer
+  assert not p.pulling_away
