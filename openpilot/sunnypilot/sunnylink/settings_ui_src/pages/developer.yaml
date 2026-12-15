@@ -223,16 +223,14 @@ sections:
   - key: BlindspotCamSentry
     widget: toggle
     title: Sentry Mode
-    description: Keep recording while parked and after you turn the car off. Stops when the car battery stays below
+    description: Keep recording while parked and after you turn the car off. With a blind-spot camera plugged in,
+      it records that camera (whether or not Record is on). With none, the comma's own three cameras record after the
+      car turns off, a low-res file a minute in the sentry folder. Stops when the car battery stays below
       12.2 V for a minute (about half charged, to protect the car's 12 V battery) or after 12 hours. Needs the comma and the camera's hub to stay powered with the
       car off (many cars cut power to the comma and the 12 V sockets). The home screen shows a blinking red Sentry
-      camera while it records. With the car off, it saves an hour per file. Sentry also records the cabin's sound from the
+      camera while the blind-spot camera records. With the car off, it saves an hour per file. Sentry also records the cabin's sound from the
       external USB-C mic, always (even with Dashcam Mic off). WARNING for California and some other states, recording a
       conversation needs everyone's consent. Tell passengers, or turn sentry off. (Not legal advice.)
-    enablement:
-    - type: param
-      key: BlindspotCamRecord
-      equals: true
   - key: BlindspotCamFollow
     widget: multiple_button
     title: Camera Follows

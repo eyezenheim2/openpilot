@@ -116,7 +116,8 @@ inline bool camera_recorded(int cam) {
   }
   const std::string v = params.get("SmartCameraView");
   const int view = v.empty() ? 0 : std::atoi(v.c_str());
-  if (view != 2 && params.getBool("BlindspotCamSentry")) {
+  const bool sentry_alone = params.getBool("CarSentryActive") || !params.getBool("SmartCameraMode");  // car_sentry.py
+  if ((view != 2 || sentry_alone) && params.getBool("BlindspotCamSentry")) {
     return false;  // home sentry: no HEVC (nor qcamera); sentry_rec.py records all three cameras low-res as AVI
   }
   return view == 3 || view == cam;
