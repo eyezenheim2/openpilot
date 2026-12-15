@@ -2,8 +2,11 @@
 """Stop recorder: every clean stop openpilot makes is saved on the comma, to compare how each driving model stops (the
 coast, the braking at each speed and distance, the ending) and tune stop-line assist.
 
-A stop counts when openpilot braked it all the way in Experimental Mode: from above MIN_FROM_V to a standstill, no gas
-or brake pedal, no lead car before the stop, engaged throughout. Each is saved with the model that drove, whether it
+A stop counts when openpilot was braking for it in Experimental Mode: from above MIN_FROM_V to a standstill, no lead
+car before the stop. Clean stops (no pedal, engaged throughout) and, since Dec 15 2026, the stops where the driver
+stepped in: 'driver' says how ('brake', 'gas' or 'brake+gas'; None for a clean stop) and 'driver_t' when (s before the
+stop). Those are what a model's profile gets tuned from (model_profiles.py), and they fill its learning bar
+(learning.py). Each is saved with the model that drove, whether it
 was a stop sign (the car's sign camera) or a light / line (the model planned the stop), and, every SAMPLE_HZ, from
 where the model first planned to slow (the coast) to the stop: speed, distance left to where it stopped, the car's
 braking, what the model asked for, what was sent (with the assist) and the model's own stop point.
@@ -46,6 +49,8 @@ class Sample:
   clean: bool  # openpilot driving in Experimental Mode, no pedals
   lead_d: float | None  # a lead car this far ahead, if any
   sign: bool  # the car's sign camera sees a stop sign
+  brake: bool = False  # the driver's brake pedal
+  gas: bool = False  # the driver's gas pedal
 
 
 class StopRecorder:
@@ -79,8 +84,14 @@ class StopRecorder:
         b[k - 1].min_v < COAST_RATIO * b[k - 1].v:
       k -= 1
     seg = b[k:i + 1]
-    if not all(x.clean for x in seg):
+    # openpilot drove it until the driver stepped in (if they did): clean up to the first pedal, then anything
+    first = next((n for n, x in enumerate(seg) if not x.clean), None)
+    if first is not None and not (seg[first].brake or seg[first].gas):
+      return None  # openpilot was off (or not in Experimental Mode) with no pedal: not its stop
+    if first is not None and first <= 0:
       return None
+    pedals = seg[first:] if first is not None else []
+    how = '+'.join(p for p, on in (('brake', any(x.brake for x in pedals)), ('gas', any(x.gas for x in pedals))) if on)
     left = [0.0] * len(seg)  # metres to where it stopped
     for n in range(len(seg) - 2, -1, -1):
       left[n] = left[n + 1] + seg[n + 1].v * (seg[n + 1].t - seg[n].t)
@@ -90,6 +101,7 @@ class StopRecorder:
     rows = [[round(x.t - seg[-1].t, 2), round(x.v, 2), round(d, 2), round(x.a, 3), _r(x.model_a), _r(x.sent_a),
              _r(x.stop_x, 1)] for x, d in zip(seg, left, strict=True)]
     return {'time': round(time.time()), 'model': self.model_name(), 'kind': kind,  # noqa: TID251
+            'driver': how or None, 'driver_t': round(seg[first].t - seg[-1].t, 2) if first is not None else None,
             'from_mph': round(b[j].v * MPH, 1), 'dist_m': round(left[j - k], 1), 'brake_s': round(seg[-1].t - b[j].t, 1),
             'coast_s': round(b[j].t - seg[0].t, 1), 'peak_a': round(min(x.a for x in seg), 2),
             'cols': ['t', 'v', 'to_stop', 'a', 'model_a', 'sent_a', 'model_stop_x'], 'rows': rows}
@@ -142,11 +154,11 @@ def report(stops: list[dict], n: int | None = None) -> str:
       add = (sa - ma) if ma is not None and sa is not None else None
       out.append(f"  {v * MPH:5.1f} {d:8.1f} {a:7.2f} {_f(ma):>7} {_f(sa):>7} {_f(add):>7} {_f(x, 1):>10}")
     return '\n'.join(out)
-  out = ["  #  model                                  kind   from mph  dist m  coast s  peak  model/assist"]
+  out = ["  #  model                                  kind   from mph  dist m  coast s  peak  model/assist  driver"]
   for k, s in enumerate(stops, 1):
     m, a = share(s)
     out.append(f"{k:3d}  {s['model'][:37]:37}  {s['kind']:5}  {s['from_mph']:8.1f}  {s['dist_m']:6.1f}  {s['coast_s']:7.1f}  "
-               f"{s['peak_a']:5.2f}  {m:.0%}/{a:.0%}")
+               f"{s['peak_a']:5.2f}  {m:.0%}/{a:.0%}  {s.get('driver') or ''}")
   return '\n'.join(out)
 
 
@@ -195,7 +207,8 @@ def main() -> None:
       s = Sample(t=now, v=cs.vEgo, a=cs.aEgo, model_a=float(md.action.desiredAcceleration),
                  sent_a=float(sm['longitudinalPlan'].aTarget), stop_x=stop_x, min_v=min_v, min_x=min_x,
                  clean=bool(sd.enabled and sd.experimentalMode and not cs.gasPressed and not cs.brakePressed),
-                 lead_d=float(lead.dRel) if lead.present else None, sign=now - sign_t < 3.0)
+                 lead_d=float(lead.dRel) if lead.present else None, sign=now - sign_t < 3.0,
+                 brake=bool(cs.brakePressed), gas=bool(cs.gasPressed))
       stop = rec.add(s)
       if stop is not None:
         cloudlog.event("stop_recorder: saved a stop", model=stop['model'], kind=stop['kind'], from_mph=stop['from_mph'])
