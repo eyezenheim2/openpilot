@@ -71,9 +71,19 @@ def classify_save(status: dict | None, now: float) -> tuple[str, str]:
   return SAVE_HIDDEN, ""
 
 
+def no_camera(status: dict) -> bool:
+  """No camera plugged in (and none this run): the recorder just waits for one, nothing to warn about. With a camera
+  that drops out mid-drive the warning stays: it got frames, or it's still listed."""
+  if status.get('state') == 'done':
+    return False
+  if 'plugged' in status:  # blindspotd says how many are plugged in
+    return not status['plugged'] and not status.get('frames')
+  return not status.get('frames') and not status.get('cams') and not status.get('reconnects')  # an older recorder
+
+
 def classify(status: dict | None, now: float) -> tuple[str, str]:
   """(state, message) for the icon from the grabber's status (None = no file)."""
-  if not status:
+  if not status or no_camera(status):
     return OFF, ""
   age = now - float(status.get('time', 0))
   state = status.get('state')

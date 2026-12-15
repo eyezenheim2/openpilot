@@ -629,7 +629,7 @@ def main():
         streaming = any(sl.cam is not None for sl in slots.values())
         write_status('parked' if paused else 'recording' if streaming else 'reconnecting', frames, age, reconnects,
                      storage='card' if on_card else 'internal', sentry=sentry and not car_on,
-                     cams=cam_ages(), drops=drops_before + reconnects, full=full)
+                     cams=cam_ages(), drops=drops_before + reconnects, full=full, plugged=len(slots))
         next_status = now + STATUS_EVERY
 
       if usb_error.is_set():
