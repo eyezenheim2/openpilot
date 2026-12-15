@@ -232,6 +232,10 @@ class DeveloperLayoutMici(NavScroller):
                                                   description="Swap rough spots felt on 3+ drives with other commas " +
                                                               "through the shared pothole-map Google Drive folder. " +
                                                               "Never within half a mile of where you park. Needs rclone.")
+    self._side_pics_toggle = BigParamControl("side camera pictures", "SideCamRecord",
+                                             description="2 pictures a second from the right side camera while driving, " +
+                                                         "for training YOLO. Kept on the comma (about 4 GB); " +
+                                                         "Get Side Camera Pictures on the computer copies them.")
     self._cam_follow_toggle = BigMultiParamToggle("camera follows", "BlindspotCamFollow", list(CAM_FOLLOW_LABELS),
                                                   description="The OBSBOT turns on its own.\n" +
                                                               "blinker: 60 degrees toward the side you signal.\n" +
@@ -337,6 +341,7 @@ class DeveloperLayoutMici(NavScroller):
       self._small_toggle,
       self._redo_btn,
       self._mic_toggle,
+      self._side_pics_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -374,6 +379,7 @@ class DeveloperLayoutMici(NavScroller):
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotSmall", self._small_toggle),
       ("BlindspotMic", self._mic_toggle),
+      ("SideCamRecord", self._side_pics_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)

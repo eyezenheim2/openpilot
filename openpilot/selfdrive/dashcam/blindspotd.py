@@ -30,7 +30,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.dashcam import storage
 from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 from openpilot.selfdrive.dashcam import cameras
-from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, stopsignd, usb_share
+from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, side_rec, stopsignd, usb_share
 from openpilot.selfdrive.dashcam.car_sentry import ACTIVE_PARAM as CAR_SENTRY_PARAM
 from openpilot.selfdrive.dashcam.car_sentry import SENTRY_LOW_S, SENTRY_MAX_S, SENTRY_MIN_VOLTAGE, VoltageFilter, update_low_since
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
@@ -429,6 +429,9 @@ def main():
   next_status = next_rec = next_preview = next_params = 0.0
   sharing, next_share_check = False, 0.0  # home sentry wants the frames for comma connect (usb_share.py)
   stop_signs, next_sign_frame = False, 0.0  # YoloStopSign: the front camera's newest frame for stopsignd.py
+  side_pics = params.get_bool(side_rec.PARAM)  # SideCamRecord: the right camera's pictures for YOLO (side_rec.py)
+  side_recorder = side_rec.SideRecorder()
+  side_driving = False  # out of Park with the car on: pictures only then, never from a parked or sentry car
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
@@ -464,6 +467,7 @@ def main():
         sentry = params.get_bool("BlindspotCamSentry")
         car_sentry = params.get_bool(CAR_SENTRY_PARAM)
         stop_signs = params.get_bool(stopsignd.PARAM)
+        side_pics = params.get_bool(side_rec.PARAM)
         mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
@@ -522,6 +526,7 @@ def main():
       # sentry mode keeps recording in park: nothing to save until it stops
       in_park = sm.seen['carState'] and sm['carState'].gearShifter == car.CarState.GearShifter.park and not sentry
       park_since = (park_since or now) if in_park else None
+      side_driving = car_on and sm.seen['carState'] and sm['carState'].gearShifter != car.CarState.GearShifter.park
       if sm.seen['carState'] and sm['carState'].vEgo > MOVED_SPEED:
         moved = True
       if sentry and not car_on:
@@ -686,6 +691,11 @@ def main():
               os.replace(tmp, stopsignd.FRAME_PATH)
             except OSError:
               pass
+          if side_pics and side_driving and sl.role == side_rec.pick_role(list(slots)):
+            try:
+              side_recorder.offer(ensure_dht(sl.frame), now)
+            except OSError as e:
+              cloudlog.warning(f"blindspotd: side camera picture not saved ({e})")
           if sharing and now >= sl.next_share:
             sl.next_share = now + 1.0 / usb_share.SHARE_FPS
             try:
