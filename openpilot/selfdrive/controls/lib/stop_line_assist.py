@@ -41,18 +41,30 @@ STOP_V = 0.3  # m/s: model speed treated as a planned full stop
 # 1.8-2.5 m/s2 on top of Chronos's own braking. Chronos with the assist before the speed lock (stop recorder, Dec 10-12,
 # 17 light stops, when the assist followed a reference stop) ended ~0.8 m short of its point, the assist adding ~0.6.
 LIGHT_GAP = 1.0  # m
+# Dec 15 2026 ("a little less braking still"): when the closest stop point comes nearer at the end of the approach, the
+# light's ease no longer firms up past the comfortable stop: it uses up to LIGHT_GAP - LIGHT_GAP_MIN of the gap instead
+LIGHT_GAP_MIN = 0.4  # m: never closer than this to the model's stop point
 MIN_TARGET_DIST = 0.3  # m
 MIN_SPEED = 1.0  # m/s: below this the normal stopping logic finishes a full-stop plan
 ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required decel is at least this firm
 # Lights: the model's stop point often keeps moving ahead as we approach (drive log: still 8 m out at 9 mph, 4 m at
 # 7 mph), so chasing a point well short of it braked up to -2.2 m/s2 near the line: the assist is capped gentle instead.
-LIGHT_COMFORT_DECEL = 1.6  # m/s2: the most the assist brakes for a light (tapering at the end, TAIL_V)
+LIGHT_COMFORT_DECEL = 1.3  # m/s2 (was 1.6 until Dec 15 2026): the most the assist brakes for a light (tapering at the end, TAIL_V)
 # Dec 14 2026 (night drive, "make it 80 percent closer"): Chronos braked 2.3-3.1 m/s2 for lights where its own stop point
 # needed 1.5-1.9, and stopped 5-6 m short of that point. Now its braking past what reaches LIGHT_GAP short of the point is
 # eased: ~1 m short instead of 5-6 (80% closer). The point is the closest the model has planned on this approach (by
 # odometry), so a stop point that creeps ahead as we near it is never followed further.
 LIGHT_LIFT_MAX = 1.5  # m/s2: the most the model's braking for a light is eased
 LIGHT_LATCH_KEEP_S = 1.0  # s: the planned stop point is kept through gaps this long in the model's full-stop plan
+# Dec 15 2026 drive (40 mph red light, 02:54): Chronos planned the stop at the line (~181 m on, within a few metres for
+# 6 s) but the car stopped 12 m short and the driver crept up to it. Taking the closest point ever planned, the assist
+# caught one-off dips (177.7 for half a second) and then a loop: it braked 1.0-1.4 m/s2 where Chronos asked 0.6-0.7, the
+# slower car made Chronos's point slide in to just ahead of it, and the assist took that too. Now the point is the
+# median of the last LIGHT_POINT_WINDOW_S, and while the assist is the one braking (LIGHT_FREEZE_EXTRA more than the
+# model) the point isn't moved closer. The model's own braking always stays (the output is never above it), and the
+# ease of the model's braking still goes by the closer of the two.
+LIGHT_POINT_WINDOW_S = 2.0  # s
+LIGHT_FREEZE_EXTRA = 0.15  # m/s2
 
 # rolling stops (stop signs): the model slows below ROLL_V close ahead and drives on
 ROLL_V = 2.6  # m/s: planned minimum speed that counts as a rolling stop
@@ -89,8 +101,13 @@ SIGN_STOP_MARGIN = 0.45  # m
 # pace and letting go all at once (drive logs: -1.8..-2.3 m/s2 held to ~1 m/s, then a dip-and-rebound at the stop).
 # Below TAIL_V the decel tapers linearly from TAIL_A[1] to TAIL_A[0] at standstill; the approach above TAIL_V
 # brakes slightly earlier to leave room for that tail, so the car still stops at the same point.
-TAIL_V = 3.0  # m/s (~7 mph)
-TAIL_A = (0.7, 1.6)  # m/s2 of braking at standstill, at TAIL_V (enough at the end to settle, not creep)
+TAIL_V = 2.5  # m/s (~5.5 mph; was 3.0 until Dec 15 2026)
+# Dec 15 2026 drive: (0.7, 1.6) braked ~0.7 m/s2 down to ~7 mph and then ~1.5 in the last few metres, at lights and
+# stop signs alike: the driver felt the end as too much braking, and at a stop sign (7 mph, 5 m to go, still at 0.7)
+# braked themselves. A softer, shorter tail (from ~5.5 mph): the approach above TAIL_V brakes a little earlier and more evenly,
+# the same stop point. Simulated stops (8-60 m, 10-25 mph): the firmest braking the same or less than before, 1.3 instead of
+# 1.6-1.7 on the longer ones; the last bookmark's stop sign 1.3 instead of 1.7.
+TAIL_A = (0.8, 1.3)  # m/s2 of braking at standstill, at TAIL_V (enough at the end to settle, not creep)
 _TAIL_K = (TAIL_A[1] - TAIL_A[0]) / TAIL_V
 
 
@@ -150,6 +167,8 @@ class StopLineAssist:
     self.yolo_seen_t = -1e9
     self.light_stop_at: float | None = None  # odometer position of the closest stop point the model planned for a light
     self.light_seen_t = -1e9
+    self.light_points: list[tuple[float, float]] = []  # (time, odometer position) of the model's recent stop points
+    self.extra = 0.0  # last cycle: how much more the assist braked than the model (m/s2)
     self.follow_a: float | None = None  # this cycle: the braking that stops LIGHT_GAP short of that point (lights)
 
   # ------------------------------------------------------------ triggers
@@ -178,22 +197,33 @@ class StopLineAssist:
     if self._lead_before(sm, stop_x):
       self.light_stop_at = None
       return None
-    # the closest stop point planned on this approach (odometry): one creeping ahead as we near it isn't followed further
+    # the stop point (odometry): the median of the last LIGHT_POINT_WINDOW_S, the closest of those on this approach (one
+    # creeping ahead as we near it isn't followed further), not moved closer while the assist is the one braking
     at = self.odo + stop_x
     if self.light_stop_at is None or self.t - self.light_seen_t > LIGHT_LATCH_KEEP_S:
-      self.light_stop_at = at
-    self.light_stop_at = min(self.light_stop_at, at)
+      self.light_stop_at, self.light_points = None, []
+    self.light_points = [p for p in self.light_points if self.t - p[0] < LIGHT_POINT_WINDOW_S] + [(self.t, at)]
+    point = float(np.median([p[1] for p in self.light_points]))
+    near = point if self.light_stop_at is None else min(self.light_stop_at, point)
+    if self.light_stop_at is None or self.extra <= LIGHT_FREEZE_EXTRA:
+      self.light_stop_at = near
     self.light_seen_t = self.t
+    near_x = near - self.odo
     stop_x = self.light_stop_at - self.odo
     target = max(MIN_TARGET_DIST, stop_x - LIGHT_GAP)
     if -v_ego * v_ego / (2.0 * target) > ENGAGE_DECEL:
       return None
-    self.follow_a = _sign_decel(v_ego, target)
-    # never firmer than a comfortable stop, easing off in the last ~7 mph like the stop-sign tail. At walking pace the
+    follow = _sign_decel(v_ego, target)
+    # never firmer than a comfortable stop, easing off in the last ~5.5 mph like the stop-sign tail. At walking pace the
     # model's stop point jumps around (log 0000021b/6: "1.5 m ahead" at 3 mph while the model itself braked 0.9 m/s2 and
     # stopped fine): chasing it gave a jab at the end. The output is min(model, assist): never a later stop than the model's.
     comfort = min(LIGHT_COMFORT_DECEL, _tail_a(v_ego))
-    return max(_sign_decel(v_ego, target), -comfort)
+    # the ease: firmer than comfortable only if even stopping LIGHT_GAP_MIN short of the point needs it
+    cushion = _sign_decel(v_ego, max(MIN_TARGET_DIST, stop_x - LIGHT_GAP_MIN))
+    self.follow_a = max(follow, min(cushion, -comfort))
+    if near_x < stop_x:  # the point is held while the assist brakes: the ease of the model's braking goes by the closer one
+      self.follow_a = min(self.follow_a, _sign_decel(v_ego, max(MIN_TARGET_DIST, near_x - LIGHT_GAP)))
+    return max(follow, -comfort)
 
   def _rolling_stop_dist(self, sm, v_ego: float, v, x) -> float | None:
     """Distance to stop at if the model is planning a rolling stop (stop sign), else None."""
@@ -320,4 +350,5 @@ class StopLineAssist:
       # ... except for a light: the model braking harder than its own stop point needs is eased, up to LIGHT_LIFT_MAX,
       # never past stopping LIGHT_GAP short of that point, never to speeding up
       out = min(follow, a_e2e + LIGHT_LIFT_MAX, 0.0)
+    self.extra = a_e2e - out
     return out

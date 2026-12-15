@@ -12,6 +12,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.mici.onroad import bar_pages
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import MARGIN as TEMP_MARGIN, TEXT_SIZE as TEMP_TEXT_SIZE, TempBadge
@@ -100,6 +101,7 @@ class BookmarkIcon(Widget):
     self._triggered_time: float = 0.0
     self._triggered_duration = 1.5
     self._swipe_expired = False
+    self.blocked = lambda: False  # the tap bar is open: its screens get the swipe, not the bookmark (bar_pages.py)
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -140,6 +142,9 @@ class BookmarkIcon(Widget):
 
   def _handle_mouse_event(self, mouse_event: MouseEvent):
     if not ui_state.started:
+      return
+    if self.blocked() and self._state != BookmarkState.DRAGGING:
+      self._is_swiping = self._is_swiping_left = False
       return
 
     if mouse_event.left_pressed:
@@ -220,6 +225,8 @@ class AugmentedRoadView(CameraView):
 
     # Bookmark icon with swipe gesture
     self._bookmark_icon = BookmarkIcon(bookmark_callback)
+    self._bar_page = 0  # which of the tap bar's screens: camera offset, damping, centering (bar_pages.py)
+    self._bookmark_icon.blocked = self._bar_open
 
     self._navigation = NavigationPanel()
     self._model_renderer = ModelRenderer()
@@ -255,9 +262,15 @@ class AugmentedRoadView(CameraView):
     so the drive narrator keeps talking."""
     self._drive_narrator.update_voice_only()
 
+  def _bar_open(self) -> bool:
+    """The camera offset tap bar (or its damping / centering screen) is showing, no other bar over it."""
+    now = rl.get_time()
+    return (ui_state.started and now < self._offset_controls_until and now >= self._steer_ratio_controls_until and
+            now >= self._planted_controls_until and now >= self._volume_controls_until)
+
   def is_swiping_left(self) -> bool:
-    """Check if currently swiping left (for scroller to disable)."""
-    return self._bookmark_icon.is_swiping_left()
+    """Check if currently swiping left (for scroller to disable). While the tap bar is open, its screens get the swipes."""
+    return self._bookmark_icon.is_swiping_left() or self._bar_open()
 
   def _update_state(self):
     super()._update_state()
@@ -298,6 +311,18 @@ class AugmentedRoadView(CameraView):
     dx = mouse_pos.x - start_x
     dy = mouse_pos.y - start_y
     now = rl.get_time()
+
+    # the tap bar open: a left swipe to its next screen, a right swipe back (from camera offset: closes it); before
+    # the bookmark and the volume bar a left swipe opens otherwise (bar_pages.py)
+    if self._bar_open():
+      page = bar_pages.swipe(self._bar_page, dx, dy)
+      if page is not None:
+        if page < 0:
+          self._offset_controls_until = 0.0
+        else:
+          self._bar_page = page
+          self._offset_controls_until = now + 5.0
+        return
 
     if now - pressed_at >= SCREENSHOT_LONG_TOUCH_SECONDS and dx * dx + dy * dy <= 30 ** 2:
       self._request_screenshot()
@@ -358,6 +383,11 @@ class AugmentedRoadView(CameraView):
       self._steer_ratio_controls_until = now + 5.0
       return
 
+    if now < self._offset_controls_until and self._bar_page:  # damping or centering: the left half down, the right half up
+      bar_pages.step_trim(ui_state.params, self._bar_page, mouse_pos.x >= self.rect.x + self.rect.width / 2)
+      self._offset_controls_until = now + 5.0
+      return
+
     if now < self._offset_controls_until:
       midpoint = self.rect.x + self.rect.width / 2
       step = -0.01 if mouse_pos.x < midpoint else 0.01
@@ -386,6 +416,7 @@ class AugmentedRoadView(CameraView):
     self._planted_controls_until = 0.0
     self._volume_controls_until = 0.0
     self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
+    self._bar_page = 0
     self._offset_controls_until = now + 5.0
 
   def _render(self, rect: rl.Rectangle):
@@ -812,6 +843,7 @@ class AugmentedRoadView(CameraView):
       self._steer_ratio_controls_until = 0.0
       self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
       self._model_renderer._camera_offset = self._camera_offset_value
+      self._bar_page = 0
       self._offset_controls_until = now + 5.0
     else:
       self._offset_controls_until = 0.0
@@ -846,6 +878,10 @@ class AugmentedRoadView(CameraView):
       return
 
     ratio_mode = self._steer_ratio_controls_until > now
+    if not ratio_mode and self._bar_page:  # swiped to damping or centering (bar_pages.py)
+      bar_pages.draw_trim(ui_state.params, rect, font, self._bar_page, ui_state.params.get_bool(PLANTED_STEERING_PARAM),
+                          measure_text_cached)
+      return
     if ratio_mode:
       value = f"{self._hud_renderer.steer_ratio_value():.1f}"
       ratio_state = "ON" if self._hud_renderer.steer_ratio_enabled() else "OFF"
@@ -881,6 +917,8 @@ class AugmentedRoadView(CameraView):
                       rl.Vector2(rect.x + (rect.width - status_measured.x) / 2,
                                  top + height * 0.72),
                       status_size, 0, rl.WHITE)
+    if not ratio_mode:
+      bar_pages.draw_dots(rect, 0)
 
   def _draw_planted_steering_control(self, rect: rl.Rectangle, top: float, height: float, font) -> None:
     planted = ui_state.params.get_bool(PLANTED_STEERING_PARAM)

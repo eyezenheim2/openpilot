@@ -333,6 +333,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"LaneCentering", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"PlantedSteering", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"PlantedDamping", {PERSISTENT | BACKUP, INT, "2"}},  // planted steering damping: 0-4 = 50, 75, 100, 150, 200 %
+    {"PlantedCentering", {PERSISTENT | BACKUP, INT, "2"}},  // planted steering centering (integral): 0-4 = 50, 75, 100, 150, 200 %
     {"ConnectOverlay", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma connect plays qcamera.ts with the overlay drawn on (selfdrive/dashcam/connect_overlay.py)
     {"ShowBatteryBadge", {PERSISTENT | BACKUP, BOOL, "0"}},  // car battery icon at the top right of the driving view (battery_badge.py)
     {"DriveNarration", {PERSISTENT | BACKUP, BOOL, "0"}},  // onroad captions: "car ahead slowing / I'm slowing down", cut-ins, merges

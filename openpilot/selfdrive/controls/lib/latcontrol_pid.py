@@ -23,6 +23,12 @@ from openpilot.common.pid import PIDController
 #                         road crown). The wheel rate it uses is filtered: the raw rate signal is
 #                         coarse (whole deg/s), and an unfiltered D turned that into torque flutter
 PLANTED_STEERING_PARAM = "PlantedSteering"
+# the driver's own trims (Developer settings / sunnylink): damping and centering, an index into PLANTED_TRIMS (100% =
+# the tune above). Within 50-200%: far enough to feel, not so far the wheel buzzes (damping) or hunts (centering).
+PLANTED_DAMPING_PARAM = "PlantedDamping"
+PLANTED_CENTERING_PARAM = "PlantedCentering"
+PLANTED_TRIMS = (0.5, 0.75, 1.0, 1.5, 2.0)
+PLANTED_TRIM_DEFAULT = 2
 PLANTED_KP_SCALE = 1.2
 PLANTED_KI_SCALE = 1.5
 PLANTED_KF_SCALE = 0.6  # was 1.3
@@ -450,6 +456,7 @@ class LatControlPID(LatControl):
     self._params = Params()
     self._param_poll_time = 0.0
     self.planted: bool | None = None
+    self.trims = (1.0, 1.0)  # the driver's damping and centering trims (PLANTED_TRIMS)
     self._desired_angle = FirstOrderFilter(0.0, PLANTED_DESIRED_FILTER_RC, dt, initialized=False)
     self._desired_rate = FirstOrderFilter(0.0, PLANTED_RATE_FILTER_RC, dt)
     self._wheel_rate = FirstOrderFilter(0.0, PLANTED_WHEEL_RATE_FILTER_RC, dt, initialized=False)
@@ -472,6 +479,15 @@ class LatControlPID(LatControl):
     self._desired_rate.x = 0.0
     self._last_angle_des = None
 
+  def _trim(self, key: str) -> float:
+    """A driver's trim (PLANTED_TRIMS by its index); 100% if it isn't set or can't be read."""
+    try:
+      i = self._params.get(key)
+      i = PLANTED_TRIM_DEFAULT if i is None else int(i)
+    except Exception:
+      i = PLANTED_TRIM_DEFAULT
+    return PLANTED_TRIMS[min(max(i, 0), len(PLANTED_TRIMS) - 1)]
+
   def _update_planted(self):
     now = time.monotonic()
     if now < self._param_poll_time:
@@ -479,16 +495,19 @@ class LatControlPID(LatControl):
     self._param_poll_time = now + PARAM_POLL_INTERVAL
 
     planted = self._params.get_bool(PLANTED_STEERING_PARAM)
-    if planted == self.planted:
+    trims = (self._trim(PLANTED_DAMPING_PARAM), self._trim(PLANTED_CENTERING_PARAM))
+    if planted == self.planted and trims == self.trims:
       return
-    self.planted = planted
-    self._reset_planted_filters()
+    if planted != self.planted:
+      self._reset_planted_filters()
+    self.planted, self.trims = planted, trims
 
     if planted:
+      damping, centering = trims
       kp = _scale_gain(self._stock_kp, PLANTED_KP_SCALE)
       self.pid._k_p = kp
-      self.pid._k_i = _scale_gain(self._stock_ki, PLANTED_KI_SCALE)
-      self.pid._k_d = _scale_gain(kp, PLANTED_KD_SECONDS)
+      self.pid._k_i = _scale_gain(self._stock_ki, PLANTED_KI_SCALE * centering)
+      self.pid._k_d = _scale_gain(kp, PLANTED_KD_SECONDS * damping)
       self.ff_factor = self._stock_kf * PLANTED_KF_SCALE
     else:
       self.pid._k_p = self._stock_kp
