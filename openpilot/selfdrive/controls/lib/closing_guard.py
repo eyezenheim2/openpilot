@@ -107,3 +107,8 @@ class ClosingGuard:
       if self.cmd >= a_out or self.cmd >= 0.0:
         self.active = False
     return min(a_out, self.cmd) if self.active else a_out
+
+
+# this model's tuning (model_profiles.py): the constants above are Chronos's, a model with no profile uses them
+from openpilot.selfdrive.controls.lib import model_profiles  # noqa: E402
+model_profiles.apply(globals(), "closing_guard")

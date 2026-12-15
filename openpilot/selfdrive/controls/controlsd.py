@@ -13,6 +13,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
+from openpilot.selfdrive.controls.lib import model_profiles
 from openpilot.selfdrive.controls.lib.steer_ratio_ease import SteerRatioEase
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -47,6 +48,11 @@ class Controls(ControlsExt):
     cloudlog.info("controlsd is waiting for CarParams")
     self.CP = messaging.log_from_bytes(self.params.get("CarParams", block=True), car.CarParams)
     cloudlog.info("controlsd got CarParams")
+    try:  # this model's planted steering trims (model_profiles.py), before the controllers read them
+      if (switched := model_profiles.swap_trims(self.params)) is not None:
+        cloudlog.info(f"model profile: trims for {switched}")
+    except Exception:
+      cloudlog.exception("model profile: trims not swapped")
 
     # Initialize sunnypilot controlsd extension and base model state
     ControlsExt.__init__(self, self.CP, self.params)
