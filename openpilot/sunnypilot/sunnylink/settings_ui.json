@@ -2431,6 +2431,19 @@
               ]
             },
             {
+              "key": "SideCamRecord",
+              "widget": "toggle",
+              "title": "Side Camera Pictures",
+              "description": "Saves 2 pictures a second from the right side camera while driving (out of Park), for training a YOLO blind-spot detector. One folder a day on the comma (/data/media/0/sidecam), kept to about 4 GB, oldest deleted first. On the computer, Get Side Camera Pictures copies them into Documents\\Side Camera. Works without Record.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "BlindspotCam",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "BlindspotCamFollow",
               "widget": "multiple_button",
               "title": "Camera Follows",
