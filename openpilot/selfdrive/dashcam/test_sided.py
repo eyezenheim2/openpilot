@@ -139,3 +139,16 @@ def test_a_car_right_beside_counts_at_once():
   unsure = [('car', 0.5, (0, 130, 370, 360))]  # big, but not sure (glare, a tail)
   assert not sided.sure(far, 360) and not sided.sure(unsure, 360) and not sided.sure(None, 360)
   assert not sided.Presence().update(0.0, True, False)  # one ordinary sighting still waits for a second
+
+
+def test_a_car_catching_up_from_behind():
+  # Dec 15 2026, 10:39:55: a white SUV further back in the right lane catching up (0.18 -> 0.51 tall, moving forward)
+  a, w, h = sided.Approach(), 640, 360
+  boxes = [(300, 150, 400, 215), (260, 140, 390, 222), (200, 130, 370, 232), (120, 110, 340, 250)]
+  got = [a.update(i * 0.5, [b], w, h) for i, b in enumerate(boxes)]
+  assert got == [False, False, True, True]  # growing 3 checks in a row
+  # a parked car passed: it shrinks and slides back (right)
+  p = sided.Approach()
+  assert not any(p.update(i * 0.5, [b], w, h) for i, b in enumerate(reversed(boxes)))
+  # far cars count only catching up, not standing beside
+  assert sided.near([('car', 0.9, (300, 150, 400, 215))], h) == []

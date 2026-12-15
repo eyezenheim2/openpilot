@@ -9,6 +9,8 @@ only camera's, when one unnamed camera is plugged in: side_rec.pick_role) at FRA
 A car counts once it's been seen in 2 checks within CONFIRM_S, or at once when it's big and sure (SURE_H, SURE_SCORE:
 right beside), and stays counted until HOLD_S without one. Then:
 - **Right blinker on** at BLINKER_MPH or more with a car there: "Car on your right." right away, once per signal.
+  Also for a car further back in the right lane catching up (Approach: its box growing and moving forward, toward the
+  left of the picture, APPROACH_CHECKS checks in a row). Parked cars do the opposite: they shrink and slide back.
 - **Camping**: the same car staying beside you 5 s at 25 mph or more (passengerd.Camper): the same warning, once per
   car. The same car: its box in about the same place and size as in the last check (Steady). A row of parked cars
   passes a new one every check, and isn't one car staying.
@@ -58,6 +60,12 @@ MAX_BOX_RIGHT = 0.92  # of ZONE's width: a box reaching past this is the car's o
 SAME_MOVE = 0.15  # of the picture: the same car if its box's middle moved at most this since the last check ...
 SAME_SIZE = 0.6  # ... and its height changed by at most this ratio (either way). Parked cars passed at 25 mph move
 # 5 m between checks: a different box each time
+APPROACH_MIN_H = 0.08  # of ZONE's height: a car this small (well back) can already be seen catching up
+APPROACH_GROW = 1.08  # its box at least this much taller each check ...
+APPROACH_FORWARD = 0.25  # ... its middle moved forward (left) at most this much, back (right) at most APPROACH_BACK
+APPROACH_BACK = 0.03
+APPROACH_CHECKS = 3  # growing in this many checks in a row (1 s): catching up. Dec 15 2026 drive: cars in the right
+# lane catching up at 10:36:15, 10:39:55 and 10:40:03 (0.17-0.21 tall, growing to 0.5); no parked car ever did
 SAME_GAP_S = 1.1  # s: longer since the last check (a missed one is 1 s), no box carries over
 MAX_BOX_AREA = 0.95  # nearly the whole picture: the camera's own housing or a smudge, not a car
 OWN_CELL = 0.1  # boxes are compared on a grid this coarse (fractions of the picture)
@@ -107,6 +115,34 @@ def box_key(box, w: int, h: int) -> str:
 def sure(found, h: int) -> bool:
   """One of the cars big and sure enough to count at once (right beside)."""
   return any(s >= SURE_SCORE and (b[3] - b[1]) >= SURE_H * h for _, s, b in found or [])
+
+
+def near(found, h: int):
+  """The cars close enough to count beside you (MIN_BOX_H); smaller ones only count catching up (Approach)."""
+  return [f for f in found or [] if f[2][3] - f[2][1] >= MIN_BOX_H * h]
+
+
+def grew(a, b, w: int, h: int) -> bool:
+  """Box a (now) is box b (the last check) come closer from behind: taller, about the same place, moved forward."""
+  ha, hb = a[3] - a[1], b[3] - b[1]
+  if ha <= 0 or hb <= 0 or not APPROACH_GROW <= ha / hb <= 1 / SAME_SIZE ** 2:
+    return False
+  dx = (a[0] + a[2] - b[0] - b[2]) / 2 / w
+  return -APPROACH_FORWARD <= dx <= APPROACH_BACK and abs((a[1] + a[3] - b[1] - b[3]) / 2 / h) <= APPROACH_FORWARD
+
+
+class Approach:
+  """A car further back in the right lane catching up: a box that grew (grew()) in APPROACH_CHECKS checks in a row."""
+
+  def __init__(self):
+    self.tracks: list = []  # (box, checks in a row it's been growing)
+    self.t = -1e9
+
+  def update(self, now: float, boxes, w: int, h: int) -> bool:
+    last = self.tracks if now - self.t <= SAME_GAP_S else []
+    self.tracks = [(b, max([n for bb, n in last if grew(b, bb, w, h)], default=0) + 1) for b in boxes]
+    self.t = now
+    return any(n >= APPROACH_CHECKS for _, n in self.tracks)
 
 
 class Steady:
@@ -189,8 +225,8 @@ class Detector(passengerd.Detector):
   def detect(self, win: np.ndarray):
     x, r = pedestrians.letterbox(win)
     out = self.sess.run(None, {self.input: x})[0][0]
-    return close_cars(passengerd.find_vehicles(out, r, win.shape[1], win.shape[0], MIN_SCORE, MAX_BOX_AREA, MIN_BOX_H),
-                      win.shape[1])
+    return close_cars(passengerd.find_vehicles(out, r, win.shape[1], win.shape[0], MIN_SCORE, MAX_BOX_AREA,
+                                               APPROACH_MIN_H), win.shape[1])
 
 
 def close_cars(found, w: int):
@@ -200,7 +236,8 @@ def close_cars(found, w: int):
 
 def look(det, lights, own, win: np.ndarray, dt: float, yolo: bool, driving: bool = True):
   """One check of the zone: (seen, kind, score, mode, found). driving: the car's own boxes are learned (OwnCar).
-  found: the cars [(kind, score, box)] (Steady, sure()); None at night (headlights: any light counts as staying)."""
+  seen: a car close beside (near()). found: all the cars [(kind, score, box)], the ones further back too (Approach);
+  None at night (headlights: any light counts as staying)."""
   px = lights.find(win, dt)
   if float(win.mean()) < MIN_BRIGHTNESS:
     seen = px >= passengerd.LIGHT_MIN_PX
@@ -208,9 +245,9 @@ def look(det, lights, own, win: np.ndarray, dt: float, yolo: bool, driving: bool
   if det is None or not yolo:
     return False, '', 0.0, 'day: YOLO off (chestnut on)' if not yolo else 'day: YOLO not loaded', []
   found = own.filter(det.detect(win), win.shape[1], win.shape[0], dt if driving else 0.0)
-  if found:
-    return True, found[0][0], round(found[0][1], 2), 'day: checking the right side', found
-  return False, '', 0.0, 'day: checking the right side', []
+  if close := near(found, win.shape[0]):
+    return True, close[0][0], round(close[0][1], 2), 'day: checking the right side', found
+  return False, '', 0.0, 'day: checking the right side', found
 
 
 def write_status(status: dict, path: Path = STATUS_PATH) -> None:
@@ -233,7 +270,7 @@ def main() -> None:
     os.nice(10)
   except Exception:
     pass
-  presence, blinker, camper, steady = Presence(), BlinkerWarn(), passengerd.Camper(), Steady()
+  presence, blinker, camper, steady, approach = Presence(), BlinkerWarn(), passengerd.Camper(), Steady(), Approach()
   lights = passengerd.Lights()
   own, next_save = OwnCar(OWN_PATH), time.monotonic() + OWN_SAVE_S
   det, next_try, next_params, small = None, 0.0, 0.0, False
@@ -254,7 +291,7 @@ def main() -> None:
         next_try = t0 + 30.0
     cs = sm['carState']
     jpeg, last_mtime, live = read_frame(FRAME_PATH, last_mtime, time.time(), FRAME_MAX_AGE)  # noqa: TID251
-    seen, staying, close = False, False, False
+    seen, staying, close, coming = False, False, False, False
     if not live:
       mode = 'waiting for the right camera'
     elif jpeg is not None:
@@ -263,15 +300,17 @@ def main() -> None:
         dt = 0.0 if last_check is None else min(2.0, t0 - last_check)
         last_check = t0
         seen, kind, score, mode, found = look(det, lights, own, win, dt, small, cs.vEgo * MS_TO_MPH >= OWN_MPH)
-        staying = seen if found is None else steady.update(t0, [b for _, _, b in found], win.shape[1], win.shape[0])
-        close = sure(found, win.shape[0])
+        wh = win.shape[1], win.shape[0]
+        staying = seen if found is None else steady.update(t0, [b for _, _, b in near(found, wh[1])], *wh)
+        coming = found is not None and approach.update(t0, [b for _, _, b in found], *wh)
+        close = sure(found, wh[1])
         if seen:
           last_seen = {'time': time.time(), 'kind': kind, 'score': score}  # noqa: TID251  (wall clock, for reading)
       except Exception as e:
         cloudlog.error(f"sided: check failed: {e}")
     present = presence.update(t0, seen, close)
     why = None
-    if blinker.update(t0, present, bool(cs.rightBlinker), cs.vEgo):
+    if blinker.update(t0, present or coming, bool(cs.rightBlinker), cs.vEgo):
       why = 'blinker'
     elif camper.update(t0, staying, cs.vEgo):
       why = 'camping'

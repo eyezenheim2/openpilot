@@ -18,6 +18,7 @@ The blind-spot camera itself must be on too. It is.
 ## When it says "Car on your right."
 
 - **Right blinker on, at 10 mph or faster, with a car close beside or behind you:** it warns right away, once per signal.
+- **Right blinker on, with a car further back in the right lane catching up to you:** the same warning. It knows the car is catching up because the car gets bigger and moves forward in the picture. Parked cars do the opposite.
 - **The same car stays beside you for 5 seconds, at 25 mph or faster:** it warns once for that car. A row of parked cars doesn't count.
 - **Parked, in parking lots and at slow turns:** it stays quiet.
 - **A car counts once YOLO sees it twice within 1.5 seconds,** or at once when it's big and clear (right beside you). The car stays counted for 1 second after it's last seen.
