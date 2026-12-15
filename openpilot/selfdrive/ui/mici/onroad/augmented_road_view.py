@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad import bar_pages
 from openpilot.selfdrive.ui.mici.onroad.brake_bar import BrakeBar
+from openpilot.selfdrive.ui.mici.onroad.learning_bar import LearningBar
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import MARGIN as TEMP_MARGIN, TEXT_SIZE as TEMP_TEXT_SIZE, TempBadge
@@ -227,6 +228,7 @@ class AugmentedRoadView(CameraView):
     # Bookmark icon with swipe gesture
     self._bookmark_icon = BookmarkIcon(bookmark_callback)
     self._brake_bar = BrakeBar()  # along the bottom edge: how hard the car is braking (brake_bar.py)
+    self._learning_bar = LearningBar()  # just above it: the model's stops collected for a review (learning_bar.py)
     self._bar_page = 0  # which of the tap bar's screens: camera offset, damping, centering (bar_pages.py)
     self._bookmark_icon.blocked = self._bar_open
 
@@ -556,6 +558,7 @@ class AugmentedRoadView(CameraView):
                                                 SIDE_PANEL_WIDTH - (SIDE_PANEL_WIDTH / 2 - 26), self.rect.height))
 
     if ui_state.started:
+      self._learning_bar.render(self.rect, ui_state.sm)
       self._brake_bar.render(self.rect, ui_state.sm)
     self._bookmark_icon.render(self.rect)
 
