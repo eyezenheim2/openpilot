@@ -88,7 +88,7 @@ class SideRecorder:
 
   def offer(self, jpeg: bytes, now: float, wall: float | None = None) -> Path | None:
     """A new frame from the chosen camera: saved if it's time for the next picture. Returns its path, if saved."""
-    if now < self.next_t:
+    if now < self.next_t or not jpeg:  # empty: the camera going away as the car parks (Dec 15: 3 empty pictures)
       return None
     period = 1.0 / self.fps
     self.next_t = (self.next_t if now - self.next_t < period else now) + period  # steady; after a gap, no burst

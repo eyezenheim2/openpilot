@@ -6,9 +6,12 @@ driver's ask ("side camera detection using YOLO").
 The frames come from blindspotd: while the SideCarWarning switch is on, it drops the right camera's newest JPEG (or the
 only camera's, when one unnamed camera is plugged in: side_rec.pick_role) at FRAME_PATH a few times a second.
 
-A car counts once it's been seen in 2 checks within CONFIRM_S, and stays counted until HOLD_S without one. Then:
+A car counts once it's been seen in 2 checks within CONFIRM_S, or at once when it's big and sure (SURE_H, SURE_SCORE:
+right beside), and stays counted until HOLD_S without one. Then:
 - **Right blinker on** at BLINKER_MPH or more with a car there: "Car on your right." right away, once per signal.
-- **Camping**: one staying beside you 5 s at 25 mph or more (passengerd.Camper): the same warning, once per car.
+- **Camping**: the same car staying beside you 5 s at 25 mph or more (passengerd.Camper): the same warning, once per
+  car. The same car: its box in about the same place and size as in the last check (Steady). A row of parked cars
+  passes a new one every check, and isn't one car staying.
 The warning goes in passengerd's note (passengerd.WARN_PATH), which the drive narrator says and captions.
 
 At night (the picture too dark for YOLO) it counts headlights instead (passengerd.Lights): spots of light that stay
@@ -17,9 +20,14 @@ lit (the car's own body, a reflection) are learned and left out.
 Warns only: never steers, brakes or blocks a lane change. YOLO rests while the chestnut (big model) is on, like
 stopsignd; the headlight check keeps going.
 
-Tuning for the camera's mount (after a drive with "side camera pictures" on, side_rec.py):
-- ZONE: the part of the picture that is the next lane (x0, y0, x1, y1 as fractions); the whole picture for now
-- MIN_BOX_H: how tall a car's box has to be (of ZONE's height) to be close, not two lanes over
+Tuned Dec 15 2026 on the first drive's pictures (1,409, 2 a second; the camera looks out the right rear window,
+the way ahead to the left of the picture, the door pillar on the right). Before, it warned 4 times and none was a car
+in the next lane: parked cars and a parking lot across the street (boxes 0.1-0.2 of the picture tall), and once a car
+three lanes over (0.09). The cars really beside the car were 0.27-0.55 tall (the 58-63 mph pass at 10:43, a car
+keeping pace at 10:37). YOLO also boxed the door itself (a box reaching the picture's right edge, nearly full height).
+- ZONE: the part of the picture that is the next lane (x0, y0, x1, y1 as fractions); the whole picture
+- MIN_BOX_H: how tall a car's box has to be (of ZONE's height) to be close, not across the street or lanes over
+- MAX_BOX_RIGHT: a box reaching further right than this is the door, not a car (the door hides a car past it)
 - the car's own body in view is learned and left out by itself (OwnCar, kept in OWN_PATH between drives)
   `python -m openpilot.selfdrive.dashcam.sided scan /data/media/0/sidecam/<day>` prints what it sees in the pictures
   (or a video), and `scan <folder> --boxes <out>` saves each picture with its boxes drawn.
@@ -43,9 +51,14 @@ CHECK_HZ = 2.0  # a check takes ~0.2 s of one core on the comma: twice a second,
 FRAME_MAX_AGE = 1.0  # s: an older frame means the camera's unplugged or the recorder stopped
 DECODE_SIZE = (640, 360)  # 720p shrunk by JPEG draft mode (YOLO's input is 416 anyway)
 THREADS = 1  # stopsignd and openpilot keep the rest
-ZONE = (0.0, 0.0, 1.0, 1.0)  # PLACEHOLDER until pictures from the real mount: the whole picture
+ZONE = (0.0, 0.0, 1.0, 1.0)  # the whole picture (Dec 15 drive: cars beside the car showed anywhere left of the door)
 MIN_SCORE = 0.45
-MIN_BOX_H = 0.12  # PLACEHOLDER: of ZONE's height; a car in the next lane fills much more, two lanes over less
+MIN_BOX_H = 0.25  # of ZONE's height. Dec 15 drive: cars in the next lane 0.27-0.55; parked across the street 0.1-0.2
+MAX_BOX_RIGHT = 0.92  # of ZONE's width: a box reaching past this is the car's own door (nearly full height)
+SAME_MOVE = 0.15  # of the picture: the same car if its box's middle moved at most this since the last check ...
+SAME_SIZE = 0.6  # ... and its height changed by at most this ratio (either way). Parked cars passed at 25 mph move
+# 5 m between checks: a different box each time
+SAME_GAP_S = 1.1  # s: longer since the last check (a missed one is 1 s), no box carries over
 MAX_BOX_AREA = 0.95  # nearly the whole picture: the camera's own housing or a smudge, not a car
 OWN_CELL = 0.1  # boxes are compared on a grid this coarse (fractions of the picture)
 OWN_TAU = 60.0  # s of driving: how long a box has to sit in one place to be learned as the car's own body
@@ -54,9 +67,12 @@ OWN_MPH = 10.0  # learned only while driving at least this fast (parked, everyth
 OWN_PATH = Path('/data/dashcam/side_own_car.json')  # kept between drives
 OWN_SAVE_S = 60.0
 MIN_BRIGHTNESS = passengerd.MIN_BRIGHTNESS  # darker than this: headlights, not YOLO
-CONFIRM_S = 1.5  # 2 sightings within this: a car (one frame alone can be a mistake)
+CONFIRM_S = 1.5  # 2 sightings within this: a car (one frame alone can be a mistake) ...
+SURE_H, SURE_SCORE = 0.4, 0.75  # ... or one this big and sure: right beside, no waiting. Dec 15 2026, 10:45:26: merging
+# right at 13-16 mph, a Prius passed right beside (0.64 tall, 91%) in the one check before the blinker went off; the
+# checks before and after saw only its tail or the sun's glare on it (39-44%)
 HOLD_S = 1.0  # s a car stays counted after its last sighting (a missed check)
-BLINKER_MPH = 15.0  # slower (parking lots, turns at lights): no blinker warning
+BLINKER_MPH = 10.0  # slower (parking lots, turns at lights): no blinker warning. Was 15: the 10:45 merge was at 13-16
 BLINKER_RESET_S = 2.0  # s the blinker has to be off before the next signal counts as new (it flashes)
 MS_TO_MPH = passengerd.MS_TO_MPH
 
@@ -73,11 +89,11 @@ class Presence:
     self.last_seen = -1e9
     self.present = False
 
-  def update(self, now: float, seen: bool) -> bool:
+  def update(self, now: float, seen: bool, sure: bool = False) -> bool:
     if seen:
       self.sightings = [t for t in self.sightings if now - t <= CONFIRM_S] + [now]
       self.last_seen = now
-      if len(self.sightings) >= 2:
+      if len(self.sightings) >= 2 or sure:
         self.present = True
     elif now - self.last_seen > HOLD_S:
       self.present = False
@@ -86,6 +102,32 @@ class Presence:
 
 def box_key(box, w: int, h: int) -> str:
   return ','.join(str(round(v / s / OWN_CELL)) for v, s in zip(box, (w, h, w, h), strict=True))
+
+
+def sure(found, h: int) -> bool:
+  """One of the cars big and sure enough to count at once (right beside)."""
+  return any(s >= SURE_SCORE and (b[3] - b[1]) >= SURE_H * h for _, s, b in found or [])
+
+
+class Steady:
+  """The same car as in the last check (camping): one of this check's boxes in about the place and size of one of the
+  last check's (SAME_MOVE, SAME_SIZE)."""
+
+  def __init__(self):
+    self.boxes: list = []
+    self.t = -1e9
+
+  def update(self, now: float, boxes, w: int, h: int) -> bool:
+    last, self.boxes = (self.boxes if now - self.t <= SAME_GAP_S else []), list(boxes)
+    self.t = now
+    return any(same_car(a, b, w, h) for a in boxes for b in last)
+
+
+def same_car(a, b, w: int, h: int) -> bool:
+  ha, hb = a[3] - a[1], b[3] - b[1]
+  if ha <= 0 or hb <= 0 or not SAME_SIZE <= ha / hb <= 1 / SAME_SIZE:
+    return False
+  return abs((a[0] + a[2] - b[0] - b[2]) / 2 / w) <= SAME_MOVE and abs((a[1] + a[3] - b[1] - b[3]) / 2 / h) <= SAME_MOVE
 
 
 class OwnCar:
@@ -147,21 +189,28 @@ class Detector(passengerd.Detector):
   def detect(self, win: np.ndarray):
     x, r = pedestrians.letterbox(win)
     out = self.sess.run(None, {self.input: x})[0][0]
-    return passengerd.find_vehicles(out, r, win.shape[1], win.shape[0], MIN_SCORE, MAX_BOX_AREA, MIN_BOX_H)
+    return close_cars(passengerd.find_vehicles(out, r, win.shape[1], win.shape[0], MIN_SCORE, MAX_BOX_AREA, MIN_BOX_H),
+                      win.shape[1])
 
 
-def look(det, lights, own, win: np.ndarray, dt: float, yolo: bool, driving: bool = True) -> tuple[bool, str, float, str]:
-  """One check of the zone: (seen, kind, score, mode). driving: the car's own boxes are learned (OwnCar)."""
+def close_cars(found, w: int):
+  """find_vehicles' boxes minus the car's own door (reaching past MAX_BOX_RIGHT)."""
+  return [f for f in found if f[2][2] <= MAX_BOX_RIGHT * w]
+
+
+def look(det, lights, own, win: np.ndarray, dt: float, yolo: bool, driving: bool = True):
+  """One check of the zone: (seen, kind, score, mode, found). driving: the car's own boxes are learned (OwnCar).
+  found: the cars [(kind, score, box)] (Steady, sure()); None at night (headlights: any light counts as staying)."""
   px = lights.find(win, dt)
   if float(win.mean()) < MIN_BRIGHTNESS:
     seen = px >= passengerd.LIGHT_MIN_PX
-    return seen, 'headlights', float(px), 'night: watching for headlights'
+    return seen, 'headlights', float(px), 'night: watching for headlights', None
   if det is None or not yolo:
-    return False, '', 0.0, 'day: YOLO off (chestnut on)' if not yolo else 'day: YOLO not loaded'
+    return False, '', 0.0, 'day: YOLO off (chestnut on)' if not yolo else 'day: YOLO not loaded', []
   found = own.filter(det.detect(win), win.shape[1], win.shape[0], dt if driving else 0.0)
   if found:
-    return True, found[0][0], round(found[0][1], 2), 'day: checking the right side'
-  return False, '', 0.0, 'day: checking the right side'
+    return True, found[0][0], round(found[0][1], 2), 'day: checking the right side', found
+  return False, '', 0.0, 'day: checking the right side', []
 
 
 def write_status(status: dict, path: Path = STATUS_PATH) -> None:
@@ -184,7 +233,8 @@ def main() -> None:
     os.nice(10)
   except Exception:
     pass
-  presence, blinker, camper, lights = Presence(), BlinkerWarn(), passengerd.Camper(), passengerd.Lights()
+  presence, blinker, camper, steady = Presence(), BlinkerWarn(), passengerd.Camper(), Steady()
+  lights = passengerd.Lights()
   own, next_save = OwnCar(OWN_PATH), time.monotonic() + OWN_SAVE_S
   det, next_try, next_params, small = None, 0.0, 0.0, False
   last_mtime, last_check, mode, warnings, last_seen, last_warn = 0, None, 'starting', 0, None, None
@@ -204,7 +254,7 @@ def main() -> None:
         next_try = t0 + 30.0
     cs = sm['carState']
     jpeg, last_mtime, live = read_frame(FRAME_PATH, last_mtime, time.time(), FRAME_MAX_AGE)  # noqa: TID251
-    seen = False
+    seen, staying, close = False, False, False
     if not live:
       mode = 'waiting for the right camera'
     elif jpeg is not None:
@@ -212,16 +262,18 @@ def main() -> None:
         win = zone_of(decode_jpeg(jpeg, DECODE_SIZE))
         dt = 0.0 if last_check is None else min(2.0, t0 - last_check)
         last_check = t0
-        seen, kind, score, mode = look(det, lights, own, win, dt, small, cs.vEgo * MS_TO_MPH >= OWN_MPH)
+        seen, kind, score, mode, found = look(det, lights, own, win, dt, small, cs.vEgo * MS_TO_MPH >= OWN_MPH)
+        staying = seen if found is None else steady.update(t0, [b for _, _, b in found], win.shape[1], win.shape[0])
+        close = sure(found, win.shape[0])
         if seen:
           last_seen = {'time': time.time(), 'kind': kind, 'score': score}  # noqa: TID251  (wall clock, for reading)
       except Exception as e:
         cloudlog.error(f"sided: check failed: {e}")
-    present = presence.update(t0, seen)
+    present = presence.update(t0, seen, close)
     why = None
     if blinker.update(t0, present, bool(cs.rightBlinker), cs.vEgo):
       why = 'blinker'
-    elif camper.update(t0, seen, cs.vEgo):
+    elif camper.update(t0, staying, cs.vEgo):
       why = 'camping'
     if why:
       warnings += 1
