@@ -28,6 +28,9 @@ TRIM_KEYS = ("PlantedDamping", "PlantedCentering")
 # model internalName -> file -> {constant: value}. Chronos's is the files themselves.
 PROFILES: dict[str, dict[str, dict[str, object]]] = {
   BASE: {},
+  # Scarab (comma's openpilot 1.0 model, the same weights as Crumbly Cheddar), opened Dec 15 2026: Chronos's settings
+  # to start; its own stops and planted trims are kept apart from Chronos's, and it's tuned here after a review
+  "SCB": {},
 }
 
 

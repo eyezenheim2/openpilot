@@ -32,6 +32,12 @@ def test_chronos_and_new_models_change_nothing():
   assert mp.apply(g, "stop_line_assist", "") == {}
 
 
+def test_scarab_has_its_own_profile_starting_from_chronos():
+  assert "SCB" in mp.PROFILES  # Scarab's internalName is its short_name (fetcher.py / local_bundles.py)
+  g = {"LIGHT_GAP": 1.0}
+  assert mp.apply(g, "stop_line_assist", "SCB") == {} and g["LIGHT_GAP"] == 1.0
+
+
 def test_a_profile_changes_only_its_own_constants(monkeypatch):
   monkeypatch.setitem(mp.PROFILES, "SHARP_CHEDDAR", {"stop_line_assist": {"LIGHT_GAP": 1.5}})
   g = {"LIGHT_GAP": 1.0, "TAIL_V": 2.5}
