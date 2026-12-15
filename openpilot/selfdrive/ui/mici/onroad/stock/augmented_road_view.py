@@ -13,10 +13,11 @@ from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import REAR_PREVIEW_
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
 from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
+from openpilot.selfdrive.ui.mici.onroad import net_badge
 from openpilot.selfdrive.ui.mici.onroad.net_badge import NetBadge
 from openpilot.selfdrive.ui.mici.onroad import bar_pages
 from openpilot.selfdrive.ui.mici.onroad.brake_bar import BrakeBar
-from openpilot.selfdrive.ui.mici.onroad.learning_bar import LearningBar
+from openpilot.selfdrive.ui.mici.onroad.learning_bar import LearningRing
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.stock.hud_renderer import HudRenderer
@@ -205,7 +206,7 @@ class AugmentedRoadView(CameraView):
     # Bookmark icon with swipe gesture
     self._bookmark_icon = BookmarkIcon(bookmark_callback)
     self._brake_bar = BrakeBar()  # along the bottom edge: how hard the car is braking (brake_bar.py)
-    self._learning_bar = LearningBar()  # just above it: the model's stops collected for a review (learning_bar.py)
+    self._learning_ring = LearningRing()  # left of the black box: the model's stops collected for a review (learning_bar.py)
 
     self._navigation = NavigationPanel()
     self._blindspot_indicator = BlindspotIndicator()  # side camera view, as on the car view
@@ -421,6 +422,8 @@ class AugmentedRoadView(CameraView):
     self._temp_badge.render(self._content_rect)
     self._net_badge.right = self._temp_badge.left
     self._net_badge.render(self._content_rect)
+    if ui_state.started:
+      self._learning_ring.render(self._net_badge.left - net_badge.GAP, self._content_rect.y + net_badge.MARGIN, ui_state.sm)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
@@ -446,7 +449,6 @@ class AugmentedRoadView(CameraView):
 
     self._draw_offset_controls()
     if ui_state.started:
-      self._learning_bar.render(self.rect, ui_state.sm)
       self._brake_bar.render(self.rect, ui_state.sm)
     self._bookmark_icon.render(self.rect)
 

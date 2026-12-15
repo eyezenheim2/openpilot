@@ -84,6 +84,7 @@ class NetBadge(Widget):
     self._next_check = 0.0
     self.uploading = False
     self.blackbox: str | None = None
+    self.left = 0.0  # where the row ends on the left, after a render (the learning circle goes there: learning_bar.py)
 
   def _check(self) -> None:
     now = time.monotonic()
@@ -103,6 +104,7 @@ class NetBadge(Widget):
       x = self._draw_upload(x - GAP, y)
     if self.blackbox is not None:
       x = self._draw_blackbox(x - GAP, y, self.blackbox)
+    self.left = x
 
   # each draws with its right edge at x and returns its left edge
 
