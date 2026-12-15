@@ -83,3 +83,47 @@ def test_the_models_braking_for_a_light_is_never_eased(monkeypatch):
     assert assist.update(sm, v, a_model) <= a_model + 1e-9
     v += a_model * DT
     x += v * DT
+
+def _hard_brake_stop(monkeypatch, v0=12.3, stop_at=32.0, model_decel=3.0, lead_d=None, creep=0.0):
+  """Dec 14 2026 night, 22:25: Chronos plans its stop ~stop_at m ahead but brakes ~3 m/s2 (1.5-1.9 would do). With creep,
+  its stop point moves ahead that many metres per metre travelled. Returns (how far short of the first planned point the
+  car stopped, the outputs)."""
+  monkeypatch.setattr(sla, 'Params', lambda: ns(get_bool=lambda k: k == 'StopLineAssist', get=lambda k, **kw: None))
+  assist = sla.StopLineAssist(DT)
+  x, v, a_car, outs = 0.0, v0, 0.0, []
+  for _ in range(int(40 / DT)):
+    d = max(stop_at + creep * x - x, 0.5)
+    grid = np.linspace(0.5, 300, 600)
+    plan_v = np.where(grid < d, v * np.sqrt(np.clip(1.0 - grid / d, 0.0, 1.0)), 0.0)
+    a_model = -min(model_decel, v / 0.5) if v > 0.05 else -0.5
+    lead = ns(present=lead_d is not None, dRel=(lead_d - x) if lead_d is not None else 0.0)
+    sm = _SM({'modelV2': ns(velocity=ns(x=plan_v), position=ns(x=grid), big=False), 'radarState': ns(leadOne=lead),
+              'selfdriveState': ns(experimentalMode=True, enabled=True), 'carState': ns(gasPressed=False),
+              sla.TSR_SERVICE: b'', sla.YOLO_SERVICE: b'', 'logMonoTime': {sla.TSR_SERVICE: 0, sla.YOLO_SERVICE: 0}})
+    out = assist.update(sm, v, a_model)
+    outs.append((a_model, out))
+    a_car += (out - a_car) * DT / 0.3
+    v = max(0.0, v + a_car * DT)
+    x += v * DT
+    if v == 0.0:
+      break
+  assert v == 0.0, 'never stopped'
+  return stop_at - x, outs
+
+
+def test_chronos_braking_harder_than_its_stop_needs_is_eased(monkeypatch):
+  """22:25: it planned to stop ~32 m ahead from 27 mph and braked 3.1 m/s2, ending 5-6 m short. Now ~1 m short."""
+  for v0, stop_at in ((12.3, 32.0), (13.4, 45.0), (8.9, 20.0)):
+    short, outs = _hard_brake_stop(monkeypatch, v0=v0, stop_at=stop_at)
+    assert 0.2 < short < 2.0, (v0, stop_at, short)
+    assert all(out <= 0.0 and out <= a_model + sla.LIGHT_LIFT_MAX + 1e-6 for a_model, out in outs)
+
+
+def test_a_stop_point_that_creeps_ahead_isnt_followed_further(monkeypatch):
+  short, _ = _hard_brake_stop(monkeypatch, creep=0.15)
+  assert short > 0.2, short  # never past the first (closest) point it planned
+
+
+def test_with_a_car_ahead_the_models_braking_is_its_own(monkeypatch):
+  _, outs = _hard_brake_stop(monkeypatch, lead_d=34.0)
+  assert all(out <= a_model + 1e-9 for a_model, out in outs)

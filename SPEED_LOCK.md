@@ -58,6 +58,10 @@ off, the videos stay green.
 ## While it's locked
 
 - openpilot keeps the held speed where the model would only drift slower.
+- On the freeway (Dec 14 2026 night): the model cruising 10 mph under the lock (53 mph under a 65 lock) is drifting
+  slower, not a real slowdown, so it's picked back up to 65. A real slowdown is now judged from the speed you're at, not
+  the locked speed. A car well ahead (not close) that's pulling away no longer holds you back either: the gap has to grow
+  2 m over 3 s. A car keeping pace, or getting closer, still counts.
 - It **never goes over** the held speed: a faster car ahead is let go.
 - A car ahead that slows you keeps the speed lock. When it speeds up again you follow it back up to the held speed,
   **gently** (no chasing, at your follow distance).

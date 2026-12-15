@@ -16,10 +16,10 @@ started and why the last one ended; the planner (HoldReader) only believes a fre
 The planner's side (PlannerHold, lift): in Experimental Mode the driving model is one of the limits on the speed, and
 it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the cruise
 accel toward the held speed, but never while a car ahead is seen (LEAD_KEEP_S; radar or camera, any distance: the
-model slows for it as it likes, the hold stays on and picks back up once it's gone). Everything else still slows the
-car: a lead car (radar, the MPC), the model braking
-firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the held speed: a
-curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
+model slows for it as it likes, the hold stays on and picks back up once it's gone), unless that car is well ahead
+(not close) and pulling away (PULL_AWAY_*). Everything else still slows the car: a lead car (radar, the MPC),
+the model braking firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the
+speed now: a curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
 - Speeding up stays gentle all through the hold, the model's own too (HOLD_A_MAX, gentler still with a car close
   ahead: FOLLOW_A_MAX), and it rises to that gradually (HOLD_JERK), not in one step: a car ahead that slowed you is
@@ -97,7 +97,9 @@ CUTIN_S = 3.0  # s: ... no speeding up in hold for this long after it
 CUTIN_JUMP_M = 10.0  # m: a car ahead this much closer than the last one (from one cycle to the next) is a new car
 LIMIT_MARGIN = 4.47  # m/s (10 mph): a held speed more than this over a known speed limit: the model's slowing isn't lifted
 PLAN_S = 6.0  # s of the model's plan looked at ...
-PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the held one is a real slowdown: not lifted
+PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the speed now is a real slowdown: not lifted.
+# (Was below the held speed. Dec 14 2026 night, freeway, lock 65: Chronos cruised at 53 mph planning ~55, which is 10 under
+# 65, so it counted as a "real slowdown" and was never lifted; the driver had to set the lock again.)
 PLAN_BAND = 1.5  # m/s: ... fully lifted from this much above it
 # A red light: the model plans a full stop (STOP_V) from far out and starts with gentle slowing, which looked like its
 # holding back and was lifted until it braked firmly or the stop came within PLAN_S: a later, harder stop. Now nothing
@@ -111,6 +113,13 @@ LEAD_KEEP_S = 2.0  # s: a car ahead seen (radar or camera, any distance) this re
                    # Dec 14 9:29:26: at 70 mph the camera saw a ~50 mph car 117 m ahead, but judged it at 65-70 mph;
                    # DTRv6 eased off (-0.14 to -0.53) from 9:29:34 and the hold lifted that to ~0 until the driver
                    # braked hard at 9:29:40, 35-46 m behind it. Now the model slows for a car the moment it's seen
+# A car ahead that isn't close and is pulling away doesn't stop the lift. Dec 14 2026 night, freeway, lock 60: a car
+# 90-112 m ahead going 56-58 mph, Chronos held 55 behind it the whole time ("never accelerates when the lead car moves
+# away"). The gap has to grow PULL_AWAY_M over PULL_AWAY_S (averaged over PULL_AWAY_AVG_S at each end, the camera's
+# distance is noisy): a misjudged slower car (9:29:26 above) has a shrinking gap and still counts.
+PULL_AWAY_S = 3.0  # s
+PULL_AWAY_M = 2.0  # m
+PULL_AWAY_AVG_S = 0.5  # s
 FOLLOW_A_MAX = 0.3  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
 HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
@@ -372,6 +381,8 @@ class PlannerHold:
     self.close = False
     self.lead_age = 1e9  # s since a car ahead (radar or camera) was last seen (lead_seen)
     self.prev_d: float | None = None  # last cycle's car-ahead distance (cut-ins)
+    self.gaps: list[float] = []  # the car ahead's distance, every cycle for the last PULL_AWAY_S (pulling_away)
+    self.pulling_away = False  # the car ahead is well ahead and the gap is growing: it doesn't stop the lift
     self.cutin_age = 1e9  # s since a car last cut in close ahead (a_max())
     self.v_ego = 0.0
     self.slow_s = 0.0  # s the model has been slowing SUSTAIN_A or more without a break (at SUSTAIN_MPH or more)
@@ -457,6 +468,7 @@ class PlannerHold:
     if lead_present and d_rel <= CUTIN_GAP_S * max(v_ego, 0.0) + FOLLOW_GAP_M and \
        (self.prev_d is None or self.prev_d - d_rel > CUTIN_JUMP_M):
       self.cutin_age = 0.0  # a car appeared close ahead (a cut-in): no speeding up for CUTIN_S
+    self._track_gap(lead_present, d_rel, v_ego)
     self.prev_d = d_rel if lead_present else None
     h = self.reader.hold()
     self.over_limit = h is not None and speed_limit is not None and speed_limit > 0 and h[0] > speed_limit + LIMIT_MARGIN
@@ -502,6 +514,18 @@ class PlannerHold:
     self.below = below and (self.below or not gas)  # crossed with a car close ahead (or the gas down): kept
     return v_hold
 
+  def _track_gap(self, lead_present: bool, d_rel: float, v_ego: float) -> None:
+    """pulling_away: the car ahead isn't close and its gap grew PULL_AWAY_M over the last PULL_AWAY_S."""
+    if not lead_present or (self.prev_d is not None and abs(self.prev_d - d_rel) > CUTIN_JUMP_M):
+      self.gaps = []  # no car, or a different one: start over
+    if lead_present:
+      self.gaps.append(d_rel)
+    n, k = int(round(PULL_AWAY_S / self.dt)) + 1, max(1, int(round(PULL_AWAY_AVG_S / self.dt)))
+    del self.gaps[:-n]
+    far = lead_present and not self.close  # past FOLLOW_GAP_S (KEEP_GAP_S once it was close)
+    self.pulling_away = far and len(self.gaps) >= n and \
+      sum(self.gaps[-k:]) / k - sum(self.gaps[:k]) / k >= PULL_AWAY_M
+
   @property
   def lead_seen(self) -> bool:
     """A car ahead (radar or camera) now or in the last LEAD_KEEP_S: the model's braking is its own (lift())."""
@@ -536,11 +560,11 @@ class PlannerHold:
 
   def lift(self, a_model: float, a_cruise: float, plan_min_v: float, v_hold: float, plan_stops: bool = False) -> float:
     sustained = self._sustain(a_model)
-    lead = self.lead_seen
+    lead = self.lead_seen and not self.pulling_away  # a car well ahead pulling away: lifted (PULL_AWAY_*)
     if self.pickup:  # picking up after a light: only a car near enough ahead counts
       lead = self.prev_d is not None and self.prev_d <= PICKUP_LEAD_S * self.v_ego + PICKUP_LEAD_M
     own = lead or sustained or self.over_limit  # the model's slowing is its own: not lifted
-    v_ref = min(v_hold, self.v_ego) if self.pickup else v_hold  # picking up: a real slowdown is one under the speed now
+    v_ref = min(v_hold, self.v_ego)  # a real slowdown is one under the speed now (PLAN_SLACK)
     out = a_model if own else lift(a_model, a_cruise, plan_min_v, v_ref, plan_stops, self.v_ego)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
