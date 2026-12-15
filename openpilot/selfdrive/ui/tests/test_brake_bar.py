@@ -34,3 +34,11 @@ def test_the_stronger_of_foot_and_openpilot():
   assert abs(bb.brake_fraction(0.0, -1.75, True) - 0.5) < 1e-9
   assert abs(bb.brake_fraction(0.45, -0.35, True) - 0.5) < 1e-9
   assert bb.brake_fraction(2.0, -9.0, True) == 1.0  # never past full
+
+
+def test_round_ends_and_colors():
+  bb = _bar()
+  assert bb.pill_half(0.0, 100, 6) == 0.0 and bb.pill_half(50, 100, 6) == 6  # a point at the very end, full height inside
+  assert 0 < bb.pill_half(1.0, 100, 6) < bb.pill_half(3.0, 100, 6) < 6  # the round end grows toward the middle
+  assert bb.pill_half(99.0, 100, 6) == bb.pill_half(1.0, 100, 6)  # both ends alike
+  assert bb.color_at(0.0) == (60, 186, 84) and bb.color_at(1.0) == (255, 59, 48) and bb.color_at(0.5) == (255, 230, 0)
