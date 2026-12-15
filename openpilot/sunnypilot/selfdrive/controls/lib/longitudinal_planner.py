@@ -47,6 +47,10 @@ class LongitudinalPlannerSP:
     self.boost_params = Params()
     self.boost_frame = -1
     self.comma_boost: bool | None = None  # "Comma Acceleration Boost" toggle, None until read
+    # Speed Lock and Stop Line Assist both off: drive like mvl-boston/openpilot sp-honda-dev-202608, the branch this fork
+    # is built on (Dec 15 2026, the driver: "when speed lock and stop line assist are off, the default experience").
+    # The fork's other speed extras then step aside: the closing guard, the uncapped cruise speed-up, the pre-comma boost.
+    self.mvl_mode = False
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
 
     self.output_v_target = 0.
@@ -94,7 +98,8 @@ class LongitudinalPlannerSP:
     # accel boost: the pre-comma AccelBoost by default, commaai's when the "Comma Acceleration Boost" toggle is on
     self.boost_frame += 1
     if self.boost_frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
-      comma = self.boost_params.get_bool("CommaAccelBoost") and self.openpilot_longitudinal
+      self.mvl_mode = not (self.boost_params.get_bool("GasHoldSetSpeed") or self.boost_params.get_bool("StopLineAssist"))
+      comma = (self.mvl_mode or self.boost_params.get_bool("CommaAccelBoost")) and self.openpilot_longitudinal
       if comma != self.comma_boost:
         self.comma_boost = comma
         self.accel_boost = CommaAccelBoost() if comma else AccelBoost()
