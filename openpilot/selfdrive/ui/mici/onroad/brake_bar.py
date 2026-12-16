@@ -3,7 +3,8 @@ green -> yellow -> red with how hard the car is braking, a red marker at the end
 
 How hard is whichever is stronger: the driver's foot (the car's own brake pedal pressure, VSA_STATUS USER_BRAKE, which
 the car reports from 0 to about 0.9 on a firm press) or openpilot's braking (its accel request while it controls the
-speed, out of the car's 3.5 m/s2 limit). The car reports no pressure for openpilot's own braking, hence the request."""
+speed, out of the car's 3.5 m/s2 limit). The car reports no pressure for openpilot's own braking, hence the request. With `ai_only` (the comma 3X) it shows
+openpilot's braking alone: the driver's foot doesn't fill it."""
 import raylib_nb as rl
 
 PEDAL_FULL = 0.9  # USER_BRAKE at a firm press (Dec 15 2026 drive: up to 0.875)
@@ -17,9 +18,9 @@ TRACK = rl.Color(58, 58, 58, 255)
 MARK = rl.Color(255, 59, 48, 255)
 
 
-def brake_fraction(pedal_brake: float, op_accel: float, op_long_active: bool) -> float:
-  """0..1: the stronger of the driver's pedal pressure and openpilot's braking request."""
-  foot = max(pedal_brake, 0.0) / PEDAL_FULL
+def brake_fraction(pedal_brake: float, op_accel: float, op_long_active: bool, ai_only: bool = False) -> float:
+  """0..1: the stronger of the driver's pedal pressure and openpilot's braking request (openpilot's alone: `ai_only`)."""
+  foot = 0.0 if ai_only else max(pedal_brake, 0.0) / PEDAL_FULL
   op = max(-op_accel, 0.0) / OP_FULL if op_long_active else 0.0
   return min(max(foot, op), 1.0)
 
@@ -48,12 +49,13 @@ def pill_half(px: float, length: float, r: float) -> float:
 
 
 class BrakeBar:
-  def __init__(self):
+  def __init__(self, ai_only: bool = False):
     self.shown = 0.0
+    self.ai_only = ai_only  # openpilot's braking only, not the driver's foot
 
   def update(self, sm) -> float:
     cs, cc = sm['carState'], sm['carControl']
-    target = brake_fraction(cs.deprecated.brake, cc.actuators.accel, cc.longActive)
+    target = brake_fraction(cs.deprecated.brake, cc.actuators.accel, cc.longActive, self.ai_only)
     self.shown += (target - self.shown) * SMOOTH
     if self.shown < 0.005:
       self.shown = 0.0
