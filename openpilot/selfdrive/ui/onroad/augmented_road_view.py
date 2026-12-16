@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -10,7 +12,8 @@ from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 
@@ -39,6 +42,10 @@ ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
 # top view on this bigger screen: a lower, closer chase camera and the scene lower down, so the cars ahead show under the speed
 TOP_VIEW_CENTER_Y, TOP_VIEW_CAM_HEIGHT, TOP_VIEW_CAM_BACK = 0.64, 5.0, 10.0
+# a swipe right: the USB side camera full screen for a while (blindspotd makes its picture while PEEK_PATH says so)
+SIDE_PEEK_S = 8.0
+SIDE_SWIPE_MIN_DX = 150  # px to the right, and mostly sideways
+SIDE_NO_PICTURE_S = 1.5  # no picture this long after the swipe: say so instead of showing nothing
 
 
 class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
@@ -49,6 +56,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._speed_lock_border = None  # the speed lock's purple border, made on first draw
     self._top_view = None  # the comma four's top view (OnroadStyle 2), made on first use
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
+    self._press_pos: tuple[float, float] | None = None
+    self._side_from, self._side_until = 0.0, 0.0  # the side camera peek (a swipe right), time.monotonic()
+    self._side_views = None  # (right camera, left or only camera) views, made on first use
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -117,6 +127,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       # Draw all UI overlays
       self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
+    self._draw_side_peek()  # under the speed and openpilot's alerts
     self._hud_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
@@ -130,13 +141,56 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # Draw colored border based on driving state
     self._draw_border(rect)
 
-  def _handle_mouse_press(self, _):
+  def _handle_mouse_press(self, mouse_pos):
+    self._press_pos = (mouse_pos.x, mouse_pos.y)
+
+  def _handle_mouse_release(self, mouse_pos):
+    # a swipe right opens the side camera; a tap closes it, or else does what a tap always did (the sidebar).
+    # The tap now acts when the finger lifts rather than when it lands, so a swipe doesn't also open the sidebar.
+    start, self._press_pos = self._press_pos, None
+    now = time.monotonic()
+    if start is not None:
+      dx, dy = mouse_pos.x - start[0], mouse_pos.y - start[1]
+      if ui_state.started and dx >= SIDE_SWIPE_MIN_DX and dx > 2 * abs(dy):
+        self._set_side_peek(now, now + SIDE_PEEK_S)
+        return
+    if now < self._side_until:
+      self._set_side_peek(now, 0.0)
+      return
     if self._click_callback is not None:
       self._click_callback()
 
-  def _handle_mouse_release(self, _):
-    # We only call click callback on press
-    pass
+  def _set_side_peek(self, now: float, until: float) -> None:
+    from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PEEK_PATH
+    self._side_from, self._side_until = now, until
+    try:
+      with open(PEEK_PATH, 'w') as f:
+        f.write(f"{until:.3f}")
+    except OSError:
+      pass
+
+  def _draw_side_peek(self) -> None:
+    """The side camera full screen after a swipe right, under the speed and openpilot's alerts."""
+    now = time.monotonic()
+    if now >= self._side_until:
+      return
+    if self._side_views is None:
+      from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator, PREVIEW_PATH, RIGHT_PREVIEW_PATH
+      self._side_views = (BlindspotIndicator(RIGHT_PREVIEW_PATH), BlindspotIndicator(PREVIEW_PATH))
+    right, left = self._side_views
+    if right.render_view(self._content_rect, True, full=True) or left.render_view(self._content_rect, True, full=True):
+      return
+    if now - self._side_from >= SIDE_NO_PICTURE_S:
+      self._draw_side_message("No side camera picture")
+
+  def _draw_side_message(self, text: str) -> None:
+    font = gui_app.font(FontWeight.BOLD)
+    size = 60
+    m = measure_text_cached(font, text, size)
+    r = self._content_rect
+    box = rl.Rectangle(r.x + (r.width - m.x) / 2 - 40, r.y + r.height / 2 - m.y / 2 - 24, m.x + 80, m.y + 48)
+    rl.draw_rectangle_rounded(box, 0.4, 10, rl.Color(0, 0, 0, 200))
+    rl.draw_text_ex(font, text, rl.Vector2(box.x + 40, box.y + 24), size, 0, rl.Color(255, 176, 0, 255))
 
   def _draw_border(self, rect: rl.Rectangle):
     rl.draw_rectangle_lines_ex(rect, UI_BORDER_SIZE, rl.BLACK)
