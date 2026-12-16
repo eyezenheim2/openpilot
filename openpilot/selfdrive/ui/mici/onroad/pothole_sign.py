@@ -101,7 +101,7 @@ class PotholeSign(Widget):
       p, q = inset[i], inset[(i + 1) % 4]
       rl.draw_line_ex(rl.Vector2(*p), rl.Vector2(*q), 2.5, rl.Color(0, 0, 0, a(1.0)))
     black = rl.Color(0, 0, 0, a(1.0))
-    if self._kind == 'bump':  # the road with a hump on it
+    if True:  # the road with a hump on it, for potholes too (Dec 16 2026: "Bump ahead."; the hole drawing below is kept)
       y0 = cy + ROAD_Y * r
       rl.draw_line_ex(rl.Vector2(cx - 0.64 * r, y0), rl.Vector2(cx + 0.64 * r, y0), 3.5, black)
       self._fill(bump_shape(cx, cy, r), black)

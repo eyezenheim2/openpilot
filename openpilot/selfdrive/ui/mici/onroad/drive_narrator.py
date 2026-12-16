@@ -770,10 +770,10 @@ class DriveNarrator(Widget):
       line = SPEED_BUMPS_AHEAD if w['count'] > 1 else SPEED_BUMP_AHEAD
       caption = (BUMPS_CAPTION_TITLE, f"{w['count']} ahead") if w['count'] > 1 else BUMP_CAPTION
     elif w['kind'] == 'rough':
-      line, caption = ROUGH_ROAD_AHEAD, (ROUGH_CAPTION_TITLE, f"{w['count']} potholes")
+      line, caption = ROUGH_ROAD_AHEAD, (ROUGH_CAPTION_TITLE, f"{w['count']} bumps")
     else:
       line, caption = POTHOLE_AHEAD, POTHOLE_CAPTION
-    self._say([line])
+    self._say(chime_for_missing([line], lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()))  # "Bump ahead." is new: a chime until make_clips.py
     self._time_caption, self._time_caption_until = caption, now + max(POTHOLE_CAPTION_S, w['show'])
     cloudlog.info(f"narrator: {w['kind']} ahead, {w['count']} spot(s) from {w['dist']:.0f} m")
 
