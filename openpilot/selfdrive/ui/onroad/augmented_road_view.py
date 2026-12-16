@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
+from openpilot.selfdrive.ui.onroad.tap_bar import TapBar, TAP_MAX_MOVE
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -61,6 +62,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._side_views = None  # (right camera, left or only camera) views, made on first use
     self._four_icons = None  # the comma four's driving screen icons (four_icons.py), made on first use
     self._four_icons_failed = False  # set if they ever error: the screen goes on without them
+    self._tap_bar = TapBar()  # the comma four's camera offset / damping / centering bar, a tap opens it (tap_bar.py)
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -144,24 +146,42 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # Draw colored border based on driving state
     self._draw_border(rect)
 
+    # the tap bar last, across the whole screen: over the sidebar too
+    if self._tap_bar.is_open(time.monotonic()):
+      self._tap_bar.draw(self._content_rect, ui_state.params)
+
   def _handle_mouse_press(self, mouse_pos):
     self._press_pos = (mouse_pos.x, mouse_pos.y)
 
   def _handle_mouse_release(self, mouse_pos):
-    # a swipe right opens the side camera; a tap closes it, or else does what a tap always did (the sidebar).
-    # The tap now acts when the finger lifts rather than when it lands, so a swipe doesn't also open the sidebar.
+    # the tap bar open: a sideways swipe changes its screen and a tap its value (tap_bar.py). Otherwise a swipe right
+    # opens the side camera; a tap closes it, or else does what a tap always did (the sidebar) and opens the tap bar.
+    # The tap acts when the finger lifts rather than when it lands, so a swipe doesn't also open the sidebar.
     start, self._press_pos = self._press_pos, None
     now = time.monotonic()
+    dx = dy = 0.0
     if start is not None:
       dx, dy = mouse_pos.x - start[0], mouse_pos.y - start[1]
+      if self._tap_bar.is_open(now) and self._tap_bar.swipe(now, dx, dy):
+        return
       if ui_state.started and dx >= SIDE_SWIPE_MIN_DX and dx > 2 * abs(dy):
+        self._tap_bar.close()
         self._set_side_peek(now, now + SIDE_PEEK_S)
         return
     if now < self._side_until:
       self._set_side_peek(now, 0.0)
       return
+    if abs(dx) > TAP_MAX_MOVE or abs(dy) > TAP_MAX_MOVE:  # some other swipe: nothing
+      return
+    if self._tap_bar.is_open(now):
+      offset = self._tap_bar.tap(now, mouse_pos.x, self._content_rect, ui_state.params)
+      if offset is not None:
+        self.model_renderer._camera_offset = offset
+      return
     if self._click_callback is not None:
       self._click_callback()
+    if ui_state.started:
+      self._tap_bar.open(now)
 
   def _set_side_peek(self, now: float, until: float) -> None:
     from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PEEK_PATH
