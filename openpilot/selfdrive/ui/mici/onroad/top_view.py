@@ -114,14 +114,14 @@ def _rgba(rgb, a: float = 1.0, k: float = 1.0) -> rl.Color:
 
 
 class _Camera:
-  def __init__(self, eye: np.ndarray, target: np.ndarray, fovy_deg: float, rect: rl.Rectangle):
+  def __init__(self, eye: np.ndarray, target: np.ndarray, fovy_deg: float, rect: rl.Rectangle, center_y: float = 0.5):
     f = target - eye
     f /= np.linalg.norm(f)
     r = np.cross(f, np.array([0.0, 1.0, 0.0]))
     r /= np.linalg.norm(r)
     self.eye, self.f, self.r, self.u = eye, f, r, np.cross(r, f)
     self.focal = (rect.height / 2) / math.tan(math.radians(fovy_deg) / 2)
-    self.cx, self.cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+    self.cx, self.cy = rect.x + rect.width / 2, rect.y + rect.height * center_y
 
   def project(self, pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(N,3) world -> (N,2) screen, (N,) depth along the view direction."""
@@ -164,7 +164,10 @@ def _regular_polygon(center: rl.Vector2, sides: int, radius: float, rotation_deg
 
 
 class TopView:
-  def __init__(self):
+  def __init__(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK):
+    # the comma 3X's bigger screen keeps its speed at the top middle: its chase camera sits lower and the scene lower
+    # on the screen (center_y, the fraction of the height the camera looks at), so the cars ahead stay clear of it
+    self._center_y, self._cam_height, self._cam_back = center_y, cam_height, cam_back
     self._odometer = 0.0
     self._cam: _Camera | None = None
     self._bodies = {b: self._build_shell_template(*SHELL_SIZE[b]) for b in SHELL_SIZE}
@@ -574,9 +577,9 @@ class TopView:
     self._update_data()
 
   def draw(self, rect: rl.Rectangle):
-    eye = _wp(EGO_CENTER_X - CAM_BACK, 0.0, CAM_HEIGHT)
+    eye = _wp(EGO_CENTER_X - self._cam_back, 0.0, self._cam_height)
     target = _wp(EGO_CENTER_X + CAM_LOOK_AHEAD, 0.0, 0.0)
-    self._cam = _Camera(eye, target, CAM_FOVY, rect)
+    self._cam = _Camera(eye, target, CAM_FOVY, rect, self._center_y)
 
     rl.draw_rectangle_rec(rect, _rgba(BG))
     self._draw_scene()
