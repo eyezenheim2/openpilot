@@ -483,6 +483,7 @@ class DriveNarrator(Widget):
     self._session_frame: int | None = None  # ui_state.started_frame of the onroad session the state above belongs to
     self._voice_muted = False  # a screen tap mutes the voice until the next tap (speaker icon by the speedometer)
     self._speaking_until = 0.0  # rl.get_time() when the line last handed to soundd finishes playing
+    self._lock_line_until = 0.0  # ... and when "Speed lock 65." / "Speed lock off." finishes: the other lines wait for it
     self._time_pending_since: float | None = None  # a time chime is waiting for the current line to finish
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
@@ -827,10 +828,12 @@ class DriveNarrator(Widget):
       if kind == 'start' and self._hold_shown is not None:
         if self._voice:
           self._say(hold_parts(self._hold_shown, have))
+          self._lock_line_until = self._speaking_until
         cloudlog.info(f"narrator: speed lock at {self._hold_shown}")
       elif kind == 'end':
         if self._voice:
           self._say(hold_off_parts(have))
+          self._lock_line_until = self._speaking_until
         self._time_caption = (HOLD_OFF_TITLE, HOLD_OFF_WHY.get(str(value), "Ended"))
         self._time_caption_until = now + HOLD_OFF_CAPTION_S
         cloudlog.info(f"narrator: speed lock off ({value})")
@@ -1081,7 +1084,11 @@ class DriveNarrator(Widget):
     if road_warning and msg == Msg.CURVE:
       msg = Msg.NONE  # a pothole/speed bump warning is up: it beats "Curve ahead" (not said, not shown)
 
-    if self._voice and (parts := self._speech.update(msg, self._logic.value, now, in_traffic)):
+    # The speed lock's line comes as you let go of the gas, often with a car ahead, just as "Lead car pulling away" and the
+    # like come up: soundd plays only the newest line, so those cut it off (Dec 16: the lock never heard). They wait for it
+    # to finish (said then if still up), the speed lock first
+    if self._voice and now >= self._lock_line_until and \
+       (parts := self._speech.update(msg, self._logic.value, now, in_traffic)):
       self._say(parts)
       self._saying_curve = msg == Msg.CURVE
     self._update_live(now, msg)
