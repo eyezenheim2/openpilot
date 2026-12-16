@@ -148,3 +148,21 @@ def test_view_camera_follows_the_side_a_lone_camera_is_saved_as():
   assert view_camera(both, True, False, None, False) == ('R', True)
   assert view_camera(both, False, False, None, False) == ('L', False)
   assert view_camera({'left': 'L', 'rear': 'B'}, False, True, 'B', False) == ('B', False)  # after a flash: the rear
+
+
+def test_peek_until_reads_the_screens_swipe(tmp_path):
+  p = tmp_path / "peek"
+  assert b.peek_until(str(p)) == 0.0  # no swipe yet
+  p.write_text("1234.500")
+  assert b.peek_until(str(p)) == 1234.5
+  p.write_text("0.000")  # a tap closed it
+  assert b.peek_until(str(p)) == 0.0
+  p.write_text("garbage")
+  assert b.peek_until(str(p)) == 0.0
+
+
+def test_peek_shows_the_side_camera_like_signalling_right():
+  # the swipe is passed to view_camera as if signalling right: the lone right camera shows (it wouldn't otherwise),
+  # and with a left camera only, that one shows
+  assert b.view_camera({None: 'cam'}, True, False, None, True) == ('cam', True)
+  assert b.view_camera({'left': 'L'}, True, False, None, False) == ('L', False)
