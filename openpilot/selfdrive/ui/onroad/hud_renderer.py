@@ -1,5 +1,7 @@
+import time
 import raylib_nb as rl
 from dataclasses import dataclass
+from openpilot.common.swaglog import cloudlog
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -51,6 +53,96 @@ class Colors:
 UI_CONFIG = UIConfig()
 FONT_SIZES = FontSizes()
 COLORS = Colors()
+
+# the speed at the top left, as on the comma four: its big display-font digits (the four's 112 px, drawn 2.5x bigger
+# like the four's other icons on the 3X), no MAX box and no unit
+FOUR_SPEED_SIZE = 280
+FOUR_SPEED_POS = (60, 6)  # from the content rect's top left
+FOUR_SPEED_SLOT = "88"  # the speed limit sign sits right of this much room, so it doesn't move as the speed changes
+
+
+def four_speed_slot_right(rect: rl.Rectangle) -> float:
+  """x just right of the speed's room at the top left (where the speed limit sign goes)."""
+  slot = measure_text_cached(gui_app.font(FontWeight.DISPLAY), FOUR_SPEED_SLOT, FOUR_SPEED_SIZE, 0)
+  return rect.x + FOUR_SPEED_POS[0] + slot.x
+
+
+LOCK_PURPLE = (190, 120, 255)  # the speed lock's tint: the border's purple, a little lighter so the digits read
+LOCK_GAP = 22.0  # px between the speed's digits and the padlock
+LOCK_W, LOCK_TOP, LOCK_BOTTOM = 62.0, 95.0, 205.0  # px: the padlock's width, and where its shackle and body run
+MAX_GAP, MAX_LABEL_SIZE, MAX_SPEED_SIZE = 16.0, 34, 74  # px: "MAX" over the locked speed, just right of the padlock
+_lock_state = None  # the speed lock's on/off and fade, from the comma four's border code (nothing drawn by it)
+_lock_broken = False
+
+
+def speed_lock_level() -> float:
+  """0..1: how much the speed lock shows (fading in and out, dimmer behind a close car), the same as the four's purple
+  border's; on with the SpeedLockBorder setting. It never raises: an error turns it off."""
+  global _lock_state, _lock_broken
+  if _lock_broken:
+    return 0.0
+  try:
+    if _lock_state is None:
+      from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
+      _lock_state = SpeedLockBorder()
+    return float(_lock_state._update(time.monotonic(), False))
+  except Exception:
+    _lock_broken = True
+    cloudlog.exception("speed lock tint: turned off after an error")
+    return 0.0
+
+
+def speed_lock_speed() -> int | None:
+  """The speed the lock holds, in the screen's units: the speed lock's own (kph), else the cruise set speed."""
+  kph = getattr(_lock_state, "_kph", None)
+  if kph is None:
+    cruise = float(ui_state.sm['carState'].vCruiseCluster)
+    kph = cruise if 0 < cruise < 255 else None
+  if kph is None:
+    return None
+  return round(kph if ui_state.is_metric else kph * CV.KPH_TO_MPH)
+
+
+def _draw_padlock(x: float, y0: float, color: rl.Color, shadow: rl.Color) -> None:
+  """A padlock from shapes (sharp at any size): a rounded body with a keyhole under a shackle, its left edge at x."""
+  for dx, c in ((4, shadow), (0, color)):
+    body = rl.Rectangle(x + dx, y0 + LOCK_TOP + 45 + dx, LOCK_W, LOCK_BOTTOM - LOCK_TOP - 45)
+    centre = rl.Vector2(x + dx + LOCK_W / 2, y0 + LOCK_TOP + 30 + dx)
+    rl.draw_ring(centre, LOCK_W * 0.27, LOCK_W * 0.27 + 9, 180, 360, 24, c)  # the shackle's arch
+    for sx in (LOCK_W * 0.23 - 0.5, LOCK_W * 0.77 - 8.5):  # and its legs down into the body
+      rl.draw_rectangle_rec(rl.Rectangle(x + dx + sx, y0 + LOCK_TOP + 30 + dx, 9, 18), c)
+    rl.draw_rectangle_rounded(body, 0.3, 8, c)
+  hole = rl.Vector2(x + LOCK_W / 2, y0 + LOCK_TOP + 45 + (LOCK_BOTTOM - LOCK_TOP - 45) * 0.42)
+  rl.draw_circle_v(hole, 7, rl.Color(25, 10, 45, 255))
+  rl.draw_rectangle_rec(rl.Rectangle(hole.x - 3, hole.y, 6, 22), rl.Color(25, 10, 45, 255))
+
+
+def draw_four_speed(rect: rl.Rectangle, speed: float) -> None:
+  """The current speed at the top left in the comma four's style, with a soft shadow so it reads on a bright road.
+  While a speed lock is on the digits turn purple and a padlock shows just right of them (instead of a purple border)."""
+  font = gui_app.font(FontWeight.DISPLAY)
+  text = str(round(speed))
+  pos = rl.Vector2(rect.x + FOUR_SPEED_POS[0], rect.y + FOUR_SPEED_POS[1])
+  k = speed_lock_level()
+  color = rl.Color(round(255 + (LOCK_PURPLE[0] - 255) * k), round(255 + (LOCK_PURPLE[1] - 255) * k),
+                   round(255 + (LOCK_PURPLE[2] - 255) * k), 255)
+  rl.draw_text_ex(font, text, rl.Vector2(pos.x + 5, pos.y + 5), FOUR_SPEED_SIZE, 0, rl.Color(0, 0, 0, 140))
+  rl.draw_text_ex(font, text, pos, FOUR_SPEED_SIZE, 0, color)
+  if k > 0.02:
+    x = pos.x + measure_text_cached(font, text, FOUR_SPEED_SIZE, 0).x + LOCK_GAP
+    purple, shadow = rl.Color(*LOCK_PURPLE, round(255 * k)), rl.Color(0, 0, 0, round(140 * k))
+    _draw_padlock(x, rect.y, purple, shadow)
+    # "MAX" over the speed it's locked at, just right of the padlock
+    if (locked := speed_lock_speed()) is not None:
+      mx = x + LOCK_W + MAX_GAP
+      label = measure_text_cached(font, "MAX", MAX_LABEL_SIZE, 0)
+      number = measure_text_cached(font, str(locked), MAX_SPEED_SIZE, 0)
+      top = LOCK_TOP - 4
+      for dx, c in ((3, shadow), (0, None)):
+        rl.draw_text_ex(font, "MAX", rl.Vector2(mx + dx + (number.x - label.x) / 2 if number.x > label.x else mx + dx, rect.y + top + dx),
+                        MAX_LABEL_SIZE, 0, c or rl.Color(220, 200, 255, round(255 * k)))
+        rl.draw_text_ex(font, str(locked), rl.Vector2(mx + dx + max(0.0, (label.x - number.x) / 2), rect.y + top + label.y - 6 + dx),
+                        MAX_SPEED_SIZE, 0, c or purple)
 
 
 class HudRenderer(Widget):
@@ -105,15 +197,11 @@ class HudRenderer(Widget):
       COLORS.HEADER_GRADIENT_END,
     )
 
-    if self.is_cruise_available:
-      self._draw_set_speed(rect)
-
+    # no MAX (set speed) box: the speed has its place at the top left, as on the comma four
     self._draw_current_speed(rect)
 
-    if ui_state.has_longitudinal_control:
-      button_x = rect.x + rect.width - UI_CONFIG.border_size - UI_CONFIG.button_size
-      button_y = rect.y + UI_CONFIG.border_size
-      self._exp_button.render(rl.Rectangle(button_x, button_y, UI_CONFIG.button_size, UI_CONFIG.button_size))
+    # no experimental mode (wheel) button: the comma four's driver monitoring icon has its place at the top right
+    # (augmented_road_view._draw_driver_state). Experimental mode stays in the settings.
 
   def user_interacting(self) -> bool:
     return self._exp_button.is_pressed
@@ -162,13 +250,5 @@ class HudRenderer(Widget):
     )
 
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
-    """Draw the current vehicle speed and unit."""
-    speed_text = str(round(self.speed))
-    speed_text_size = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed)
-    speed_pos = rl.Vector2(rect.x + rect.width / 2 - speed_text_size.x / 2, 180 - speed_text_size.y / 2)
-    rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, COLORS.WHITE)
-
-    unit_text = tr("km/h") if ui_state.is_metric else tr("mph")
-    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
-    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, 290 - unit_text_size.y / 2)
-    rl.draw_text_ex(self._font_medium, unit_text, unit_pos, FONT_SIZES.speed_unit, 0, COLORS.WHITE_TRANSLUCENT)
+    """Draw the current vehicle speed at the top left, as on the comma four."""
+    draw_four_speed(rect, self.speed)

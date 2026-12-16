@@ -8,7 +8,6 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
-from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
@@ -21,7 +20,6 @@ from openpilot.common.transformations.orientation import rot_from_euler
 if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.alert_renderer import AlertRendererSP as AlertRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.augmented_road_view import BORDER_COLORS_SP, AugmentedRoadViewSP
-  from openpilot.selfdrive.ui.sunnypilot.onroad.driver_state import DriverStateRendererSP as DriverStateRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP as HudRenderer
   from openpilot.selfdrive.ui.sunnypilot.ui_state import OnroadTimerStatus
 
@@ -42,7 +40,12 @@ WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
 # top view on this bigger screen: a lower, closer chase camera and the scene lower down, so the cars ahead show under the speed
-TOP_VIEW_CENTER_Y, TOP_VIEW_CAM_HEIGHT, TOP_VIEW_CAM_BACK = 0.64, 5.0, 10.0
+# the driver monitoring icon: the comma four's (a person and the cone of where they look), 2.5x its 60 px like the four's
+# other icons, at the top right where the 3X's experimental mode (wheel) button was
+DM_SIZE = 150
+DM_CENTER_FROM_TOP_RIGHT = (30 + 96, 30 + 96)  # the wheel button's centre: 30 px in, 192 px across
+DM_ALERTS = ('driverDistracted2', 'driverDistracted3')  # the four's: these turn the icon orange
+TOP_VIEW_CENTER_Y, TOP_VIEW_CAM_HEIGHT, TOP_VIEW_CAM_BACK = 0.64, 4.3, 8.5  # a little closer in on the car and lanes
 # a swipe right: the USB side camera full screen for a while (blindspotd makes its picture while PEEK_PATH says so)
 SIDE_PEEK_S = 8.0
 SIDE_SWIPE_MIN_DX = 150  # px to the right, and mostly sideways
@@ -54,7 +57,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     CameraView.__init__(self, "camerad", stream_type)
     AugmentedRoadViewSP.__init__(self)
     self._set_placeholder_color(BORDER_COLORS[UIStatus.DISENGAGED])
-    self._speed_lock_border = None  # the speed lock's purple border, made on first draw
     self._top_view = None  # the comma four's top view (OnroadStyle 2), made on first use
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
     self._press_pos: tuple[float, float] | None = None
@@ -75,7 +77,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
-    self.driver_state_renderer = DriverStateRenderer()
+    from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer as FourDriverState
+    self.driver_state_renderer = FourDriverState(background=False)
+    self.driver_state_renderer.set_rect(rl.Rectangle(0, 0, DM_SIZE, DM_SIZE))
+    self.driver_state_renderer.load_icons()  # its icons are sized from its rect
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -132,10 +137,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._draw_side_peek()  # under the speed and openpilot's alerts
+    self._draw_four_icons(views=True)  # the four's side / rear camera while signalling: under the speed and the icons too
     self._hud_renderer.render(self._content_rect)
     self._draw_four_icons()
     self.alert_renderer.render(self._content_rect)
-    self.driver_state_renderer.render(self._content_rect)
+    self._draw_driver_state()
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -206,14 +212,33 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if now - self._side_from >= SIDE_NO_PICTURE_S:
       self._draw_side_message("No side camera picture")
 
-  def _draw_four_icons(self) -> None:
-    """The comma four's icons (temperature, battery, date, clock, PRNDL, brake %...), under openpilot's alerts."""
+  def _draw_driver_state(self) -> None:
+    """The comma four's driver monitoring icon at the top right, as on the four: grey while disengaged (unless always-on
+    driver monitoring), orange with a driver-distracted alert, and shown under openpilot's alerts too."""
+    dm = self.driver_state_renderer
+    ss = ui_state.sm['selfdriveState']
+    engaged = ui_state.status != UIStatus.DISENGAGED
+    dm.set_should_draw(True)
+    dm.set_show_under_alerts(True)
+    dm.set_dimmed(0.0 if engaged or ui_state.always_on_dm else 1.0)
+    showing = ss.alertSize != log.SelfdriveState.AlertSize.none
+    dm.set_warning(showing and ss.alertType.split('/')[0] in DM_ALERTS and (engaged or ui_state.always_on_dm))
+    r = self._content_rect
+    dm.set_position(r.x + r.width - DM_CENTER_FROM_TOP_RIGHT[0] - DM_SIZE / 2, r.y + DM_CENTER_FROM_TOP_RIGHT[1] - DM_SIZE / 2)
+    dm.render()
+
+  def _draw_four_icons(self, views: bool = False) -> None:
+    """The comma four's icons (temperature, battery, date, clock, PRNDL, brake %...), under openpilot's alerts; with
+    `views`, its side and rear camera pictures instead (drawn first, under everything else)."""
     if self._four_icons_failed:
       return
     try:
       if self._four_icons is None:
         from openpilot.selfdrive.ui.onroad.four_icons import FourIcons
         self._four_icons = FourIcons()
+      if views:
+        self._four_icons.render_views(self._content_rect)
+        return
       sm = ui_state.sm
       alert = sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none
       self._four_icons.render(self._content_rect, alert, sm['radarState'].leadOne.present)
@@ -237,11 +262,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     border_rect = rl.Rectangle(rect.x + UI_BORDER_SIZE, rect.y + UI_BORDER_SIZE,
                                rect.width - 2 * UI_BORDER_SIZE, rect.height - 2 * UI_BORDER_SIZE)
     rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
-    # the speed lock's purple border, the same as the comma four's (SpeedLockBorder setting): it never raises
-    if self._speed_lock_border is None:
-      from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
-      self._speed_lock_border = SpeedLockBorder(roundness=border_roundness)
-    self._speed_lock_border.render(border_rect)
+    # no purple border for the speed lock on the 3X: the speed turns purple with a padlock instead (hud_renderer.py)
 
   def _switch_stream_if_needed(self, sm):
     if sm['selfdriveState'].experimentalMode and sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:
