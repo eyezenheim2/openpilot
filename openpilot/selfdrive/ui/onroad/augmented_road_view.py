@@ -43,6 +43,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     CameraView.__init__(self, "camerad", stream_type)
     AugmentedRoadViewSP.__init__(self)
     self._set_placeholder_color(BORDER_COLORS[UIStatus.DISENGAGED])
+    self._speed_lock_border = None  # the speed lock's purple border, made on first draw
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -118,6 +119,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     border_rect = rl.Rectangle(rect.x + UI_BORDER_SIZE, rect.y + UI_BORDER_SIZE,
                                rect.width - 2 * UI_BORDER_SIZE, rect.height - 2 * UI_BORDER_SIZE)
     rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
+    # the speed lock's purple border, the same as the comma four's (SpeedLockBorder setting): it never raises
+    if self._speed_lock_border is None:
+      from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
+      self._speed_lock_border = SpeedLockBorder(roundness=border_roundness)
+    self._speed_lock_border.render(border_rect)
 
   def _switch_stream_if_needed(self, sm):
     if sm['selfdriveState'].experimentalMode and sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:
