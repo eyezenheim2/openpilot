@@ -36,6 +36,12 @@ def test_the_stronger_of_foot_and_openpilot():
   assert bb.brake_fraction(2.0, -9.0, True) == 1.0  # never past full
 
 
+def test_ai_only_ignores_the_foot():
+  bb = _bar()  # the comma 3X's bar: openpilot's braking only
+  assert bb.brake_fraction(0.9, 0.0, False, ai_only=True) == 0.0  # a firm press alone: nothing
+  assert abs(bb.brake_fraction(0.9, -1.75, True, ai_only=True) - 0.5) < 1e-9  # openpilot's half, not the foot's full
+
+
 def test_round_ends_and_colors():
   bb = _bar()
   assert bb.pill_half(0.0, 100, 6) == 0.0 and bb.pill_half(50, 100, 6) == 6  # a point at the very end, full height inside
