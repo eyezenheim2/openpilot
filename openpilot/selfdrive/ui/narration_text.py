@@ -291,8 +291,9 @@ LANE_READY = "Ready when you are."
 LANE_NUDGE = "Nudge the wheel when it's safe."
 LANE_CAPTION = ("Lane change", "Nudge when safe")
 # a rough spot the comma has felt on 3+ drives (selfdrive/potholes), 5-7 s ahead
-POTHOLE_AHEAD = "Pothole ahead."
-POTHOLE_CAPTION = ("Pothole", "Ahead")
+# said and shown as a bump (Dec 16 2026, the driver: "change the pothole to bump"); the sign shows the hump too
+POTHOLE_AHEAD = "Bump ahead."
+POTHOLE_CAPTION = ("Bump", "Ahead")
 # several close together (a rough stretch): said once for the whole stretch
 ROUGH_ROAD_AHEAD = "Rough road ahead."
 ROUGH_CAPTION_TITLE = "Rough road"
