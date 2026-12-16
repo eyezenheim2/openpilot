@@ -53,3 +53,11 @@ def test_trim_for_free_space(tmp_path):
     free[0] += 1
     return free[0]
   assert side_rec.trim(tmp_path, max_bytes=10**9, min_free=3, free=low) == 2
+
+
+def test_an_empty_frame_isnt_saved(tmp_path):
+  # Dec 15 2026: 3 empty pictures as the car parked (the camera going away)
+  rec = side_rec.SideRecorder(tmp_path)
+  assert rec.offer(b'', 10.0, 0.0) is None
+  assert rec.offer(b'x', 10.0, 0.0) is not None
+  assert all(p.stat().st_size for p in tmp_path.rglob('*.jpg'))

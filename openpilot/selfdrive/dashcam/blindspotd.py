@@ -30,7 +30,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.dashcam import storage
 from openpilot.selfdrive.dashcam.avi import MjpegAviWriter
 from openpilot.selfdrive.dashcam import cameras
-from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, side_rec, stopsignd, usb_share
+from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, side_rec, sided, stopsignd, usb_share
 from openpilot.selfdrive.dashcam.car_sentry import ACTIVE_PARAM as CAR_SENTRY_PARAM
 from openpilot.selfdrive.dashcam.car_sentry import SENTRY_LOW_S, SENTRY_MAX_S, SENTRY_MIN_VOLTAGE, VoltageFilter, update_low_since
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
@@ -249,6 +249,21 @@ def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool
     return None
 
 
+def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_right: bool):
+  """The camera for the driving screen's side view: (its slot or None, whether it's the right view). Signalling right:
+  the right camera, or the only camera when its port is saved as the right one (lone_right: Dec 15 2026, the driver's
+  one camera moved to the right side showed on the LEFT blinker). Otherwise the rear one after a flash (rear), else the
+  left camera, or the only camera unless it's the right one."""
+  right_cam = slots.get('right') or (slots.get(None) if lone_right else None)
+  if right_blinker and right_cam is not None:
+    return right_cam, True
+  if rear:
+    return stalk_cam, False
+  if lone_right:
+    return None, False
+  return slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front'), False
+
+
 def stalk_pushed(frames) -> bool | None:
   """The HIGH_BEAM_HOLD bit (it flips with each push of the stalk forward) from the car's stalk message in one `can`
   packet, or None if it isn't in this one."""
@@ -383,6 +398,7 @@ def main():
   usb_thread.start()
 
   slots: dict[str | None, CamSlot] = {}  # role -> slot: one per camera plugged in
+  lone_right = False  # one camera, its port saved as the right one: it's the right blinker's (view_camera())
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
@@ -431,6 +447,7 @@ def main():
   stop_signs, next_sign_frame = False, 0.0  # YoloStopSign: the front camera's newest frame for stopsignd.py
   side_pics = params.get_bool(side_rec.PARAM)  # SideCamRecord: the right camera's pictures for YOLO (side_rec.py)
   side_recorder = side_rec.SideRecorder()
+  side_warn, next_side_frame = params.get_bool(sided.PARAM), 0.0  # SideCarWarning: the right camera for sided.py
   side_driving = False  # out of Park with the car on: pictures only then, never from a parked or sentry car
   t0 = time.monotonic()
   outcome = 'failed'
@@ -468,6 +485,7 @@ def main():
         car_sentry = params.get_bool(CAR_SENTRY_PARAM)
         stop_signs = params.get_bool(stopsignd.PARAM)
         side_pics = params.get_bool(side_rec.PARAM)
+        side_warn = params.get_bool(sided.PARAM)
         mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
@@ -479,7 +497,9 @@ def main():
       if now >= next_cams:  # which cameras are plugged in, and which is which
         next_cams = now + CAMS_CHECK_EVERY
         found = {c['port']: c for c in find_uvc_cameras()}
-        roles = cameras.assign(list(found), cameras.saved_roles(params))
+        saved = cameras.saved_roles(params)
+        roles = cameras.assign(list(found), saved)
+        lone_right = None in roles and saved.get('right') == roles[None]
         if dict(roles) != {r: sl.port for r, sl in slots.items()}:
           gone = [r for r, sl in slots.items() if roles.get(r) != sl.port]
           if gone or (None in roles) != (None in slots):
@@ -691,6 +711,14 @@ def main():
               os.replace(tmp, stopsignd.FRAME_PATH)
             except OSError:
               pass
+          if side_warn and now >= next_side_frame and sl.role == side_rec.pick_role(list(slots)):
+            next_side_frame = now + 1.0 / sided.FRAME_HZ
+            try:
+              tmp = sided.FRAME_PATH.with_name(sided.FRAME_PATH.name + '.tmp')
+              tmp.write_bytes(ensure_dht(sl.frame))
+              os.replace(tmp, sided.FRAME_PATH)
+            except OSError:
+              pass
           if side_pics and side_driving and sl.role == side_rec.pick_role(list(slots)):
             try:
               side_recorder.offer(ensure_dht(sl.frame), now)
@@ -765,14 +793,14 @@ def main():
           if pushed is not None and push != pushed and any(r in slots for r in STALK_VIEW):
             rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
           pushed = push
-      # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
+      # the blinker view: the camera on the side being signalled (view_camera(): the only camera goes with the side
+      # its port is saved as, left unless it's the right one);
       # with no blinker, the rear camera for a while after a flash
       if view and now >= next_preview and slots:
         blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
-        right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
         stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
         rear = not blinker and now < rear_until and stalk_cam is not None
-        src = slots['right'] if right else stalk_cam if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
+        src, right = view_camera(slots, bool(sm.seen['carState'] and sm['carState'].rightBlinker), rear, stalk_cam, lone_right)
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
           if (rgba := preview_rgba(ensure_dht(src.frame), psize, mirror=src.role != 'front')) is not None:

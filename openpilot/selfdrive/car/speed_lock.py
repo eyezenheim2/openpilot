@@ -21,7 +21,7 @@ model slows for it as it likes, the hold stays on and picks back up once it's go
 the model braking firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the
 speed now: a curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
-- Speeding up stays gentle all through the hold, the model's own too (HOLD_A_MAX, gentler still with a car close
+- Speeding up stays gentle all through the hold at LAUNCH_FREE_MPH or more, the model's own too (HOLD_A_MAX, gentler still with a car close
   ahead: FOLLOW_A_MAX), and it rises to that gradually (HOLD_JERK), not in one step: a car ahead that slowed you is
   followed back up to the held speed without chasing it, at the driver's own follow distance.
 - Falling DROP_MPH below the held speed, or under MIN_MPH, with no car seen ahead and none close (within FOLLOW_GAP_S of following
@@ -125,6 +125,14 @@ HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (t
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
                   # m/s2 (about double what was asked); the driver took over. Then 0.3 (0.25 following): 50 to 65 mph
                   # took ~22 s. Dec 14, the driver: "a tad bit faster" when a car moves away: 0.4 (0.3), ~17 s
+LAUNCH_FREE_MPH = 20.0  # under this (pulling away from a stop, town speeds) the hold doesn't hold back the speeding up:
+                        # Dec 15 2026 drive, 7:06, 7:14 and 7:16: a lock kept on through a stop behind a car held the
+                        # pickup to FOLLOW_A_MAX (4 mph in 3.5 s while the car ahead was at 8 mph, the gap 4 -> 10 m);
+                        # the driver pressed the gas every time ("slow pickup"). With no lock the model pulls away at
+                        # ~1.9 m/s2, 0 to 15 mph in ~4 s. The gentle caps are for picking back up at speed; under this
+                        # the cap is the driver's own pickup (pickup_a(): 1.8 m/s2, rising at PICKUP_JERK), car close or not
+LAUNCH_EASE_JERK = 0.5  # m/s3: past LAUNCH_FREE_MPH the speeding up eases down to the hold's cap at most this fast
+                        # (1.5 to 0.3 in ~2.4 s), not in one step
 HOLD_JERK = 0.2  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.4 in 2 s), not
                  # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
                  # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
@@ -370,6 +378,7 @@ class PlannerHold:
                ended_path: Path | None = ENDED_PATH, settings=lambda: (True, True)):
     self.reader = reader if reader is not None else HoldReader()
     self.pickup = False  # back on after a light and not up to the locked speed yet: the driver's pickup (a_max())
+    self.launch_ease = False  # came up through LAUNCH_FREE_MPH: easing down to the hold's cap (a_max())
     self.v_hold = 0.0
     self.dt, self.log, self.ended_path, self.settings = dt, log, ended_path, settings
     self.t = 0.0
@@ -533,16 +542,25 @@ class PlannerHold:
 
   def a_max(self, a_prev: float | None = None) -> float:
     """The most speeding up in hold: FOLLOW_A_MAX behind a close car, else HOLD_A_MAX. With a_prev (the planner's
-    last output), it also rises from there (from 0 when braking) at most HOLD_JERK."""
+    last output), it also rises from there (from 0 when braking) at most HOLD_JERK. Under LAUNCH_FREE_MPH (pulling
+    away from a stop, a car close ahead or not) the driver's own pickup instead (pickup_a(), PICKUP_JERK); coming up
+    past it, the speeding up eases down to the cap at LAUNCH_EASE_JERK."""
     cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
     jerk = HOLD_JERK
-    if self.pickup and not self.close:  # back on after a light: the driver's pickup (pickup_a())
+    launch = self.v_ego * MS_TO_MPH < LAUNCH_FREE_MPH
+    if (self.pickup and not self.close) or launch:  # back on after a light, or pulling away: the driver's pickup
       cap, jerk = max(cap, pickup_a(self.v_ego, self.v_hold)), PICKUP_JERK
+      self.launch_ease = self.launch_ease or launch
     if self.cut_in:
       cap = 0.0  # a car just cut in close ahead: no speeding up
     if a_prev is None:
       return cap
-    return min(cap, max(a_prev, 0.0) + jerk * self.dt)
+    out = min(cap, max(a_prev, 0.0) + jerk * self.dt)
+    if self.launch_ease and not launch and not self.cut_in:  # just came up past LAUNCH_FREE_MPH
+      if a_prev > out:
+        return max(out, a_prev - LAUNCH_EASE_JERK * self.dt)
+      self.launch_ease = False  # down to the cap: the hold's usual limits from here
+    return out
 
   @property
   def cut_in(self) -> bool:
