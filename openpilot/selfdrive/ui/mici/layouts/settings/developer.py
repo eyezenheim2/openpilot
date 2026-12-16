@@ -220,10 +220,6 @@ class DeveloperLayoutMici(NavScroller):
                                              description="Experiment, small model only: the narrow road camera spots stop signs " +
                                                          "(YOLO) for the full stop, for cars whose camera only reads speed signs. " +
                                                          "Off while the chestnut is on the port. While on, the car's own stop signs are ignored.")
-    self._passenger_car_toggle = BigParamControl("car on your right", "PassengerCarWarning",
-                                                 description="The driver camera watches the passenger windows: YOLO " +
-                                                             "by day, headlights at night. A car that stays on your right " +
-                                                             "for 5 s at 25 mph or more: \"Car on your right.\" Warns only.")
     self._potholes_toggle = BigParamControl("pothole map", "RecordPotholes",
                                             description="Note each sharp jolt the comma feels while driving " +
                                                         "(potholes, bad patches, bumps) with where it happened. " +
@@ -339,7 +335,6 @@ class DeveloperLayoutMici(NavScroller):
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._yolo_stop_toggle,
-      self._passenger_car_toggle,
       self._potholes_toggle,
       self._share_potholes_toggle,
       self._small_toggle,
@@ -379,7 +374,6 @@ class DeveloperLayoutMici(NavScroller):
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("YoloStopSign", self._yolo_stop_toggle),
-      ("PassengerCarWarning", self._passenger_car_toggle),
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotSmall", self._small_toggle),
