@@ -1,4 +1,4 @@
-"""A purple border round the stock driving view while a speed lock is on (selfdrive/car/speed_lock.py), SpeedLockBorder:
+"""A purple border round the driving view (normal, gta and top view) while a speed lock is on (selfdrive/car/speed_lock.py), SpeedLockBorder:
   - locked, keeping your speed: purple
   - locked, a car close ahead holding you under the locked speed: dimmer purple (you'll follow it back up)
   - the lock ended: it fades out (the caption and the narrator say why)
