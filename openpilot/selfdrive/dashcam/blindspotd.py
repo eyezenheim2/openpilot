@@ -44,6 +44,9 @@ RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera
 # brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
 STEADY_FPS = False
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
+# a swipe right on the comma 3X's driving screen: the side camera full screen for a few seconds. The screen writes
+# the time.monotonic() it ends to this file; until then the side camera's picture is made as if signalling right
+PEEK_PATH = '/dev/shm/blindspot_peek'
 # Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 7 HIGH_BEAM_HOLD. On the 2025 Accord it flips
 # once per push of the stalk forward (a scan: 5 pushes, 5 flips), so every change is one push. (Was byte 5 bit 5
 # HIGH_BEAM_FLASH, the stalk pulled.)
@@ -264,6 +267,15 @@ def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_ri
   return slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front'), False
 
 
+def peek_until(path: str = PEEK_PATH) -> float:
+  """When the screen's side camera peek ends (time.monotonic(), shared by all processes), 0 if none."""
+  try:
+    with open(path) as f:
+      return float(f.read().strip() or 0)
+  except (OSError, ValueError):
+    return 0.0
+
+
 def stalk_pushed(frames) -> bool | None:
   """The HIGH_BEAM_HOLD bit (it flips with each push of the stalk forward) from the car's stalk message in one `can`
   packet, or None if it isn't in this one."""
@@ -443,6 +455,7 @@ def main():
   signal.signal(signal.SIGINT, on_stop)
   signal.signal(signal.SIGTERM, on_stop)
   next_status = next_rec = next_preview = next_params = 0.0
+  peek_end, next_peek = 0.0, 0.0  # the comma 3X's swipe right (PEEK_PATH), read a few times a second
   sharing, next_share_check = False, 0.0  # home sentry wants the frames for comma connect (usb_share.py)
   stop_signs, next_sign_frame = False, 0.0  # YoloStopSign: the front camera's newest frame for stopsignd.py
   side_pics = params.get_bool(side_rec.PARAM)  # SideCamRecord: the right camera's pictures for YOLO (side_rec.py)
@@ -796,11 +809,14 @@ def main():
       # the blinker view: the camera on the side being signalled (view_camera(): the only camera goes with the side
       # its port is saved as, left unless it's the right one);
       # with no blinker, the rear camera for a while after a flash
-      if view and now >= next_preview and slots:
-        blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
+      if now >= next_peek:
+        peek_end, next_peek = peek_until(), now + 0.2
+      peek = now < peek_end  # the comma 3X's swipe right: the side camera, whatever BlindspotCamView says
+      if (view or peek) and now >= next_preview and slots:
+        blinker = (sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)) or peek
         stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
         rear = not blinker and now < rear_until and stalk_cam is not None
-        src, right = view_camera(slots, bool(sm.seen['carState'] and sm['carState'].rightBlinker), rear, stalk_cam, lone_right)
+        src, right = view_camera(slots, bool(sm.seen['carState'] and sm['carState'].rightBlinker) or peek, rear, stalk_cam, lone_right)
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
           if (rgba := preview_rgba(ensure_dht(src.frame), psize, mirror=src.role != 'front')) is not None:
