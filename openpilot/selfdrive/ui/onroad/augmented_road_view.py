@@ -59,6 +59,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._press_pos: tuple[float, float] | None = None
     self._side_from, self._side_until = 0.0, 0.0  # the side camera peek (a swipe right), time.monotonic()
     self._side_views = None  # (right camera, left or only camera) views, made on first use
+    self._four_icons = None  # the comma four's driving screen icons (four_icons.py), made on first use
+    self._four_icons_failed = False  # set if they ever error: the screen goes on without them
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -129,6 +131,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._draw_side_peek()  # under the speed and openpilot's alerts
     self._hud_renderer.render(self._content_rect)
+    self._draw_four_icons()
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
@@ -182,6 +185,21 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       return
     if now - self._side_from >= SIDE_NO_PICTURE_S:
       self._draw_side_message("No side camera picture")
+
+  def _draw_four_icons(self) -> None:
+    """The comma four's icons (temperature, battery, date, clock, PRNDL, brake %...), under openpilot's alerts."""
+    if self._four_icons_failed:
+      return
+    try:
+      if self._four_icons is None:
+        from openpilot.selfdrive.ui.onroad.four_icons import FourIcons
+        self._four_icons = FourIcons()
+      sm = ui_state.sm
+      alert = sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none
+      self._four_icons.render(self._content_rect, alert, sm['radarState'].leadOne.present)
+    except Exception:
+      cloudlog.exception("the comma four's icons failed, the screen goes on without them")
+      self._four_icons_failed = True
 
   def _draw_side_message(self, text: str) -> None:
     font = gui_app.font(FontWeight.BOLD)
