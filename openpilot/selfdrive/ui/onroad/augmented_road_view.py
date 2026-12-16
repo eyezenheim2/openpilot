@@ -1,6 +1,7 @@
 import numpy as np
 import raylib_nb as rl
 from openpilot.cereal import log
+from openpilot.common.swaglog import cloudlog
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -36,6 +37,8 @@ BORDER_COLORS = {
 WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
+# top view on this bigger screen: a lower, closer chase camera and the scene lower down, so the cars ahead show under the speed
+TOP_VIEW_CENTER_Y, TOP_VIEW_CAM_HEIGHT, TOP_VIEW_CAM_BACK = 0.64, 5.0, 10.0
 
 
 class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
@@ -44,6 +47,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     AugmentedRoadViewSP.__init__(self)
     self._set_placeholder_color(BORDER_COLORS[UIStatus.DISENGAGED])
     self._speed_lock_border = None  # the speed lock's purple border, made on first draw
+    self._top_view = None  # the comma four's top view (OnroadStyle 2), made on first use
+    self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -76,6 +81,19 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       rect.height - 2 * UI_BORDER_SIZE,
     )
 
+    # the comma four's top view (OnroadStyle 2): a bird's-eye scene from the model instead of the camera
+    top_view = ui_state.onroad_style == 2 and not self._top_view_failed
+    if top_view:
+      try:
+        if self._top_view is None:
+          from openpilot.selfdrive.ui.mici.onroad.top_view import TopView
+          self._top_view = TopView(center_y=TOP_VIEW_CENTER_Y, cam_height=TOP_VIEW_CAM_HEIGHT, cam_back=TOP_VIEW_CAM_BACK)
+        self._top_view.prepare(self._content_rect)
+      except Exception:
+        cloudlog.exception("top view failed, falling back to camera view")
+        self._top_view_failed = True
+        top_view = False
+
     # Enable scissor mode to clip all rendering within content rectangle boundaries
     # This creates a rendering viewport that prevents graphics from drawing outside the border
     rl.begin_scissor_mode(
@@ -85,11 +103,19 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       int(self._content_rect.height)
     )
 
-    # Render the base camera view
-    super()._render(self._content_rect)
+    if top_view:
+      try:
+        self._top_view.draw(self._content_rect)
+      except Exception:
+        cloudlog.exception("top view failed, falling back to camera view")
+        self._top_view_failed = True
+        top_view = False
+    if not top_view:
+      # Render the base camera view
+      super()._render(self._content_rect)
 
-    # Draw all UI overlays
-    self.model_renderer.render(self._content_rect)
+      # Draw all UI overlays
+      self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
