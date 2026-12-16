@@ -32,6 +32,7 @@ SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # dashcam.STATUS_PATH
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one)
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
+PEEK_PATH = '/dev/shm/blindspot_peek'  # blindspotd.PEEK_PATH: the comma 3X's swipe right, the side camera for a while
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
 PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
 INSET_SIZE = (120, 90)  # the small view on screen: clear of the speed above and the PRNDL and gauge row to the right
@@ -221,19 +222,21 @@ class BlindspotIndicator:
         pass
     return self._tex is not None and now - self._preview_new_at < PREVIEW_STALE_S
 
-  def render_view(self, content: rl.Rectangle, show: bool, full: bool = False) -> None:
-    """The side camera's (mirrored) picture: small in the left of the camera view, or filling it (`full`)."""
+  def render_view(self, content: rl.Rectangle, show: bool, full: bool = False) -> bool:
+    """The side camera's (mirrored) picture: small in the left of the camera view, or filling it (`full`).
+    True if it was drawn (a fresh picture)."""
     if not show or not self._update_preview():
-      return
+      return False
     if full:
       self._render_full(content)
-      return
+      return True
     w, h = INSET_SIZE  # fixed on screen, whatever the preview's resolution
     x, y = content.x + 8, content.y + content.height - h - 10
     rl.draw_rectangle_rec(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), rl.Color(0, 0, 0, 200))
     rl.draw_texture_pro(self._tex, rl.Rectangle(0, 0, self._tex_size[0], self._tex_size[1]), rl.Rectangle(x, y, w, h),
                         rl.Vector2(0, 0), 0.0, rl.WHITE)
     rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
+    return True
 
   def _render_full(self, content: rl.Rectangle) -> None:
     """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly."""
