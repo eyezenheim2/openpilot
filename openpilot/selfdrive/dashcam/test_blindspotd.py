@@ -132,3 +132,19 @@ def test_drops_carry_over_only_a_restart(tmp_path):
   b.save_drops(5, 90.0, path)
   assert b.load_drops(100.0, path) == 5  # it restarted itself 10 s ago: same drive
   assert b.load_drops(90.0 + b.DROPS_CARRY_S + 1, path) == 0
+
+
+def test_view_camera_follows_the_side_a_lone_camera_is_saved_as():
+  from openpilot.selfdrive.dashcam.blindspotd import view_camera
+  lone = {None: 'cam'}
+  # Dec 15 2026: one camera on the right side, its port saved as right: the right blinker shows it, the left doesn't
+  assert view_camera(lone, True, False, None, True) == ('cam', True)
+  assert view_camera(lone, False, False, None, True) == (None, False)
+  # a lone camera not saved as the right one: the left blinker's, as before
+  assert view_camera(lone, False, False, None, False) == ('cam', False)
+  assert view_camera(lone, True, False, None, False) == ('cam', False)
+  # several cameras: by role
+  both = {'left': 'L', 'right': 'R'}
+  assert view_camera(both, True, False, None, False) == ('R', True)
+  assert view_camera(both, False, False, None, False) == ('L', False)
+  assert view_camera({'left': 'L', 'rear': 'B'}, False, True, 'B', False) == ('B', False)  # after a flash: the rear

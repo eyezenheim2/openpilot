@@ -366,13 +366,14 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SpeedLockPedestrian", {PERSISTENT | BACKUP, BOOL, "1"}},  // a person or bike ahead (the comma camera's YOLO, YoloStopSign) ends a speed lock
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"YoloStopSign", {PERSISTENT | BACKUP, BOOL, "0"}},  // small model only: the narrow road camera (YOLO) confirms stop signs (stopsignd)
-    {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // passengerd: a car camping in the passenger-side blind spot (driver camera)
+    {"PassengerCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // no switch anymore (the side camera does this job: SideCarWarning); passengerd only runs by hand
     {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
     {"SharePotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // swap pothole spots (never near where you park) with other commas via a shared Google Drive folder (potholes/share.py)
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
     {"BlindspotCamPorts", {PERSISTENT | BACKUP, STRING}},  // {"left": "3-1.2", ...}: which USB port is which camera (blindspot/cameras.py)
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
     {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},
+    {"SideCarWarning", {PERSISTENT | BACKUP, BOOL, "0"}},  // a car in the right blind spot, from the USB right camera (sided.py): warns only
     {"SideCamRecord", {PERSISTENT | BACKUP, BOOL, "0"}},  // the right USB camera's pictures for YOLO, /data/media/0/sidecam (side_rec.py)
     {"HomeFeatures", {PERSISTENT | BACKUP, BOOL, "0"}},  // master switch for the at-home modes (onroad at home, smart camera, selfie, wifi webcam, YouTube live); off: stock
     {"GoLive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // go_live.py: streaming to YouTube (not on a drive); off after a reboot
