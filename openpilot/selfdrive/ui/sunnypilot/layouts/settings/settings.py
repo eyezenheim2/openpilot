@@ -10,6 +10,7 @@ from enum import IntEnum
 import raylib_nb as rl
 from openpilot.selfdrive.ui.layouts.settings import settings as OP
 from openpilot.selfdrive.ui.layouts.settings.firehose import FirehoseLayout
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.extras import ExtrasLayout
 from openpilot.selfdrive.ui.layouts.settings.toggles import TogglesLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise import CruiseLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.developer import DeveloperLayoutSP
@@ -50,6 +51,7 @@ PanelType = IntEnum(
     "NAVIGATION",
     "TRIPS",
     "VEHICLE",
+    "EXTRAS",
   ],
   start=0,
 )
@@ -124,6 +126,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
       # PanelType.NAVIGATION: PanelInfo(tr_noop("Navigation"), NavigationLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_map.png"),
       PanelType.TRIPS: PanelInfo(tr_noop("Trips"), TripsLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_trips.png"),
       PanelType.VEHICLE: PanelInfo(tr_noop("Vehicle"), VehicleLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"),
+      PanelType.EXTRAS: PanelInfo(tr_noop("Extras"), ExtrasLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_toggle.png"),
       PanelType.FIREHOSE: PanelInfo(tr_noop("Firehose"), FirehoseLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_firehose.png"),
       PanelType.DEVELOPER: PanelInfo(tr_noop("Developer"), DeveloperLayoutSP(), icon="icons/shell.png"),
     }

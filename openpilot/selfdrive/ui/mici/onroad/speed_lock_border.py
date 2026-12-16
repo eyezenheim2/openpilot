@@ -24,7 +24,8 @@ PARAM_S = 2.0  # s between looks at the setting
 
 
 class SpeedLockBorder:
-  def __init__(self):
+  def __init__(self, roundness: float = ROUNDNESS):
+    self._roundness = roundness  # the view's rounded corners (the comma 3X's driving view: 0.12)
     self._watch = speed_lock.HoldWatch()
     self._kph: float | None = None
     self._next_watch = 0.0
@@ -69,7 +70,7 @@ class SpeedLockBorder:
     if alpha <= 0.01:
       return
     w, h = rect.width, rect.height
-    radius = ROUNDNESS * min(w, h) / 2
+    radius = self._roundness * min(w, h) / 2
     for d0, d1, k in GLOW:
       # raylib draws a rounded outline outside its rectangle: an inner rectangle d1 in, with the corners' radius less
       # d1, and a line d1 - d0 thick fills the band d0..d1 in from the edge, following the rounded corners
