@@ -29,6 +29,7 @@ from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import REAR_PREVIEW_PATH, RIGHT_PREVIEW_PATH, BlindspotIndicator
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.top_view import TopView
+from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
@@ -243,6 +244,7 @@ class AugmentedRoadView(CameraView):
     self._right_view = BlindspotIndicator(RIGHT_PREVIEW_PATH)  # the right side camera, while signalling right
     self._rear_view = BlindspotIndicator(REAR_PREVIEW_PATH)  # the rear camera, after pushing the high-beam stalk
     self._alert_renderer = AlertRenderer()
+    self._speed_lock_border = SpeedLockBorder()  # the purple edge while a speed lock is on, as in the normal view
     self._drive_narrator = DriveNarrator()
     self._pothole_sign = PotholeSign()
     self._temp_badge = TempBadge()  # the comma's temperature, top right
@@ -537,6 +539,8 @@ class AugmentedRoadView(CameraView):
     if ui_state.started:
       self._learning_ring.render(self._net_badge.left - net_badge.GAP, self._content_rect.y + net_badge.MARGIN, ui_state.sm)
     self._voice.render(self._content_rect)
+    # a speed lock on: the purple edge (speed_lock_border.py), gta and top view too, under openpilot's alerts
+    self._speed_lock_border.render(self._content_rect, hidden=alert_to_render is not None)
     # Keep alert popups above the HUD text and background.
     self._alert_renderer.render(self._content_rect)
     self._open_voice_panel()
