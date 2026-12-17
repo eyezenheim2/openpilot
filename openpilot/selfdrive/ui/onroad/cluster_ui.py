@@ -70,6 +70,11 @@ def glass(r: rl.Rectangle, radius: float = RADIUS) -> None:
   rl.draw_rectangle_rounded_lines_ex(r, rn, 16, 2, GLASS_EDGE)
 
 
+def triangle(a, b, c, color: rl.Color) -> None:
+  """A filled triangle (this raylib build has no draw_triangle: a 3-point fan, as blendful.py draws its arrows)."""
+  rl.draw_triangle_fan([a, b, c], 3, color)
+
+
 def fade(c: rl.Color, a: float) -> rl.Color:
   return rl.Color(c.r, c.g, c.b, max(0, min(255, round(c.a * a))))
 
@@ -462,7 +467,7 @@ class ClusterUI:
       right_x -= 40
     if self._uploading:
       ax = right_x - 10
-      rl.draw_triangle(rl.Vector2(ax, cy - 18), rl.Vector2(ax - 11, cy - 4), rl.Vector2(ax + 11, cy - 4), GREEN)
+      triangle(rl.Vector2(ax, cy - 18), rl.Vector2(ax - 11, cy - 4), rl.Vector2(ax + 11, cy - 4), GREEN)
       rl.draw_rectangle_rec(rl.Rectangle(ax - 4, cy - 5, 8, 20), GREEN)
       right_x -= 34
     right_x = self._draw_network(right_x, cy, sm) - 30
@@ -554,9 +559,9 @@ class ClusterUI:
     a = rl.Vector2(cx + 2 * side, cy - 20)
     c = rl.Vector2(cx + 2 * side, cy + 20)
     if side < 0:
-      rl.draw_triangle(tip, c, a, color)
+      triangle(tip, c, a, color)
     else:
-      rl.draw_triangle(tip, a, c, color)
+      triangle(tip, a, c, color)
     rl.draw_rectangle_rec(rl.Rectangle(cx - 20 if side > 0 else cx - 4, cy - 8, 24, 16), color)  # the shaft, into the head
 
   # ---------- blind spots ----------
