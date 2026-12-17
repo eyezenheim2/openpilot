@@ -15,7 +15,7 @@ This branch is planted-steering-sliders plus everything comma added up to openpi
 
 ## What's kept from your branch on purpose
 
-- **The comma's operating system stays on AGNOS 20.6.** comma's 1.0 asks for 20.8. You chose not to update it.
+- **The comma's operating system is AGNOS 20.8**, the version comma's openpilot 1.0 asks for (e3ede2a5b). The comma updates AGNOS itself on the first boot after installing this branch: it takes a few minutes and reboots, so do it parked on Wi-Fi. The `UI` branch stays on 20.6.
 - **Your driving screen.** Where comma's screen changes clashed with yours, yours were kept: the Tesla-style view, the rainbow path, the torque bar, the setup screens and the badges.
 - **No new training at startup.** comma's 1.0 asks every device to redo the training. This branch doesn't.
 - **The big model (chestnut) still works.** comma's 1.0 turns it off for everyone.
