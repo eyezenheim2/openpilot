@@ -66,7 +66,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._four_icons_failed = False  # set if they ever error: the screen goes on without them
     self._cluster = None  # the car dashboard screen (cluster_ui.py), made on first use
     self._cluster_failed = False  # set if it ever errors: the regular screen comes back
-    self._tap_bar = TapBar()  # the comma four's camera offset / damping / centering bar, a tap opens it (tap_bar.py)
+    self._tap_bar = TapBar()  # the camera offset / steer ratio / speaker volume bar, a tap opens it (tap_bar.py)
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -159,7 +159,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # the tap bar last, across the whole screen: over the sidebar too
     if self._tap_bar.is_open(time.monotonic()):
-      self._tap_bar.draw(self._content_rect, ui_state.params)
+      self._tap_bar.draw(self._content_rect, ui_state.params, self._learned_ratio())
 
   def _handle_mouse_press(self, mouse_pos):
     self._press_pos = (mouse_pos.x, mouse_pos.y)
@@ -185,7 +185,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if abs(dx) > TAP_MAX_MOVE or abs(dy) > TAP_MAX_MOVE:  # some other swipe: nothing
       return
     if self._tap_bar.is_open(now):
-      offset = self._tap_bar.tap(now, mouse_pos.x, self._content_rect, ui_state.params)
+      offset = self._tap_bar.tap(now, mouse_pos.x, self._content_rect, ui_state.params, self._learned_ratio(),
+                                 ui_state.sm['carState'].vEgo)
       if offset is not None:
         self.model_renderer._camera_offset = offset
       return
@@ -193,6 +194,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._click_callback()
     if ui_state.started:
       self._tap_bar.open(now)
+
+  @staticmethod
+  def _learned_ratio() -> float:
+    """The steer ratio openpilot has learned (paramsd), 0 until it has one: the tap bar's STEER RATIO."""
+    sm = ui_state.sm
+    return float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0
 
   def _set_side_peek(self, now: float, until: float) -> None:
     from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PEEK_PATH
