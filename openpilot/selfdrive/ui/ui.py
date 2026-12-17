@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui import rec_light
 from openpilot.selfdrive.ui.mici import calibration_notice, fingerprint_notice, new_car_notice
 from openpilot.selfdrive.ui.ui_state import device, ui_state
+from openpilot.selfdrive.voice import clip_maker
 
 BIG_UI = gui_app.big_ui()
 
@@ -52,6 +53,7 @@ def main():
   for should_render, frame_time, cpu_time in gui_app.render():
     extra_start = time.monotonic()
     ui_state.update()
+    clip_maker.check(ui_state)  # parked: make any narrator voice clips still missing (the 3X has no git pull screen)
     if not BIG_UI:
       new_car_notice.check()  # first time in a car it hasn't seen: the "new car, calibration reset" popup
       calibration_notice.check()  # auto restore calibration: "calibrating", "backup found", "calibration restored"
