@@ -3540,8 +3540,8 @@
               "widget": "option",
               "title": "Adjust Camera Offset",
               "description": "Virtually shift camera's perspective to move model's center to Left(+ values) or Right (- values)",
-              "min": -0.35,
-              "max": 0.35,
+              "min": -0.5,
+              "max": 0.5,
               "step": 0.01,
               "unit": "meters",
               "enablement": [

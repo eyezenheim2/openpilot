@@ -399,7 +399,7 @@ class AugmentedRoadView(CameraView):
       midpoint = self.rect.x + self.rect.width / 2
       step = -0.01 if mouse_pos.x < midpoint else 0.01
       value = float(ui_state.params.get("CameraOffset", return_default=True))
-      value = round(max(-0.35, min(0.35, value + step)), 2)
+      value = round(max(-0.50, min(0.50, value + step)), 2)
       ui_state.params.put("CameraOffset", value)
       self._camera_offset_value = value
       self._model_renderer._camera_offset = value

@@ -55,7 +55,7 @@ WEBCAM_STATUS = '/dev/shm/webcam.json'  # webcam.py's state
 RECORD_BUTTON_R = 34  # px: the selfie view's record button
 SWITCH_S = 2.0  # s the recorder is off while it restarts for a new camera (the manager looks twice a second)
 OFFSET_BAR_S = 5.0  # s the camera offset bar stays open after a tap (the top view's)
-OFFSET_LIMIT = 0.35  # m, either way
+OFFSET_LIMIT = 0.50  # m, either way
 SMART_CAMERA_ORDER = (3, 0, 1, 2)  # a tap in smart camera mode: all, road, wide, selfie (SmartCameraView)
 
 

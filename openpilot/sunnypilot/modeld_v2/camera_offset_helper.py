@@ -8,7 +8,7 @@ import numpy as np
 
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 
-MAX_CAMERA_OFFSET = 0.35  # m, the settings' range
+MAX_CAMERA_OFFSET = 0.50  # m, the settings' range
 
 
 class CameraOffsetHelper:

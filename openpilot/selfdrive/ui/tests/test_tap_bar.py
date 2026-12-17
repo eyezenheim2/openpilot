@@ -43,8 +43,8 @@ def test_taps_step_the_camera_offset_and_keep_it_open():
 
 
 def test_the_offset_stops_at_its_ends():
-  assert step_offset(0.35, True) == 0.35
-  assert step_offset(-0.35, False) == -0.35
+  assert step_offset(0.50, True) == 0.50 and step_offset(0.35, True) == 0.36
+  assert step_offset(-0.50, False) == -0.50
 
 
 def test_swipes_go_to_steer_ratio_and_speaker_volume_and_back():

@@ -86,7 +86,7 @@ def test_camera_offset_waits_for_the_wheel_one_step_at_a_time(tmp_path):
 
 
 def test_camera_offset_limit(tmp_path):
-  s, _ = _voice(tmp_path, CameraOffset=0.35)
+  s, _ = _voice(tmp_path, CameraOffset=0.50)
   s.hear("hey comma move left".split(), 0.0)
   assert s.prompt is None and s.state(0.0)["caption"] == "That's as far as it goes"
 

@@ -16,7 +16,7 @@ BAR_S = 5.0
 SCALE = 2.5  # the four's bar drawn this much bigger
 SWIPE_SCALE = 2.0  # the four's swipe distance (bar_pages.SWIPE_MIN_DX, 80 px) this much longer here: 160 px
 TAP_MAX_MOVE = 40.0  # px: more than this is a swipe, not a tap
-OFFSET_RANGE, OFFSET_STEP = 0.35, 0.01  # m, as on the four and in Settings > Models > Adjust Camera Offset
+OFFSET_RANGE, OFFSET_STEP = 0.50, 0.01  # m, as on the four and in Settings > Models > Adjust Camera Offset
 PAGES = ("CAMERA OFFSET", "STEER RATIO", "SPEAKER VOLUME")
 OFFSET_PAGE, RATIO_PAGE, VOLUME_PAGE = range(3)
 # STEER RATIO: the fixed steer ratio, as the voice assistant sets it (voiced.py _ratio(), controlsd): RATIO_STEP a tap,
