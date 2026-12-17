@@ -160,6 +160,13 @@ class SelfdriveD(CruiseHelper):
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     self.ignored_processes = {'mapd', }
+    # the fork's add-ons: none of them steer, brake or plan, so one crashing gets a small
+    # warning ("Add-on Stopped") instead of the red "Process Not Running" takeover
+    self.addon_processes = {
+      'blackboxd', 'blackbox_syncd', 'voiced', 'connect_overlayd', 'knockd', 'stop_recorderd',
+      'steer_recorderd', 'car_profiles_sd', 'blindspotd', 'sided', 'blindspot_smalld',
+      'selfie_recd', 'sentry_recd', 'golived', 'webcamd', 'potholed',
+    }
 
     # Determine startup event
     is_remote = build_metadata.openpilot.comma_remote or build_metadata.openpilot.sunnypilot_remote
@@ -424,7 +431,9 @@ class SelfdriveD(CruiseHelper):
       if not_running != self.not_running_prev:
         cloudlog.event("process_not_running", not_running=not_running, error=True)
       self.not_running_prev = not_running
-    if self.sm.recv_frame['managerState'] and (not_running - self.ignored_processes):
+    if self.sm.recv_frame['managerState'] and (not_running & self.addon_processes):
+      self.events_sp.add(custom.OnroadEventSP.EventName.addonNotRunning)
+    if self.sm.recv_frame['managerState'] and (not_running - self.ignored_processes - self.addon_processes):
       self.events.add(EventName.processNotRunning)
     else:
       if not SIMULATION and not self.rk.lagging:
