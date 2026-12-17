@@ -5,6 +5,8 @@ openpilot (sunnypilot) on a comma four, Honda Accord
 
 > Experimental. The driver is always in charge.
 
+Testing it? Start with the tester's guide: [SPEED_LOCK_TESTING.md](SPEED_LOCK_TESTING.md).
+
 ## Why Speed Lock
 
 Different driving models behave differently, so your mileage may vary. Some are very good, but some slow down on an
@@ -40,8 +42,9 @@ connect's qcamera video and in the Drive video that goes to Google Drive. The na
 second, and the videos read it from there. Drives recorded before this update have no purple frame. With the setting
 off, the videos stay green.
 
-- It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
-  stays, locked at it.
+- From the set speed openpilot engaged with (the Initial Max Speed, 65 on the 3X), it takes the speed you let go at,
+  even lower (Dec 17 2026: let go at 31 with 65 set, it locks 30). A set speed you changed yourself (buttons, voice) is
+  only ever **raised**: let go under it and the set speed stays, locked at it.
 - Never over **70 mph** (Dec 14 2026, was 80): let go faster and the set speed is 70.
 - Your pickup (Dec 14 2026): when Speed Lock comes back on after a red light (at 15 mph), it climbs to the locked
   speed like you do: 15 to 30 mph in about 5 seconds, easing off over the last 5 mph. It's a table tuned by hand
