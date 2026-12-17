@@ -47,6 +47,9 @@ REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, a
 # a swipe right on the comma 3X's driving screen: the side camera full screen for a few seconds. The screen writes
 # the time.monotonic() it ends to this file; until then the side camera's picture is made as if signalling right
 PEEK_PATH = '/dev/shm/blindspot_peek'
+# BlindspotLoneRight (settings: One Camera on the Right): with only one USB camera plugged in, it's the right side camera,
+# shown full screen on the RIGHT blinker (the same as saving its port as 'right' with cameras.py, no command needed)
+LONE_RIGHT_PARAM = "BlindspotLoneRight"
 # Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 7 HIGH_BEAM_HOLD. On the 2025 Accord it flips
 # once per push of the stalk forward (a scan: 5 pushes, 5 flips), so every change is one push. (Was byte 5 bit 5
 # HIGH_BEAM_FLASH, the stalk pulled.)
@@ -411,6 +414,7 @@ def main():
 
   slots: dict[str | None, CamSlot] = {}  # role -> slot: one per camera plugged in
   lone_right = False  # one camera, its port saved as the right one: it's the right blinker's (view_camera())
+  lone_right_param = params.get_bool(LONE_RIGHT_PARAM)  # BlindspotLoneRight: the only camera is the right one
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
@@ -494,6 +498,8 @@ def main():
       if now >= next_params:
         record = params.get_bool("BlindspotCamRecord") or sentry  # sentry records whatever Record says
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
+        if params.get_bool(LONE_RIGHT_PARAM) != lone_right_param:
+          lone_right_param, next_cams = not lone_right_param, 0.0  # switched in settings: re-check which side right away
         sentry = params.get_bool("BlindspotCamSentry")
         car_sentry = params.get_bool(CAR_SENTRY_PARAM)
         stop_signs = params.get_bool(stopsignd.PARAM)
@@ -512,7 +518,7 @@ def main():
         found = {c['port']: c for c in find_uvc_cameras()}
         saved = cameras.saved_roles(params)
         roles = cameras.assign(list(found), saved)
-        lone_right = None in roles and saved.get('right') == roles[None]
+        lone_right = None in roles and (saved.get('right') == roles[None] or lone_right_param)
         if dict(roles) != {r: sl.port for r, sl in slots.items()}:
           gone = [r for r, sl in slots.items() if roles.get(r) != sl.port]
           if gone or (None in roles) != (None in slots):

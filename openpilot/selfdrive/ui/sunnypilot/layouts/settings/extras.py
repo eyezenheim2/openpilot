@@ -25,7 +25,7 @@ SECTIONS = (
   ("Stop-Line Assist", ("StopLineAssist", "CaliforniaStop", "YoloStopSign")),
   ("Planted Steering", ("PlantedSteering", "PlantedDamping", "PlantedCentering")),
   ("Steer Ratio", ("FixedSteerRatioEnabled", "FixedSteerRatio")),
-  ("Blind-Spot Camera", ("BlindspotCam", "BlindspotCamView", "SideCarWarning", "SideCamRecord", "BlindspotCamRecord",
+  ("Blind-Spot Camera", ("BlindspotCam", "BlindspotCamView", "BlindspotLoneRight", "SideCarWarning", "SideCamRecord", "BlindspotCamRecord",
                          "BlindspotCamFormat", "BlindspotCamFollow", "BlindspotSmall", "ConnectOverlay", "BlindspotMic",
                          "ShowBatteryBadge")),
   ("Drive Narration", ("DriveNarration", "DriveNarrationVoice", "DriveNarrationVoiceId", "DriveNarrationVolume",

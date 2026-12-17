@@ -406,6 +406,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CarSentryActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // car off, sentry on, no USB camera: onroad for the comma's cameras (car_sentry.py)
     {"BlindspotSentryStopped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // low car battery / time limit  // 0 video (.avi, 30 fps), 1 JPEG frames at 2/s for detector tests
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
+    {"BlindspotLoneRight", {PERSISTENT | BACKUP, BOOL, "0"}},  // one USB camera only: it's the right side camera (shown on the right blinker), not the left
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"LaneCenteringPauseOnSignal", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"LaneCenterOffset", {PERSISTENT | BACKUP, FLOAT, "0.0"}},

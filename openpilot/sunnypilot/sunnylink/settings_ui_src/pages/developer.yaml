@@ -549,6 +549,14 @@ sections:
     - type: param
       key: BlindspotCam
       equals: true
+  - key: BlindspotLoneRight
+    widget: toggle
+    title: One Camera on the Right
+    description: "With only one USB camera plugged in: on, it's the right side camera and fills the screen while you signal right; off, it's the left one (left blinker). With two or more cameras, each keeps the side it's set up as."
+    enablement:
+    - type: param
+      key: BlindspotCam
+      equals: true
   - key: ShowBatteryBadge
     widget: toggle
     title: Car Battery Icon
