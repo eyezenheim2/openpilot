@@ -16,8 +16,9 @@ started and why the last one ended; the planner (HoldReader) only believes a fre
 The planner's side (PlannerHold, lift): in Experimental Mode the driving model is one of the limits on the speed, and
 it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the cruise
 accel toward the held speed, but never while a car ahead is seen (LEAD_KEEP_S; radar or camera, any distance: the
-model slows for it as it likes, the hold stays on and picks back up once it's gone), unless that car is well ahead
-(not close) and pulling away (PULL_AWAY_*). Everything else still slows the car: a lead car (radar, the MPC),
+model slows for it as it likes, the hold stays on and picks back up once it's gone), unless that car is pulling away:
+well ahead (not close) with the gap growing, or faster than us (PULL_AWAY_DV) with the gap growing and past the
+following distance (PULL_AWAY_GAP_S), or past it with the gap growing twice as fast (PULL_AWAY_*). Everything else still slows the car: a lead car (radar, the MPC),
 the model braking firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the
 speed now: a curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
@@ -120,6 +121,14 @@ LEAD_KEEP_S = 2.0  # s: a car ahead seen (radar or camera, any distance) this re
 PULL_AWAY_S = 3.0  # s
 PULL_AWAY_M = 2.0  # m
 PULL_AWAY_AVG_S = 0.5  # s
+# A close car pulling away counts too (Dec 17 2026 drive, lock 64-65, Experimental, aggressive): the car ahead sped up
+# 50 -> 54 mph, the gap 51 -> 103 m, and the model held 49 mph for ~8 s; at 26-33 mph it went 30 -> 40 mph, 45 -> 80 m,
+# and the model held ~0 for ~10 s ("won't accelerate when the lead car is accelerating"). "Close" (FOLLOW_GAP_S /
+# KEEP_GAP_S) reaches 70-90 m at those speeds, so the rule above never let go. Now a car faster than us by PULL_AWAY_DV,
+# its gap growing (as above) and past PULL_AWAY_GAP_S of following, is pulling away too: the model is lifted toward the
+# held speed and the speeding up is capped at HOLD_A_MAX, not FOLLOW_A_MAX. The MPC still keeps the safe gap behind it.
+PULL_AWAY_DV = 0.8  # m/s (~1.8 mph) faster than us (radar speed noise is ~0.3)
+PULL_AWAY_GAP_S = 1.5  # s of following (at our speed, plus FOLLOW_GAP_M): nearer than this it isn't pulling away yet
 FOLLOW_A_MAX = 0.3  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
 HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
@@ -216,6 +225,12 @@ class SpeedLock:
     self.since = 0.0  # when the hold started: tells the planner one hold from the next
     self.why = ''  # why the last hold ended
     self.next_write = 0.0
+    # the set speed openpilot started with when it engaged (the Initial Max Speed setting, or the last one on resume):
+    # while it's still that, a hold is at the speed let go at, lower or not (Dec 17 2026: the 3X starts at 65, and the
+    # gas held at 26 mph on a 40 road locked 64, so the model was never helped: over the limit). Once the driver (or a
+    # hold) changes it, it's only ever raised, as before.
+    self.engaged = False
+    self.initial_kph: float | None = None
 
   def _read_settings(self, now: float) -> None:
     if now < self.next_param:
@@ -233,6 +248,13 @@ class SpeedLock:
     self._read_settings(now)
     mph = v_ego * MS_TO_MPH
     new_kph = None
+    if engaged and not self.engaged:
+      self.initial_kph = v_cruise_kph
+    elif not engaged or (self.initial_kph is not None and abs(v_cruise_kph - self.initial_kph) > 0.6):
+      self.initial_kph = None  # disengaged, or the set speed changed since engaging: no longer the initial one
+    if button:
+      self.initial_kph = None  # a cruise button (or voice): the set speed is the driver's now
+    self.engaged = engaged
     if not self.on or not engaged or brake or button:
       self.gas_since = None
       self._end(now, 'switched off' if not self.on else 'disengaged' if not engaged else 'brake' if brake else 'cruise button')
@@ -263,14 +285,17 @@ class SpeedLock:
       let_go_kph = float(min(round(v_ego * 3.6 / step) * step, CEILING_KPH))
     else:
       let_go_kph = min(round(mph / step) * step, CEILING_MPH) * MPH_TO_KPH
-    raised = let_go_kph > v_cruise_kph + 0.6
-    hold_kph = let_go_kph if raised else v_cruise_kph  # never lowered
+    initial = self.initial_kph is not None  # still the set speed openpilot engaged with: lowered to the let-go speed too
+    raised = let_go_kph > v_cruise_kph + 0.6 or (initial and abs(let_go_kph - v_cruise_kph) > 0.6)
+    hold_kph = let_go_kph if raised else v_cruise_kph  # never lowered (but from the initial set speed)
+    self.initial_kph = None
     if hold_kph > (CEILING_KPH if is_metric else CEILING_MPH * MPH_TO_KPH) + 0.6:  # the set speed is over the ceiling already (buttons): no hold
       self.log({**event, 'result': 'not held: set speed over the ceiling'})
       return None
     self.active, self.hold_kph, self.since = True, float(hold_kph), now
     self._write(now)
-    self.log({**event, 'result': 'raised' if raised else 'held at the set speed', 'hold': self._shown(is_metric)})
+    result = ('lowered from the initial set speed' if let_go_kph < v_cruise_kph else 'raised') if raised else 'held at the set speed'
+    self.log({**event, 'result': result, 'hold': self._shown(is_metric)})
     return let_go_kph if raised else None
 
   def _shown(self, is_metric: bool) -> int:
@@ -390,6 +415,7 @@ class PlannerHold:
     self.close = False
     self.lead_age = 1e9  # s since a car ahead (radar or camera) was last seen (lead_seen)
     self.prev_d: float | None = None  # last cycle's car-ahead distance (cut-ins)
+    self.fresh = False  # just reset: the first look at a car ahead isn't a cut-in
     self.gaps: list[float] = []  # the car ahead's distance, every cycle for the last PULL_AWAY_S (pulling_away)
     self.pulling_away = False  # the car ahead is well ahead and the gap is growing: it doesn't stop the lift
     self.cutin_age = 1e9  # s since a car last cut in close ahead (a_max())
@@ -404,6 +430,9 @@ class PlannerHold:
 
   def reset(self) -> None:
     self.close = self.below = False
+    # the car ahead is seen afresh after the gas or a disengagement: the first look at it isn't a cut-in (Dec 17 drive:
+    # the distance from before 8 s of gas made one, and the hold allowed no speeding up for CUTIN_S)
+    self.prev_d, self.gaps, self.pulling_away, self.fresh = None, [], False, True
     self._finish(self.reader.why or 'disengaged')
 
   def _read_settings(self) -> None:
@@ -468,17 +497,18 @@ class PlannerHold:
     return True
 
   def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float, plan_min_v: float | None = None,
-             plan_stops: bool = False, speed_limit: float | None = None) -> float | None:
+             plan_stops: bool = False, speed_limit: float | None = None, v_lead: float | None = None) -> float | None:
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
     self.close = bool(lead_present) and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
     self.lead_age = 0.0 if lead_present else self.lead_age + self.dt
     self.cutin_age += self.dt
     self.v_ego = v_ego
     if lead_present and d_rel <= CUTIN_GAP_S * max(v_ego, 0.0) + FOLLOW_GAP_M and \
-       (self.prev_d is None or self.prev_d - d_rel > CUTIN_JUMP_M):
+       ((self.prev_d is None and not self.fresh) or (self.prev_d is not None and self.prev_d - d_rel > CUTIN_JUMP_M)):
       self.cutin_age = 0.0  # a car appeared close ahead (a cut-in): no speeding up for CUTIN_S
-    self._track_gap(lead_present, d_rel, v_ego)
+    self._track_gap(lead_present, d_rel, v_ego, v_lead)
     self.prev_d = d_rel if lead_present else None
+    self.fresh = False
     h = self.reader.hold()
     self.over_limit = h is not None and speed_limit is not None and speed_limit > 0 and h[0] > speed_limit + LIMIT_MARGIN
     if h is None:
@@ -523,17 +553,22 @@ class PlannerHold:
     self.below = below and (self.below or not gas)  # crossed with a car close ahead (or the gas down): kept
     return v_hold
 
-  def _track_gap(self, lead_present: bool, d_rel: float, v_ego: float) -> None:
-    """pulling_away: the car ahead isn't close and its gap grew PULL_AWAY_M over the last PULL_AWAY_S."""
+  def _track_gap(self, lead_present: bool, d_rel: float, v_ego: float, v_lead: float | None = None) -> None:
+    """pulling_away: the car ahead's gap grew PULL_AWAY_M over the last PULL_AWAY_S, and it isn't close, or it's
+    faster than us by PULL_AWAY_DV and past PULL_AWAY_GAP_S of following."""
     if not lead_present or (self.prev_d is not None and abs(self.prev_d - d_rel) > CUTIN_JUMP_M):
       self.gaps = []  # no car, or a different one: start over
     if lead_present:
       self.gaps.append(d_rel)
     n, k = int(round(PULL_AWAY_S / self.dt)) + 1, max(1, int(round(PULL_AWAY_AVG_S / self.dt)))
     del self.gaps[:-n]
+    growth = sum(self.gaps[-k:]) / k - sum(self.gaps[:k]) / k if len(self.gaps) >= n else 0.0
     far = lead_present and not self.close  # past FOLLOW_GAP_S (KEEP_GAP_S once it was close)
-    self.pulling_away = far and len(self.gaps) >= n and \
-      sum(self.gaps[-k:]) / k - sum(self.gaps[:k]) / k >= PULL_AWAY_M
+    # a close car: past PULL_AWAY_GAP_S, and faster than us by PULL_AWAY_DV, or its gap growing twice as fast (the
+    # radar's speed for a car 50-100 m ahead lags: Dec 17, 53 -> 75 m in 5 s while it read the car at our speed)
+    faster = lead_present and d_rel >= PULL_AWAY_GAP_S * max(v_ego, 0.0) + FOLLOW_GAP_M and \
+      ((v_lead is not None and v_lead >= v_ego + PULL_AWAY_DV) or growth >= 2 * PULL_AWAY_M)
+    self.pulling_away = (far or faster) and growth >= PULL_AWAY_M
 
   @property
   def lead_seen(self) -> bool:
@@ -545,7 +580,7 @@ class PlannerHold:
     last output), it also rises from there (from 0 when braking) at most HOLD_JERK. Under LAUNCH_FREE_MPH (pulling
     away from a stop, a car close ahead or not) the driver's own pickup instead (pickup_a(), PICKUP_JERK); coming up
     past it, the speeding up eases down to the cap at LAUNCH_EASE_JERK."""
-    cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
+    cap = FOLLOW_A_MAX if self.close and not self.pulling_away else HOLD_A_MAX  # a close car pulling away: HOLD_A_MAX
     jerk = HOLD_JERK
     launch = self.v_ego * MS_TO_MPH < LAUNCH_FREE_MPH
     if (self.pickup and not self.close) or launch:  # back on after a light, or pulling away: the driver's pickup

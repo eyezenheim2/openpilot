@@ -95,6 +95,7 @@ def test_it_only_raises_the_set_speed(tmp_path):
   # set 65, the car only at 30 (the model holding back): the gas up to 51 and let go: the set speed stays 65
   h, clock = _hold(tmp_path)
   set65 = 65 * gh.MPH_TO_KPH
+  _run(h, clock, 0.01, 30, button=True, v_cruise=set65)  # set with the buttons: the driver's set speed
   assert _run(h, clock, 4.0, 51, gas=True, v_cruise=set65) == []
   assert _run(h, clock, 0.5, 51, v_cruise=set65) == []
   assert h.active and abs(h.hold_kph - set65) < 1e-6  # held at 65: openpilot keeps going up to it
@@ -287,6 +288,7 @@ def test_never_over_70(tmp_path):
   assert len(got) == 1 and abs(got[0] - 70 * gh.MPH_TO_KPH) < 1e-6
   # the set speed already over 70 (the buttons): no hold
   h, clock = _hold(tmp_path)
+  _run(h, clock, 0.01, 65, button=True, v_cruise=75 * gh.MPH_TO_KPH)  # set to 75 with the buttons
   _run(h, clock, 3.2, 65, gas=True, v_cruise=75 * gh.MPH_TO_KPH)
   assert _run(h, clock, 0.1, 65, v_cruise=75 * gh.MPH_TO_KPH) == [] and not h.active
   # km/h: 112 at most
@@ -734,3 +736,75 @@ def test_a_cut_in_still_stops_the_pickup_from_a_stop():
   p.update(40 * MPH, False, False, 0.0)
   p.update(5 * MPH, False, True, 3.0)  # a car appears 3 m ahead while creeping
   assert p.cut_in and p.a_max(0.5) == 0.0
+
+
+def test_a_close_car_pulling_away_is_followed_up():
+  """Dec 17 2026, lock 65 at 49 mph: the car ahead sped up 50 -> 54 mph, its gap 51 -> 103 m, and the model held 49 for
+  ~8 s. It was "close" (inside 3-4 s) all the way, so nothing was lifted and the speeding up stayed at FOLLOW_A_MAX."""
+  p = _ph(65)
+  v, gap = 49 * MPH, 51.0
+  for _ in range(int(gh.PULL_AWAY_S / p.dt) + 2):  # 2 mph faster and the gap growing ~0.9 m/s
+    assert p.update(v, False, True, gap, v_lead=v + 2 * MPH) == 65 * MPH
+    gap += 2 * MPH * p.dt
+  assert p.close and p.pulling_away
+  assert p.lift(0.0, 0.4, v, 65 * MPH) == pytest.approx(0.4)  # the model's holding back is lifted ...
+  assert p.a_max() == gh.HOLD_A_MAX  # ... and the cap is the usual one, not FOLLOW_A_MAX
+
+
+def test_a_close_car_that_isnt_faster_or_too_near_still_counts():
+  p = _ph(65)
+  v = 49 * MPH
+  gap = 51.0
+  for _ in range(int(gh.PULL_AWAY_S / p.dt) + 2):  # the gap grows, but the car isn't PULL_AWAY_DV faster (noise)
+    p.update(v, False, True, gap, v_lead=v + 0.5)
+    gap += 0.05  # 1 m/s: 3 m in 3 s, under twice PULL_AWAY_M
+  assert p.close and not p.pulling_away and p.lift(0.0, 0.4, v, 65 * MPH) == 0.0 and p.a_max() == gh.FOLLOW_A_MAX
+  p2, gap = _ph(65), 20.0  # faster, but nearer than PULL_AWAY_GAP_S of following (1.5 s at 49 mph is ~38 m)
+  for _ in range(int(gh.PULL_AWAY_S / p2.dt) + 2):
+    p2.update(v, False, True, gap, v_lead=v + 2 * MPH)
+    gap += 2 * MPH * p2.dt
+  assert gap < gh.PULL_AWAY_GAP_S * v + gh.FOLLOW_GAP_M and not p2.pulling_away and p2.a_max() == gh.FOLLOW_A_MAX
+
+
+def test_a_car_already_there_after_the_gas_isnt_a_cut_in():
+  """Dec 17 2026: let go of the gas behind a car 23 m ahead at 26 mph, and the hold allowed no speeding up for 3 s."""
+  p = _ph(64)
+  v = 26 * MPH
+  p.update(v, False, True, 40.0, v_lead=v)
+  p.reset()  # the gas: the planner resets the hold's side every cycle
+  p.update(v, False, True, 22.7, v_lead=v + 1.5)
+  assert not p.cut_in
+  p.update(v, False, False, 0.0)
+  p.update(v, False, True, 20.0)  # but a car appearing close out of nowhere still is one
+  assert p.cut_in
+
+
+def test_a_close_car_whose_gap_grows_fast_is_pulling_away_even_if_radar_lags():
+  """Dec 17 2026, 49 mph: the gap went 53 -> 75 m in 5 s while the radar read the car at our speed."""
+  p = _ph(65)
+  v, gap = 49 * MPH, 53.0
+  for _ in range(int(gh.PULL_AWAY_S / p.dt) + 2):
+    p.update(v, False, True, gap, v_lead=v)
+    gap += 4.4 * p.dt
+  assert p.close and p.pulling_away and p.a_max() == gh.HOLD_A_MAX
+
+
+def test_from_the_initial_set_speed_it_locks_the_speed_let_go_at(tmp_path):
+  """Dec 17 2026: the 3X engages at 65 (Initial Max Speed); the gas held at 26 mph locked 64 on a 40 mph road."""
+  h, clock = _hold(tmp_path)
+  set65 = 65 * gh.MPH_TO_KPH
+  _run(h, clock, 0.5, 20, v_cruise=set65)  # engaged at 20 mph: 65 is the initial set speed
+  got = _run(h, clock, 3.2, 26, gas=True, v_cruise=set65) + _run(h, clock, 0.1, 26, v_cruise=set65)
+  assert len(got) == 1 and abs(got[0] - 26 * gh.MPH_TO_KPH) < 1e-6 and abs(h.hold_kph - 26 * gh.MPH_TO_KPH) < 1e-6
+  # from then on, as before: a hold at a lower speed keeps the set speed
+  set26 = 26 * gh.MPH_TO_KPH
+  assert _run(h, clock, 3.2, 25, gas=True, v_cruise=set26) + _run(h, clock, 0.1, 25, v_cruise=set26) == []
+
+
+def test_a_set_speed_the_driver_changed_is_never_lowered(tmp_path):
+  h, clock = _hold(tmp_path)
+  _run(h, clock, 0.5, 40, v_cruise=65 * gh.MPH_TO_KPH)  # engaged with 65 ...
+  set60 = 60 * gh.MPH_TO_KPH
+  _run(h, clock, 0.2, 40, v_cruise=set60)  # ... then set 60 with the buttons
+  assert _run(h, clock, 3.2, 51, gas=True, v_cruise=set60) + _run(h, clock, 0.1, 51, v_cruise=set60) == []
+  assert h.active and abs(h.hold_kph - set60) < 1e-6

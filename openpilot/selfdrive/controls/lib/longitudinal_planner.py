@@ -118,7 +118,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     else:
       lead = sm['radarState'].leadOne
       v_hold = self.speed_lock.update(v_ego, cs.gasPressed, lead.present, lead.dRel, self._plan_min_v(sm['modelV2'], v_ego),
-                                      self._plan_stops(sm['modelV2']), self._speed_limit())
+                                      self._plan_stops(sm['modelV2']), self._speed_limit(), lead.vLead)
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
