@@ -138,10 +138,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       # Draw all UI overlays
       self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
-    self._draw_side_peek()  # under the speed and openpilot's alerts
-    self._draw_four_icons(views=True)  # the four's side / rear camera while signalling: under the speed and the icons too
+    peek = self._draw_side_peek()  # under the speed and openpilot's alerts
+    # the four's side / rear camera while signalling: under the speed and the icons too
+    camera = self._draw_four_icons(views=True) or peek
     self._hud_renderer.render(self._content_rect)
-    cluster = ui_state.cluster_ui and self._draw_cluster()  # the car dashboard screen (cluster_ui.py)
+    # the car dashboard screen (cluster_ui.py); while a side / rear camera shows, its panels step aside for the picture
+    cluster = ui_state.cluster_ui and self._draw_cluster(camera)
     self._draw_four_icons(overlays_only=cluster)
     self.alert_renderer.render(self._content_rect)
     self._draw_driver_state(in_cluster=cluster)
@@ -201,19 +203,21 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     except OSError:
       pass
 
-  def _draw_side_peek(self) -> None:
-    """The side camera full screen after a swipe right, under the speed and openpilot's alerts."""
+  def _draw_side_peek(self) -> bool:
+    """The side camera full screen after a swipe right, under the speed and openpilot's alerts. True while its picture
+    shows."""
     now = time.monotonic()
     if now >= self._side_until:
-      return
+      return False
     if self._side_views is None:
       from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator, PREVIEW_PATH, RIGHT_PREVIEW_PATH
       self._side_views = (BlindspotIndicator(RIGHT_PREVIEW_PATH), BlindspotIndicator(PREVIEW_PATH))
     right, left = self._side_views
     if right.render_view(self._content_rect, True, full=True) or left.render_view(self._content_rect, True, full=True):
-      return
+      return True
     if now - self._side_from >= SIDE_NO_PICTURE_S:
       self._draw_side_message("No side camera picture")
+    return False
 
   def _dm_state(self) -> tuple[bool, bool]:
     """(warning, active) for the driver monitoring icon: active while engaged (or always-on driver monitoring), warning
@@ -241,7 +245,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       dm.set_position(r.x + r.width - DM_CENTER_FROM_TOP_RIGHT[0] - DM_SIZE / 2, r.y + DM_CENTER_FROM_TOP_RIGHT[1] - DM_SIZE / 2)
     dm.render()
 
-  def _draw_cluster(self) -> bool:
+  def _draw_cluster(self, camera: bool = False) -> bool:
     """The car dashboard screen's panels (cluster_ui.py). False if it isn't drawn (an error turns it off for this
     drive, and the regular screen comes back)."""
     if self._cluster_failed:
@@ -251,7 +255,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
         self._cluster = ClusterUI()
       warning, active = self._dm_state()
-      self._cluster.render(self._content_rect, self._hud_renderer, warning, active)
+      self._cluster.render(self._content_rect, self._hud_renderer, warning, active, camera=camera)
       return True
     except Exception:
       cloudlog.exception("the car dashboard screen failed, back to the regular screen")
@@ -259,24 +263,24 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._hud_renderer.cluster_failed = True  # the HUD draws the regular speed again
       return False
 
-  def _draw_four_icons(self, views: bool = False, overlays_only: bool = False) -> None:
+  def _draw_four_icons(self, views: bool = False, overlays_only: bool = False) -> bool:
     """The comma four's icons (temperature, battery, date, clock, PRNDL, brake %...), under openpilot's alerts; with
     `views`, its side and rear camera pictures instead (drawn first, under everything else)."""
     if self._four_icons_failed:
-      return
+      return False
     try:
       if self._four_icons is None:
         from openpilot.selfdrive.ui.onroad.four_icons import FourIcons
         self._four_icons = FourIcons()
       if views:
-        self._four_icons.render_views(self._content_rect)
-        return
+        return self._four_icons.render_views(self._content_rect)
       sm = ui_state.sm
       alert = sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none
       self._four_icons.render(self._content_rect, alert, sm['radarState'].leadOne.present, overlays_only=overlays_only)
     except Exception:
       cloudlog.exception("the comma four's icons failed, the screen goes on without them")
       self._four_icons_failed = True
+    return False
 
   def _draw_side_message(self, text: str) -> None:
     font = gui_app.font(FontWeight.BOLD)

@@ -154,10 +154,17 @@ class ClusterUI:
         rl.draw_rectangle_rounded(rl.Rectangle(x, y, fw, h), 1.0, 8, color)
 
   # ---------- render ----------
-  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool) -> None:
+  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool, camera: bool = False) -> None:
+    """`camera`: a side / rear camera's picture fills the view (a blinker, the high-beam stalk or a swipe): only the
+    bottom bar and the blind-spot glow are drawn, so the picture isn't hidden under the panels."""
     sm = ui_state.sm
     self._check_files()
     self._draw_blindspots(r, sm)
+    if camera:
+      mx, mw = self.middle(r)
+      if mw > 300:
+        self._draw_bottom(rl.Rectangle(mx, r.y + r.height - MARGIN - BOTTOM_H, mw, BOTTOM_H), sm)
+      return
     self._draw_left(self.left_rect(r), hud, sm)
     self._draw_right(self.right_rect(r), sm, dm_warning, dm_active)
     mx, mw = self.middle(r)

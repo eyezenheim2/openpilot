@@ -109,7 +109,7 @@ class FourIcons:
     finally:
       rl.rl_pop_matrix()
 
-  def render_views(self, content: rl.Rectangle) -> None:
+  def render_views(self, content: rl.Rectangle) -> bool:
     """The side camera full screen while signalling (left: the left or only camera; right: a right camera), and the rear
     camera for a few seconds after the high-beam stalk, as on the four. Drawn before the speed, the icons and the
     captions (render), so they all stay on top of the camera's picture."""
@@ -117,9 +117,10 @@ class FourIcons:
     cs = ui_state.sm['carState']
     whole = rl.Rectangle(0, 0, content.width / SCALE, content.height / SCALE)
     with self._box(content.x, content.y, whole.width, whole.height) as r:
-      self._blindspot.render_view(r, view == 2 or (view == 1 and cs.leftBlinker), full=True)
-      self._right_view.render_view(r, view in (1, 2) and cs.rightBlinker, full=True)
-      self._rear_view.render_view(r, view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker), full=True)
+      shown = self._blindspot.render_view(r, view == 2 or (view == 1 and cs.leftBlinker), full=True)
+      shown = self._right_view.render_view(r, view in (1, 2) and cs.rightBlinker, full=True) or shown
+      shown = self._rear_view.render_view(r, view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker), full=True) or shown
+    return shown  # True while a side / rear camera's picture fills the view
 
   def render(self, content: rl.Rectangle, alert_showing: bool, has_lead: bool, drawing_top_icons: bool = False,
              overlays_only: bool = False) -> None:
