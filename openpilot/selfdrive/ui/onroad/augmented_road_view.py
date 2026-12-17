@@ -64,6 +64,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._side_views = None  # (right camera, left or only camera) views, made on first use
     self._four_icons = None  # the comma four's driving screen icons (four_icons.py), made on first use
     self._four_icons_failed = False  # set if they ever error: the screen goes on without them
+    self._cluster = None  # the car dashboard screen (cluster_ui.py), made on first use
+    self._cluster_failed = False  # set if it ever errors: the regular screen comes back
     self._tap_bar = TapBar()  # the comma four's camera offset / damping / centering bar, a tap opens it (tap_bar.py)
 
     self.device_camera: DeviceCameraConfig | None = None
@@ -139,9 +141,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._draw_side_peek()  # under the speed and openpilot's alerts
     self._draw_four_icons(views=True)  # the four's side / rear camera while signalling: under the speed and the icons too
     self._hud_renderer.render(self._content_rect)
-    self._draw_four_icons()
+    cluster = ui_state.cluster_ui and self._draw_cluster()  # the car dashboard screen (cluster_ui.py)
+    self._draw_four_icons(overlays_only=cluster)
     self.alert_renderer.render(self._content_rect)
-    self._draw_driver_state()
+    self._draw_driver_state(in_cluster=cluster)
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -212,22 +215,51 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if now - self._side_from >= SIDE_NO_PICTURE_S:
       self._draw_side_message("No side camera picture")
 
-  def _draw_driver_state(self) -> None:
-    """The comma four's driver monitoring icon at the top right, as on the four: grey while disengaged (unless always-on
-    driver monitoring), orange with a driver-distracted alert, and shown under openpilot's alerts too."""
-    dm = self.driver_state_renderer
+  def _dm_state(self) -> tuple[bool, bool]:
+    """(warning, active) for the driver monitoring icon: active while engaged (or always-on driver monitoring), warning
+    with a driver-distracted alert."""
     ss = ui_state.sm['selfdriveState']
-    engaged = ui_state.status != UIStatus.DISENGAGED
+    active = ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm
+    showing = ss.alertSize != log.SelfdriveState.AlertSize.none
+    return showing and ss.alertType.split('/')[0] in DM_ALERTS and active, active
+
+  def _draw_driver_state(self, in_cluster: bool = False) -> None:
+    """The comma four's driver monitoring icon at the top right, as on the four: grey while disengaged (unless always-on
+    driver monitoring), orange with a driver-distracted alert, and shown under openpilot's alerts too. On the car
+    dashboard screen it sits at the top of the right panel."""
+    dm = self.driver_state_renderer
+    warning, active = self._dm_state()
     dm.set_should_draw(True)
     dm.set_show_under_alerts(True)
-    dm.set_dimmed(0.0 if engaged or ui_state.always_on_dm else 1.0)
-    showing = ss.alertSize != log.SelfdriveState.AlertSize.none
-    dm.set_warning(showing and ss.alertType.split('/')[0] in DM_ALERTS and (engaged or ui_state.always_on_dm))
+    dm.set_dimmed(0.0 if active else 1.0)
+    dm.set_warning(warning)
     r = self._content_rect
-    dm.set_position(r.x + r.width - DM_CENTER_FROM_TOP_RIGHT[0] - DM_SIZE / 2, r.y + DM_CENTER_FROM_TOP_RIGHT[1] - DM_SIZE / 2)
+    if in_cluster:
+      from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
+      dm.set_position(*ClusterUI.dm_position(r, DM_SIZE))
+    else:
+      dm.set_position(r.x + r.width - DM_CENTER_FROM_TOP_RIGHT[0] - DM_SIZE / 2, r.y + DM_CENTER_FROM_TOP_RIGHT[1] - DM_SIZE / 2)
     dm.render()
 
-  def _draw_four_icons(self, views: bool = False) -> None:
+  def _draw_cluster(self) -> bool:
+    """The car dashboard screen's panels (cluster_ui.py). False if it isn't drawn (an error turns it off for this
+    drive, and the regular screen comes back)."""
+    if self._cluster_failed:
+      return False
+    try:
+      if self._cluster is None:
+        from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
+        self._cluster = ClusterUI()
+      warning, active = self._dm_state()
+      self._cluster.render(self._content_rect, self._hud_renderer, warning, active)
+      return True
+    except Exception:
+      cloudlog.exception("the car dashboard screen failed, back to the regular screen")
+      self._cluster_failed = True
+      self._hud_renderer.cluster_failed = True  # the HUD draws the regular speed again
+      return False
+
+  def _draw_four_icons(self, views: bool = False, overlays_only: bool = False) -> None:
     """The comma four's icons (temperature, battery, date, clock, PRNDL, brake %...), under openpilot's alerts; with
     `views`, its side and rear camera pictures instead (drawn first, under everything else)."""
     if self._four_icons_failed:
@@ -241,7 +273,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         return
       sm = ui_state.sm
       alert = sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none
-      self._four_icons.render(self._content_rect, alert, sm['radarState'].leadOne.present)
+      self._four_icons.render(self._content_rect, alert, sm['radarState'].leadOne.present, overlays_only=overlays_only)
     except Exception:
       cloudlog.exception("the comma four's icons failed, the screen goes on without them")
       self._four_icons_failed = True

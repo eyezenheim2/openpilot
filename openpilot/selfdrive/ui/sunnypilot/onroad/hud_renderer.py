@@ -38,6 +38,7 @@ class HudRendererSP(HudRenderer):
     self.speed_renderer = SpeedRenderer()
     self._torque_bar = TorqueBar(scale=3.0, always=True)
 
+    self.cluster_failed: bool = False  # set by augmented_road_view if the car dashboard screen ever errors
     self.pcm_cruise_speed: bool = True
     self.show_icbm_status: bool = False
     self.icbm_active_counter: int = 0
@@ -129,6 +130,9 @@ class HudRendererSP(HudRenderer):
     self.speed_renderer.render(rect)
 
   def _render(self, rect: rl.Rectangle) -> None:
+    if ui_state.cluster_ui and not self.cluster_failed:
+      self._render_cluster(rect)
+      return
     super()._render(rect)
 
     if ui_state.torque_bar:
@@ -144,3 +148,12 @@ class HudRendererSP(HudRenderer):
     self.turn_signal_controller.render(rect)
     self.circular_alerts_renderer.render(rect)
     self.rocket_fuel.render(rect, ui_state.sm)
+
+  def _render_cluster(self, rect: rl.Rectangle) -> None:
+    """The car dashboard screen (onroad/cluster_ui.py) draws the speed, road name, turn signals and developer values in
+    its own panels; here only the steering arc (kept just above its bottom bar) and sunnypilot's round alerts (kept left
+    of its right panel) are drawn."""
+    from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI, MARGIN, PANEL_W
+    if ui_state.torque_bar:
+      self._torque_bar.render(rl.Rectangle(rect.x, rect.y, rect.width, rect.height - ClusterUI.arc_bottom_room()))
+    self.circular_alerts_renderer.render(rl.Rectangle(rect.x, rect.y, rect.width - PANEL_W - MARGIN, rect.height))

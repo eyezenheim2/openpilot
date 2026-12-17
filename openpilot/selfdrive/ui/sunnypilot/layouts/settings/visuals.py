@@ -34,6 +34,13 @@ class VisualsLayout(Widget):
            "blind spot as long as your car has BSM supported."),
         None,
       ),
+      "ClusterUI": (
+        lambda: tr("Car Dashboard Screen"),
+        tr("A car-style driving screen: the speed, gear, pedals and car data in a panel on the left, the driver, the " +
+           "lead car, steering and the comma's data in a panel on the right, and openpilot's state and the turn " +
+           "signals along the bottom."),
+        None,
+      ),
       "TorqueBar": (
         lambda: tr("Steering Arc"),
         tr("Display steering arc on the driving screen when lateral control is enabled."),

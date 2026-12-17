@@ -121,9 +121,22 @@ class FourIcons:
       self._right_view.render_view(r, view in (1, 2) and cs.rightBlinker, full=True)
       self._rear_view.render_view(r, view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker), full=True)
 
-  def render(self, content: rl.Rectangle, alert_showing: bool, has_lead: bool, drawing_top_icons: bool = False) -> None:
+  def render(self, content: rl.Rectangle, alert_showing: bool, has_lead: bool, drawing_top_icons: bool = False,
+             overlays_only: bool = False) -> None:
     sm = ui_state.sm
     whole = rl.Rectangle(0, 0, content.width / SCALE, content.height / SCALE)
+    if overlays_only:
+      # the car dashboard screen (cluster_ui.py) shows the clock, PRNDL, fuel, the badges, the follow bars and the
+      # recording state in its own panels: only the pop-ups over the whole view are drawn here
+      with self._box(content.x, content.y, whole.width, whole.height) as r:
+        self._draw_gear_change_popup()
+        self._brake_bar.render(r, sm)
+        self._draw_brake_percent_on_bar(r)
+        self._blindspot.render_save(r)
+        self._draw_narrator(r)
+        self._pothole_sign.hidden = alert_showing
+        self._pothole_sign.render(r)
+      return
 
     # the clock hands under the speed, centred under its digits (room for two: it doesn't move as the speed changes).
     # The four's clock method draws them at the bottom

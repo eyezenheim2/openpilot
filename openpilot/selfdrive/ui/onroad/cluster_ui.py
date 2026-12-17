@@ -1,0 +1,574 @@
+"""The car dashboard screen on the comma 3X (the ClusterUI setting, Settings > Visuals > Car Dashboard Screen).
+
+The camera and openpilot's path stay full screen; dark glass panels sit over it, like a car's instrument cluster:
+  - left panel: MAX (the cruise set speed, purple with the locked speed while a speed lock is on), the speed limit sign,
+    the speed (purple digits and the padlock while a speed lock is on, as before), the unit, acceleration, openpilot's
+    gas / brake request (the label lights while your foot is on that pedal), PRNDL, fuel, the 12 V battery, altitude
+    and heading
+  - top bar: the road name, the time, Wi-Fi / cell with the upload arrow, and the blind-spot camera's REC / SD tag
+  - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
+    the lead car (distance, its speed, how fast you're closing) with the follow-distance bars, steering (angle, desired,
+    lateral accel, torque), and the comma's temperature and free space
+  - bottom bar: the turn signals, openpilot's state and the follow personality; the steering arc sits just above it
+  - the blind-spot warning: an orange glow on the screen edge on that side
+Every value is read on its own and shows "--" when it isn't there, so one missing message never blanks the screen.
+"""
+import json
+import math
+import time
+
+import raylib_nb as rl
+from zoneinfo import ZoneInfo
+
+from openpilot.common.constants import CV
+from openpilot.selfdrive.ui.gps_clock import gps_clock
+from openpilot.selfdrive.ui.onroad.hud_renderer import LOCK_PURPLE, LOCK_W, LOCK_TOP, LOCK_BOTTOM, _draw_padlock, \
+  speed_lock_level, speed_lock_speed
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+
+TZ = ZoneInfo("America/Los_Angeles")
+
+# layout (px on the 3X's 2160x1080 screen, inside the content rect)
+MARGIN = 20  # between the screen edge, the panels and the bars
+PANEL_W = 440
+PAD = 40  # inside a panel
+TOP_H = 92
+BOTTOM_H = 110
+RADIUS = 40
+
+# colors
+GLASS = rl.Color(10, 13, 18, 196)
+GLASS_EDGE = rl.Color(255, 255, 255, 26)
+DIVIDER = rl.Color(255, 255, 255, 22)
+LABEL = rl.Color(255, 255, 255, 118)
+DIM = rl.Color(255, 255, 255, 64)
+WHITE = rl.Color(255, 255, 255, 255)
+GREEN = rl.Color(47, 208, 138, 255)
+GREEN_SOFT = rl.Color(47, 208, 138, 40)
+ORANGE = rl.Color(255, 188, 0, 255)
+RED = rl.Color(255, 74, 74, 255)
+GREY = rl.Color(145, 155, 149, 255)
+TRACK = rl.Color(255, 255, 255, 26)
+PURPLE = rl.Color(*LOCK_PURPLE, 255)
+
+GEARS = (("P", "park"), ("R", "reverse"), ("N", "neutral"), ("D", "drive"), ("L", "low"))
+PERSONALITY = {0: "AGGRESSIVE", 1: "STANDARD", 2: "RELAXED"}
+COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+NA = "--"
+
+
+def _roundness(w: float, h: float, radius: float) -> float:
+  return min(1.0, 2 * radius / max(1.0, min(w, h)))
+
+
+def glass(r: rl.Rectangle, radius: float = RADIUS) -> None:
+  """A dark rounded panel with a faint edge."""
+  rn = _roundness(r.width, r.height, radius)
+  rl.draw_rectangle_rounded(r, rn, 16, GLASS)
+  rl.draw_rectangle_rounded_lines_ex(r, rn, 16, 2, GLASS_EDGE)
+
+
+def fade(c: rl.Color, a: float) -> rl.Color:
+  return rl.Color(c.r, c.g, c.b, max(0, min(255, round(c.a * a))))
+
+
+class ClusterUI:
+  def __init__(self):
+    self._bold = gui_app.font(FontWeight.BOLD)
+    self._semi = gui_app.font(FontWeight.SEMI_BOLD)
+    self._medium = gui_app.font(FontWeight.MEDIUM)
+    self._display = gui_app.font(FontWeight.DISPLAY)
+    self._elements = None  # sunnypilot's developer UI values (desired steer / lateral accel), made on first use
+    self._next_file_check = 0.0
+    self._uploading = False
+    self._rec = ""  # "REC" while the blind-spot camera records, "SD" with it, "" with nothing to show
+    self._rec_to_card = False
+
+  # ---------- layout ----------
+  @staticmethod
+  def left_rect(r: rl.Rectangle) -> rl.Rectangle:
+    return rl.Rectangle(r.x + MARGIN, r.y + MARGIN, PANEL_W, r.height - 2 * MARGIN)
+
+  @staticmethod
+  def right_rect(r: rl.Rectangle) -> rl.Rectangle:
+    return rl.Rectangle(r.x + r.width - MARGIN - PANEL_W, r.y + MARGIN, PANEL_W, r.height - 2 * MARGIN)
+
+  @staticmethod
+  def middle(r: rl.Rectangle) -> tuple[float, float]:
+    """(x, width) of the room between the two panels."""
+    x = r.x + 2 * MARGIN + PANEL_W
+    return x, r.width - 2 * (2 * MARGIN + PANEL_W)
+
+  @classmethod
+  def dm_position(cls, r: rl.Rectangle, dm_size: float) -> tuple[float, float]:
+    """Top left of the driver monitoring icon: the right panel's top left."""
+    p = cls.right_rect(r)
+    return p.x + PAD - 14, p.y + 30 + (130 - dm_size) / 2
+
+  @staticmethod
+  def arc_bottom_room() -> float:
+    """How much of the bottom the steering arc stays above (the bottom bar and a gap)."""
+    return BOTTOM_H + MARGIN + 6
+
+  # ---------- text helpers ----------
+  def _text(self, font, text: str, x: float, y: float, size: float, color: rl.Color, spacing: float = 0.0) -> float:
+    rl.draw_text_ex(font, text, rl.Vector2(x, y), size, spacing, color)
+    return measure_text_cached(font, text, int(size), spacing).x
+
+  def _width(self, font, text: str, size: float, spacing: float = 0.0) -> float:
+    return measure_text_cached(font, text, int(size), spacing).x
+
+  def _label(self, text: str, x: float, y: float, size: int = 20, color: rl.Color = LABEL) -> float:
+    return self._text(self._semi, text, x, y, size, color, spacing=size * 0.16)
+
+  def _cell(self, x: float, y: float, label: str, value: str, unit: str = "", color: rl.Color = WHITE) -> None:
+    """A label over a value with a small unit after it."""
+    self._label(label, x, y)
+    w = self._text(self._bold, value, x, y + 28, 42, color if value != NA else DIM)
+    if unit and value != NA:
+      self._text(self._semi, unit, x + w + 6, y + 28 + 42 - 30, 22, LABEL)
+
+  def _divider(self, p: rl.Rectangle, y: float) -> None:
+    rl.draw_rectangle_rec(rl.Rectangle(p.x + PAD, y, p.width - 2 * PAD, 2), DIVIDER)
+
+  def _bar(self, x: float, y: float, w: float, h: float, frac: float, color: rl.Color, centred: bool = False) -> None:
+    """A track with a fill: from the left, or (centred) from the middle to either side for -1..1."""
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 1.0, 8, TRACK)
+    if centred:
+      frac = max(-1.0, min(1.0, frac))
+      mid = x + w / 2
+      fw = abs(frac) * w / 2
+      if fw >= 1:
+        rl.draw_rectangle_rounded(rl.Rectangle(mid if frac > 0 else mid - fw, y, fw, h), 1.0, 8, color)
+      rl.draw_rectangle_rec(rl.Rectangle(mid - 1.5, y - 5, 3, h + 10), rl.Color(255, 255, 255, 130))
+    else:
+      fw = max(0.0, min(1.0, frac)) * w
+      if fw >= 1:
+        rl.draw_rectangle_rounded(rl.Rectangle(x, y, fw, h), 1.0, 8, color)
+
+  # ---------- render ----------
+  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool) -> None:
+    sm = ui_state.sm
+    self._check_files()
+    self._draw_blindspots(r, sm)
+    self._draw_left(self.left_rect(r), hud, sm)
+    self._draw_right(self.right_rect(r), sm, dm_warning, dm_active)
+    mx, mw = self.middle(r)
+    if mw > 300:
+      self._draw_top(rl.Rectangle(mx, r.y + MARGIN, mw, TOP_H), hud, sm)
+      self._draw_bottom(rl.Rectangle(mx, r.y + r.height - MARGIN - BOTTOM_H, mw, BOTTOM_H), sm)
+
+  def _check_files(self) -> None:
+    """The upload and blind-spot camera status files, at most once a second."""
+    now = time.monotonic()
+    if now < self._next_file_check:
+      return
+    self._next_file_check = now + 1.0
+    try:
+      from openpilot.selfdrive.ui.mici.onroad.net_badge import alive, UPLOADING_PATH
+      self._uploading = alive(UPLOADING_PATH)
+    except Exception:
+      self._uploading = False
+    self._rec, self._rec_to_card = "", False
+    try:
+      from openpilot.selfdrive.ui.mici.onroad import blindspot_indicator as bi
+      with open(bi.STATUS_PATH) as f:
+        status = json.load(f)
+      state, _ = bi.classify(status, time.time())
+      if state == bi.RECORDING:
+        self._rec = "REC"
+        self._rec_to_card = status.get('storage') == 'card'
+    except Exception:
+      pass
+
+  # ---------- left: speed cluster ----------
+  def _draw_left(self, p: rl.Rectangle, hud, sm) -> None:
+    glass(p)
+    x0, y0, inner = p.x + PAD, p.y, p.width - 2 * PAD
+    k = speed_lock_level()
+    locked = k > 0.02
+
+    # MAX chip (the set speed; the locked speed in purple while a speed lock is on)
+    chip = rl.Rectangle(x0, y0 + 40, 140, 112)
+    if locked and (ls := speed_lock_speed()) is not None:
+      max_text, accent = str(ls), PURPLE
+    elif hud.is_cruise_set:
+      max_text, accent = str(round(hud.set_speed)), GREEN if ui_state.status == UIStatus.ENGAGED else GREY
+    else:
+      max_text, accent = "–", GREY
+    rn = _roundness(chip.width, chip.height, 22)
+    rl.draw_rectangle_rounded(chip, rn, 12, fade(accent, 0.14))
+    rl.draw_rectangle_rounded_lines_ex(chip, rn, 12, 2, fade(accent, 0.6))
+    lw = self._width(self._bold, "MAX", 22, 3)
+    self._text(self._bold, "MAX", chip.x + (chip.width - lw) / 2, chip.y + 14, 22, accent, 3)
+    vw = self._width(self._bold, max_text, 56)
+    self._text(self._bold, max_text, chip.x + (chip.width - vw) / 2, chip.y + 42, 56, WHITE if max_text != "–" else DIM)
+
+    # the speed limit sign (US style), when there is one
+    sl = getattr(hud, 'speed_limit_renderer', None)
+    limit = 0.0
+    if sl is not None:
+      if sl.speed_limit_valid and sl.speed_limit > 0:
+        limit = sl.speed_limit
+      elif sl.speed_limit_last_valid and sl.speed_limit_last > 0:
+        limit = sl.speed_limit_last
+    if limit > 0:
+      sign = rl.Rectangle(p.x + p.width - PAD - 108, y0 + 36, 108, 136)
+      rl.draw_rectangle_rounded(sign, _roundness(108, 136, 16), 12, WHITE)
+      inner_sign = rl.Rectangle(sign.x + 7, sign.y + 7, sign.width - 14, sign.height - 14)
+      rl.draw_rectangle_rounded_lines_ex(inner_sign, _roundness(94, 122, 10), 12, 4, rl.BLACK)
+      for i, word in enumerate(("SPEED", "LIMIT")):
+        ww = self._width(self._bold, word, 19)
+        self._text(self._bold, word, sign.x + (sign.width - ww) / 2, sign.y + 16 + i * 20, 19, rl.BLACK)
+      t = str(round(limit))
+      tw = self._width(self._bold, t, 56)
+      self._text(self._bold, t, sign.x + (sign.width - tw) / 2, sign.y + 62, 56, rl.BLACK)
+
+    # the speed: purple digits and the padlock while a speed lock is on
+    speed_text = str(round(hud.speed))
+    size = 230
+    room = inner - (LOCK_W + 22 if locked else 0)
+    while size > 120 and self._width(self._display, speed_text, size) > room:
+      size -= 10
+    sy = y0 + 172
+    color = rl.Color(round(255 + (LOCK_PURPLE[0] - 255) * k), round(255 + (LOCK_PURPLE[1] - 255) * k),
+                     round(255 + (LOCK_PURPLE[2] - 255) * k), 255)
+    rl.draw_text_ex(self._display, speed_text, rl.Vector2(x0 + 4, sy + 4), size, 0, rl.Color(0, 0, 0, 120))
+    sw = self._text(self._display, speed_text, x0, sy, size, color)
+    if locked:
+      lock_y0 = sy + size * 0.86 - LOCK_BOTTOM  # the padlock's bottom level with the digits' baseline
+      _draw_padlock(x0 + sw + 22, lock_y0, rl.Color(*LOCK_PURPLE, round(255 * k)), rl.Color(0, 0, 0, round(140 * k)))
+    self._label("KM/H" if ui_state.is_metric else "MPH", x0, sy + 240, 32, LABEL)
+
+    # acceleration
+    cs = sm['carState']
+    y = y0 + 470
+    a_ego = float(getattr(cs, 'aEgo', 0.0))
+    self._label("ACCEL", x0, y, 24)
+    val = f"{a_ego:+.2f} m/s²"
+    self._text(self._semi, val, x0 + inner - self._width(self._semi, val, 28), y - 4, 28, WHITE)
+    self._bar(x0, y + 40, inner, 14, a_ego / 3.0, GREEN if a_ego >= 0 else RED, centred=True)
+
+    # openpilot's gas / brake request; the label lights while your foot is on that pedal
+    y = y0 + 560
+    accel_cmd = 0.0
+    try:
+      if sm['carControl'].longActive:
+        accel_cmd = float(sm['carControl'].actuators.accel)
+    except Exception:
+      pass
+    half = (inner - 24) / 2
+    for i, (name, pressed, frac, col) in enumerate((
+        ("GAS", bool(getattr(cs, 'gasPressed', False)), max(0.0, accel_cmd) / 2.0, GREEN),
+        ("BRAKE", bool(getattr(cs, 'brakePressed', False)), max(0.0, -accel_cmd) / 3.5, RED))):
+      bx = x0 + i * (half + 24)
+      self._label(name, bx, y, 20, col if pressed else LABEL)
+      pct = f"{round(min(1.0, frac) * 100)}%"
+      self._text(self._semi, pct, bx + half - self._width(self._semi, pct, 24), y - 2, 24, WHITE)
+      self._bar(bx, y + 34, half, 12, frac, col)
+
+    # PRNDL
+    y = y0 + 640
+    box = rl.Rectangle(x0, y, inner, 88)
+    rl.draw_rectangle_rounded(box, _roundness(inner, 88, 24), 12, rl.Color(255, 255, 255, 13))
+    gear = str(getattr(cs, 'gearShifter', '')).lower()
+    if gear == 'sport':
+      gear = 'drive'
+    step = inner / len(GEARS)
+    for i, (letter, name) in enumerate(GEARS):
+      on = gear == name
+      lw = self._width(self._bold, letter, 46)
+      lx = x0 + step * i + (step - lw) / 2
+      if on:
+        rl.draw_circle_v(rl.Vector2(lx + lw / 2, y + 44), 34, GREEN_SOFT)
+      self._text(self._bold, letter, lx, y + 20, 46, WHITE if on else DIM)
+
+    # fuel, 12 V battery, altitude, heading
+    self._divider(p, y0 + 756)
+    y = y0 + 780
+    col2 = x0 + inner / 2 + 10
+    fuel = float(getattr(cs, 'fuelGauge', 0.0))
+    self._cell(x0, y, "FUEL", f"{round(fuel * 100)}" if fuel > 0 else NA, "%",
+               RED if 0 < fuel < 0.12 else WHITE)
+    volts = NA
+    try:
+      if sm.seen['pandaStates'] and len(sm['pandaStates']) > 0 and sm['pandaStates'][0].voltage > 0:
+        volts = f"{sm['pandaStates'][0].voltage / 1000.0:.1f}"
+    except Exception:
+      pass
+    self._cell(col2, y, "12V BATT", volts, "V")
+    alt, head, head_deg = NA, NA, ""
+    gps = self._gps(sm)
+    if gps is not None:
+      a = float(gps.altitude)
+      alt = f"{round(a if ui_state.is_metric else a * 3.28084)}"
+      b = float(gps.bearingDeg) % 360
+      head, head_deg = COMPASS[int((b + 22.5) // 45) % 8], f"{round(b)}°"
+    self._cell(x0, y + 96, "ALTITUDE", alt, "m" if ui_state.is_metric else "ft")
+    self._cell(col2, y + 96, "HEADING", head, head_deg)
+
+  @staticmethod
+  def _gps(sm):
+    for name in ('gpsLocationExternal', 'gpsLocation'):
+      try:
+        if sm.valid[name] and sm[name].hasFix:
+          return sm[name]
+      except Exception:
+        continue
+    return None
+
+  # ---------- right: driver, lead, steering, device ----------
+  def _draw_right(self, p: rl.Rectangle, sm, dm_warning: bool, dm_active: bool) -> None:
+    glass(p)
+    x0, y0, inner = p.x + PAD, p.y, p.width - 2 * PAD
+    col2 = x0 + inner / 2 + 10
+
+    # the driver's state beside the driver monitoring icon (the icon is drawn by augmented_road_view)
+    tx = x0 + 150
+    self._label("DRIVER", tx, y0 + 62, 20)
+    if dm_warning:
+      state, c = "Distracted", ORANGE
+    elif dm_active:
+      state, c = "Attentive", GREEN
+    else:
+      state, c = "Standby", GREY
+    self._text(self._bold, state, tx, y0 + 90, 34, c)
+
+    # the lead car
+    self._divider(p, y0 + 190)
+    y = y0 + 214
+    self._label("LEAD VEHICLE", x0, y, 22)
+    personality = self._personality(sm)
+    for i in range(3):  # the follow-distance bars: aggressive 1, standard 2, relaxed 3
+      h = 16 + 10 * i
+      bar = rl.Rectangle(x0 + inner - 3 * 16 - 2 * 8 + i * 24, y + 22 - h, 16, h)
+      rl.draw_rectangle_rounded(bar, 0.5, 6, GREEN if i <= personality else rl.Color(255, 255, 255, 50))
+    lead = sm['radarState'].leadOne
+    present = bool(lead.present)
+    metric = ui_state.is_metric
+    speed_conv = CV.MS_TO_KPH if metric else CV.MS_TO_MPH
+    speed_unit = "km/h" if metric else "mph"
+    if present:
+      d = float(lead.dRel)
+      dist = f"{round(d)}" if metric else f"{round(d * 3.28084)}"
+      dcol = RED if d < 5 else ORANGE if d < 15 else WHITE
+    else:
+      dist, dcol = NA, DIM
+    w = self._text(self._bold, dist, x0, y + 40, 84, dcol)
+    if present:
+      self._text(self._semi, "M" if metric else "FT", x0 + w + 10, y + 40 + 84 - 40, 30, LABEL, 2)
+    y += 150
+    lead_speed = f"{round(max(0.0, float(lead.vLead)) * speed_conv)}" if present else NA
+    v_rel = float(lead.vRel) if present else 0.0
+    closing = f"{round(v_rel * speed_conv):+d}".replace("+0", "0") if present else NA
+    ccol = RED if v_rel < -4.4704 else ORANGE if v_rel < -0.3 else WHITE
+    self._cell(x0, y, "LEAD SPEED", lead_speed, speed_unit)
+    self._cell(col2, y, "CLOSING", closing, speed_unit, ccol)
+
+    # steering
+    self._divider(p, y0 + 470)
+    y = y0 + 494
+    self._label("STEERING", x0, y, 22)
+    cs = sm['carState']
+    angle = f"{float(cs.steeringAngleDeg):.1f}"
+    desired, lat = self._steer_values(sm)
+    torque = NA
+    try:
+      if sm['carControl'].latActive:
+        torque = f"{round(abs(float(sm['carOutput'].actuatorsOutput.torque)) * 100)}"
+    except Exception:
+      pass
+    y += 44
+    self._cell(x0, y, "ANGLE", angle, "°")
+    self._cell(col2, y, "DESIRED", desired[0], desired[1])
+    self._cell(x0, y + 96, "LAT ACCEL", lat[0], lat[1])
+    self._cell(col2, y + 96, "TORQUE", torque, "%")
+
+    # the comma itself
+    self._divider(p, y0 + 756)
+    y = y0 + 780
+    temp, free = NA, NA
+    try:
+      if sm.seen['deviceState']:
+        ds = sm['deviceState']
+        t = float(ds.maxTempC)
+        temp = f"{round(t if metric else t * 9 / 5 + 32)}"
+        free = f"{round(float(ds.freeSpacePercent))}"
+    except Exception:
+      pass
+    tcol = WHITE
+    if temp != NA and float(sm['deviceState'].maxTempC) >= 80:
+      tcol = RED
+    elif temp != NA and float(sm['deviceState'].maxTempC) >= 70:
+      tcol = ORANGE
+    self._cell(x0, y, "DEVICE", temp, "°C" if metric else "°F", tcol)
+    self._cell(col2, y, "FREE SPACE", free, "%")
+    if self._rec:
+      self._label("BLIND-SPOT CAM", x0, y + 96)
+      self._text(self._bold, "Recording" + (" to SD" if self._rec_to_card else ""), x0, y + 124, 34, RED)
+
+  @staticmethod
+  def _personality(sm) -> int:
+    try:
+      if ui_state.started and sm.valid['selfdriveState']:
+        return int(sm['selfdriveState'].personality.raw)
+    except Exception:
+      pass
+    try:
+      return int(ui_state.personality_param)
+    except Exception:
+      return 1
+
+  def _steer_values(self, sm) -> tuple[tuple[str, str], tuple[str, str]]:
+    """(desired, lateral accel) as (value, unit), from sunnypilot's developer UI values."""
+    desired, lat = (NA, ""), (NA, "")
+    try:
+      if self._elements is None:
+        from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import elements as e
+        self._elements = (e.DesiredSteeringAngleElement(), e.DesiredLateralAccelElement(),
+                          e.DesiredSteeringPIDElement(), e.ActualLateralAccelElement())
+      ang, des_la, pid, act_la = self._elements
+      which = sm['controlsState'].lateralControlState.which()
+      el = {'angleState': ang, 'torqueState': des_la, 'pidState': pid}.get(which)
+      if el is not None:
+        u = el.update(sm, ui_state.is_metric)
+        desired = (u.value if u.value not in ("", "-") else NA, u.unit)
+      u = act_la.update(sm, ui_state.is_metric)
+      lat = (u.value if u.value not in ("", "-") else NA, "")
+    except Exception:
+      pass
+    return desired, lat
+
+  # ---------- top bar ----------
+  def _draw_top(self, b: rl.Rectangle, hud, sm) -> None:
+    glass(b, b.height / 2)
+    cy = b.y + b.height / 2
+    x = b.x + 40
+    rn = getattr(hud, 'road_name_renderer', None)
+    road = (rn.road_name if rn is not None else "") or ""
+    right_x = b.x + b.width - 40
+
+    # right side, drawn right to left: REC/SD, network + upload, time
+    if self._rec:
+      tag = "SD" if self._rec_to_card else "REC"
+      tw = self._width(self._semi, tag, 30)
+      right_x -= tw
+      self._text(self._semi, tag, right_x, cy - 17, 30, WHITE)
+      right_x -= 22
+      blink = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(time.monotonic() * 4))
+      rl.draw_circle_v(rl.Vector2(right_x, cy), 10, fade(RED, blink))
+      right_x -= 40
+    if self._uploading:
+      ax = right_x - 10
+      rl.draw_triangle(rl.Vector2(ax, cy - 18), rl.Vector2(ax - 11, cy - 4), rl.Vector2(ax + 11, cy - 4), GREEN)
+      rl.draw_rectangle_rec(rl.Rectangle(ax - 4, cy - 5, 8, 20), GREEN)
+      right_x -= 34
+    right_x = self._draw_network(right_x, cy, sm) - 30
+    now = gps_clock.now(TZ)
+    if now is not None:
+      half = "AM" if now.hour < 12 else "PM"
+      hw = self._width(self._semi, half, 28)
+      right_x -= hw
+      self._text(self._semi, half, right_x, cy - 15, 28, LABEL)
+      digits = f"{now.hour % 12 or 12}:{now.minute:02d}"
+      dw = self._width(self._semi, digits, 36)
+      right_x -= dw + 10
+      self._text(self._semi, digits, right_x, cy - 19, 36, WHITE)
+
+    # the road name on the left, cut to the room left
+    if road:
+      room = right_x - 40 - x
+      size = 42
+      while size > 26 and self._width(self._bold, road, size) > room:
+        size -= 2
+      while road and self._width(self._bold, road, size) > room:
+        road = road[:-2] + "…" if len(road) > 2 else ""
+      self._text(self._bold, road, x, cy - size * 0.55, size, WHITE)
+
+  def _draw_network(self, right: float, cy: float, sm) -> float:
+    """Wi-Fi arcs or the cell type ending at `right`; returns where it starts."""
+    try:
+      from openpilot.selfdrive.ui.mici.onroad.net_badge import network
+      kind, arcs = network(sm)
+    except Exception:
+      return right
+    if kind == 'wifi':
+      cx = right - 22
+      base = rl.Vector2(cx, cy + 14)
+      rl.draw_circle_v(base, 5, WHITE)
+      for i in range(3):
+        rad = 13 + i * 10
+        rl.draw_ring(base, rad, rad + 4.5, -135, -45, 20, WHITE if i < arcs else DIM)
+      return right - 46
+    if kind != 'none':
+      w = self._width(self._semi, kind, 28)
+      self._text(self._semi, kind, right - w, cy - 15, 28, WHITE)
+      return right - w
+    return right
+
+  # ---------- bottom bar ----------
+  def _draw_bottom(self, b: rl.Rectangle, sm) -> None:
+    glass(b, b.height / 2)
+    cs = sm['carState']
+    cy = b.y + b.height / 2
+    blink_on = (time.monotonic() % 0.8) < 0.5
+    for side, on in ((-1, bool(cs.leftBlinker)), (1, bool(cs.rightBlinker))):
+      cx = b.x + 70 if side < 0 else b.x + b.width - 70
+      lit = on and blink_on
+      rl.draw_circle_v(rl.Vector2(cx, cy), 40, GREEN_SOFT if on else rl.Color(255, 255, 255, 12))
+      self._arrow(cx, cy, side, GREEN if lit else (fade(GREEN, 0.45) if on else DIM))
+
+    status = ui_state.status
+    if status == UIStatus.ENGAGED:
+      text, c = "OPENPILOT ENGAGED", GREEN
+    elif status == UIStatus.OVERRIDE:
+      text, c = "DRIVER OVERRIDE", GREY
+    else:
+      text, c = "OPENPILOT READY", WHITE
+    try:
+      if ui_state.status == UIStatus.DISENGAGED and not sm['selfdriveState'].engageable:
+        text, c = "OPENPILOT UNAVAILABLE", ORANGE
+    except Exception:
+      pass
+    size = 34
+    tw = self._width(self._bold, text, size, 2)
+    mid = b.x + b.width / 2
+    top = cy - 36
+    rl.draw_circle_v(rl.Vector2(mid - tw / 2 - 24, top + size / 2 + 1), 10, c)
+    self._text(self._bold, text, mid - tw / 2 + 6, top, size, WHITE, 2)
+    sub = f"{PERSONALITY.get(self._personality(sm), 'STANDARD')} FOLLOW"
+    try:
+      if sm['carControl'].latActive:
+        sub += " · STEERING"
+    except Exception:
+      pass
+    sw = self._width(self._semi, sub, 24, 3)
+    self._text(self._semi, sub, mid - sw / 2, top + 46, 24, LABEL, 3)
+
+  @staticmethod
+  def _arrow(cx: float, cy: float, side: int, color: rl.Color) -> None:
+    """A turn signal arrow pointing left (side -1) or right (1)."""
+    tip = rl.Vector2(cx + 24 * side, cy)
+    a = rl.Vector2(cx + 2 * side, cy - 20)
+    c = rl.Vector2(cx + 2 * side, cy + 20)
+    if side < 0:
+      rl.draw_triangle(tip, c, a, color)
+    else:
+      rl.draw_triangle(tip, a, c, color)
+    rl.draw_rectangle_rec(rl.Rectangle(cx - 20 if side > 0 else cx - 4, cy - 8, 24, 16), color)  # the shaft, into the head
+
+  # ---------- blind spots ----------
+  def _draw_blindspots(self, r: rl.Rectangle, sm) -> None:
+    cs = sm['carState']
+    pulse = 0.6 + 0.4 * (0.5 + 0.5 * math.sin(time.monotonic() * 6))
+    for side, on in ((-1, bool(getattr(cs, 'leftBlindspot', False))), (1, bool(getattr(cs, 'rightBlindspot', False)))):
+      if not on:
+        continue
+      x = r.x + 4 if side < 0 else r.x + r.width - 16
+      h = r.height * 0.42
+      y = r.y + (r.height - h) / 2
+      glow = rl.Rectangle(x - 10, y - 20, 32, h + 40)
+      rl.draw_rectangle_rounded(glow, 1.0, 12, fade(ORANGE, 0.25 * pulse))
+      rl.draw_rectangle_rounded(rl.Rectangle(x, y, 12, h), 1.0, 12, fade(ORANGE, pulse))
