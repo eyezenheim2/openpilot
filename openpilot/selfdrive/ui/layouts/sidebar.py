@@ -195,26 +195,33 @@ class Sidebar(Widget, SidebarSP):
       rl.draw_texture_ex(self._mic_img, rl.Vector2(self._mic_indicator_rect.x + (self._mic_indicator_rect.width - self._mic_img.width) / 2,
                          self._mic_indicator_rect.y + (self._mic_indicator_rect.height - self._mic_img.height) / 2), 0.0, 1.0, Colors.WHITE)
 
+  @staticmethod
+  def _gear_label(text: str, color: rl.Color) -> None:
+    """A small word centred under the gear: "git pull" (hold the gear to pull)."""
+    font = gui_app.font(FontWeight.MEDIUM)
+    w = measure_text_cached(font, text, 26).x
+    rl.draw_text_ex(font, text, rl.Vector2(SETTINGS_BTN.x + (SETTINGS_BTN.width - w) / 2, SETTINGS_BTN.y + SETTINGS_BTN.height + 2),
+                    26, 0, color)
+
   def _gear_hold(self, down: bool) -> None:
     """Holding the gear: a green bar fills under it; full (PULL_HOLD_S) starts a git pull (not while driving)."""
     from openpilot.selfdrive.ui.layouts.git_pull_dialog import PULL_HOLD_S, can_pull
-    if not down:
+    held = 0.0
+    if down and not self._gear_pulled:
+      now = time.monotonic()
+      if self._gear_down_t is None:
+        self._gear_down_t = now
+      held = now - self._gear_down_t
+    elif not down:
       self._gear_down_t = None
+    if held < 0.3:  # not held (a normal tap too): the "git pull" label under the gear
+      self._gear_label(tr("git pull"), rl.Color(255, 255, 255, 150))
       return
-    if self._gear_pulled:
-      return
-    now = time.monotonic()
-    if self._gear_down_t is None:
-      self._gear_down_t = now
-    held = now - self._gear_down_t
-    if held < 0.3:  # a normal tap shows nothing
-      return
-    bar = rl.Rectangle(SETTINGS_BTN.x, SETTINGS_BTN.y + SETTINGS_BTN.height + 8, SETTINGS_BTN.width, 8)
-    rl.draw_rectangle_rounded(bar, 1.0, 6, Colors.GRAY)
     if not can_pull():
-      rl.draw_text_ex(gui_app.font(FontWeight.MEDIUM), tr("Park to git pull"), rl.Vector2(bar.x, bar.y + 14), 26, 0,
-                      Colors.WHITE)
+      self._gear_label(tr("Park to git pull"), Colors.WHITE)
       return
+    bar = rl.Rectangle(SETTINGS_BTN.x + 20, SETTINGS_BTN.y + SETTINGS_BTN.height + 14, SETTINGS_BTN.width - 40, 8)
+    rl.draw_rectangle_rounded(bar, 1.0, 6, Colors.GRAY)
     frac = min(1.0, (held - 0.3) / (PULL_HOLD_S - 0.3))
     rl.draw_rectangle_rounded(rl.Rectangle(bar.x, bar.y, bar.width * frac, bar.height), 1.0, 6, rl.Color(47, 208, 138, 255))
     if held >= PULL_HOLD_S:
