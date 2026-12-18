@@ -67,6 +67,8 @@ class Sidebar(Widget, SidebarSP):
   def __init__(self):
     Widget.__init__(self)
     SidebarSP.__init__(self)
+    self._gear_down_t: float | None = None  # holding the settings gear: git pull after PULL_HOLD_S (git_pull_dialog.py)
+    self._gear_pulled = False  # this press already started a pull: its release doesn't open Settings
     self._net_type = NETWORK_TYPES[NetworkType.none]
     self._net_strength = 0
 
@@ -145,7 +147,10 @@ class Sidebar(Widget, SidebarSP):
       self._panda_status.update(tr_noop("VEHICLE"), tr_noop("ONLINE"), Colors.GOOD)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
+    pulled, self._gear_pulled, self._gear_down_t = self._gear_pulled, False, None
     if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), SETTINGS_BTN):
+      if pulled:  # the long press started a git pull: no Settings
+        return
       if self._on_settings_click:
         self._on_settings_click()
     elif rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), HOME_BTN) and ui_state.started:
@@ -163,6 +168,7 @@ class Sidebar(Widget, SidebarSP):
     settings_down = mouse_down and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), SETTINGS_BTN)
     tint = Colors.BUTTON_PRESSED if settings_down else Colors.BUTTON_NORMAL
     rl.draw_texture_ex(self._settings_img, rl.Vector2(SETTINGS_BTN.x, SETTINGS_BTN.y), 0.0, 1.0, tint)
+    self._gear_hold(settings_down)
 
     # Home/Flag button
     flag_pressed = mouse_down and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), HOME_BTN)
@@ -188,6 +194,33 @@ class Sidebar(Widget, SidebarSP):
       rl.draw_rectangle_rounded(self._mic_indicator_rect, 1, 10, bg_color)
       rl.draw_texture_ex(self._mic_img, rl.Vector2(self._mic_indicator_rect.x + (self._mic_indicator_rect.width - self._mic_img.width) / 2,
                          self._mic_indicator_rect.y + (self._mic_indicator_rect.height - self._mic_img.height) / 2), 0.0, 1.0, Colors.WHITE)
+
+  def _gear_hold(self, down: bool) -> None:
+    """Holding the gear: a green bar fills under it; full (PULL_HOLD_S) starts a git pull (not while driving)."""
+    from openpilot.selfdrive.ui.layouts.git_pull_dialog import PULL_HOLD_S, can_pull
+    if not down:
+      self._gear_down_t = None
+      return
+    if self._gear_pulled:
+      return
+    now = time.monotonic()
+    if self._gear_down_t is None:
+      self._gear_down_t = now
+    held = now - self._gear_down_t
+    if held < 0.3:  # a normal tap shows nothing
+      return
+    bar = rl.Rectangle(SETTINGS_BTN.x, SETTINGS_BTN.y + SETTINGS_BTN.height + 8, SETTINGS_BTN.width, 8)
+    rl.draw_rectangle_rounded(bar, 1.0, 6, Colors.GRAY)
+    if not can_pull():
+      rl.draw_text_ex(gui_app.font(FontWeight.MEDIUM), tr("Park to git pull"), rl.Vector2(bar.x, bar.y + 14), 26, 0,
+                      Colors.WHITE)
+      return
+    frac = min(1.0, (held - 0.3) / (PULL_HOLD_S - 0.3))
+    rl.draw_rectangle_rounded(rl.Rectangle(bar.x, bar.y, bar.width * frac, bar.height), 1.0, 6, rl.Color(47, 208, 138, 255))
+    if held >= PULL_HOLD_S:
+      self._gear_pulled = True
+      from openpilot.selfdrive.ui.layouts.git_pull_dialog import GitPullDialog
+      gui_app.push_widget(GitPullDialog())
 
   def _draw_network_indicator(self, rect: rl.Rectangle):
     # Signal strength dots
