@@ -2,7 +2,10 @@
 ghosts floating over their spots instead of lavender shells. Just for fun (Dec 17 2026, the driver: "only in park, make
 them very funny").
 
-Each ghost bobs up and down, drifts a little, sways, waves its little arms, rolls its googly eyes (one bigger than the
+Ghosts are only drawn where a car was actually detected (the camera's lead and the Accord's own tracked cars, the
+same cars the top view draws as shells), right over where it was detected: no made-up ghosts, no wandering off the spot.
+
+Each ghost bobs up and down in place, sways, waves its little arms, rolls its googly eyes (one bigger than the
 other), chatters its "O" mouth, and now and then yells "BOO!" in a speech bubble.
 
 Pure geometry (numpy only): ghost_shapes() returns screen polygons with colors, so the comma (top_view.py, drawn with
@@ -24,7 +27,6 @@ ALPHA = 0.88
 GHOST_W = 2.0  # m: about a car wide
 FLOAT_H = 1.3  # m: how high it floats (its middle, over the ground)
 BOB_H, BOB_HZ = 0.4, 0.35  # m, Hz: up and down
-DRIFT_Y, DRIFT_X = 0.5, 0.6  # m: a little wander sideways and forward
 BOO_EVERY, BOO_FOR = 7.0, 1.3  # s: each ghost yells "BOO!" for BOO_FOR once every BOO_EVERY (out of step with the others)
 
 
@@ -34,9 +36,9 @@ def phase_for(key: float) -> float:
 
 
 def float_offset(t: float, phase: float) -> tuple[float, float, float]:
-  """(forward m, right m, height m) of the ghost's middle, relative to its parking spot."""
+  """(forward m, right m, height m) of the ghost's middle relative to the detected car: straight above it, bobbing."""
   h = FLOAT_H + BOB_H * math.sin(2 * math.pi * BOB_HZ * t + phase)
-  return DRIFT_X * math.sin(0.5 * t + 1.3 * phase), DRIFT_Y * math.sin(0.7 * t + phase), h
+  return 0.0, 0.0, h
 
 
 def _ellipse(cx, cy, rx, ry, n=20) -> np.ndarray:
