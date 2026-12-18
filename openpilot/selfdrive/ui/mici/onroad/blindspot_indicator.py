@@ -181,7 +181,7 @@ class BlindspotIndicator:
     self._preview_counter = -1
     self._ft_checked, self._ft_stops = -FT_CHECK_EVERY, 0
     self._preview_new_at = -1e9
-    self._preview_checked = 0.0
+    self._preview_file = None  # (inode, mtime_ns) of the preview last read: blindspotd writes each one as a new file
     self._resets = ResetWatch()
     self._reset_checked = 0.0
     self._reset_t: float | None = None
@@ -199,8 +199,15 @@ class BlindspotIndicator:
   def _update_preview(self) -> bool:
     """Upload the newest preview frame if there is one. True while the picture is fresh."""
     now = time.monotonic()
-    if now - self._preview_checked >= 1 / 15:
-      self._preview_checked = now
+    # every drawn frame, but only read when blindspotd wrote a new picture (was every 1/15 s: on the 3X, which draws
+    # 20 times a second, that showed every 4th picture twice, and the side camera stuttered)
+    try:
+      st = os.stat(self._preview_path)
+      key = (st.st_ino, st.st_mtime_ns)
+    except OSError:
+      key = None
+    if key is not None and key != self._preview_file:
+      self._preview_file = key
       try:
         with open(self._preview_path, 'rb') as f:
           data = f.read()
@@ -239,8 +246,18 @@ class BlindspotIndicator:
     return True
 
   def _render_full(self, content: rl.Rectangle) -> None:
-    """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly."""
+    """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly. A tall picture
+    (a camera mounted on its side, turned upright) is shown whole instead, full height with black at the sides:
+    covering the wide view would show only a thin band of it, zoomed in 4x."""
     tw, th = self._tex_size
+    if th > tw:
+      scale = content.height / th
+      w = tw * scale
+      dst = rl.Rectangle(content.x + (content.width - w) / 2, content.y, w, content.height)
+      rl.draw_rectangle_rec(content, rl.BLACK)
+      rl.draw_texture_pro(self._tex, rl.Rectangle(0, 0, tw, th), dst, rl.Vector2(0, 0), 0.0, rl.WHITE)
+      rl.draw_rectangle_lines_ex(content, 4, rl.Color(255, 176, 0, 230))
+      return
     scale = max(content.width / tw, content.height / th)
     sw, sh = content.width / scale, content.height / scale  # the part of the picture that fits
     src = rl.Rectangle((tw - sw) / 2, (th - sh) / 2, sw, sh)

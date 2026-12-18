@@ -59,7 +59,7 @@ GOPRO = storage.DATA_DIR / 'gopro.json'  # {'routes': {route: drive}, 'offset': 
 VIDEOS = '.videos.json'  # in qcamera/: {video: [its minutes]}, so a redo deletes exactly the videos of its minutes
 QCAM_TS_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')  # made before: .mp4 now
 MP4_OPTIONS = {'movflags': '+faststart'}  # the index at the front: Google Drive and phones start playing right away
-CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Right', 'rear': 'Rear'}
+CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Passenger', 'rear': 'Rear'}
 REMOTE_FOLDER = 'Comma-Dashcam'
 CHUNK = 5  # minutes per Upload video
 GAP_S = 90.0  # minutes further apart than this aren't joined (a stop, a restart): the Upload video ends there
@@ -319,7 +319,7 @@ def convert(root: Path, offset: float | None, final: bool = False, now: float | 
       if start is None:
         continue
       cam = m.group(1)
-      sound = _sound(d, m, mic) if cam == 'front' else None
+      sound = _sound(d, m, mic) if cam in ('front', 'right') else None  # right: a lone passenger camera has the mic
       name = f"{stamp(start)}_{cam}.mp4"
       hd = _unique(d / name)
       if small_copies:

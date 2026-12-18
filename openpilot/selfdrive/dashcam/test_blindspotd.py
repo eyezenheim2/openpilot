@@ -78,8 +78,9 @@ def test_cutoff_keeps_the_battery_well_above_the_comma_shutdown():
 
 
 def test_preview_keeps_the_cameras_shape():
-  assert b.preview_size((1920, 1080)) == (640, 360) and b.preview_size((1280, 720)) == (640, 360)
-  assert b.preview_size((640, 480)) == (640, 480)
+  s = b.PREVIEW_SCALE
+  assert b.preview_size((1920, 1080)) == (1920 // s, 1080 // s) and b.preview_size((1280, 720)) == (1280 // s, 720 // s)
+  assert b.preview_size((640, 480)) == (640 // (s // 2), 480 // (s // 2))
   assert b.preview_size(None) == b.PREVIEW_SIZE
 
 
@@ -166,3 +167,61 @@ def test_peek_shows_the_side_camera_like_signalling_right():
   # and with a left camera only, that one shows
   assert b.view_camera({None: 'cam'}, True, False, None, True) == ('cam', True)
   assert b.view_camera({'left': 'L'}, True, False, None, False) == ('L', False)
+
+
+def test_preview_turned_for_a_camera_on_its_side():
+  im = Image.new('RGB', (640, 360), (0, 0, 255))
+  im.paste((255, 0, 0), (0, 0, 640, 60))  # the top edge red
+  buf = io.BytesIO()
+  im.save(buf, 'JPEG', quality=90)
+  for turn in (90, 270):
+    rgba = b.preview_rgba(buf.getvalue(), (640, 360), mirror=False, turn=turn)
+    w, h = b.turned_size((640, 360), turn)
+    assert (w, h) == (360, 640) and len(rgba) == w * h * 4
+    right_edge, left_edge = rgba[(w - 1) * 4:w * 4], rgba[:4]
+    # turned clockwise, the top goes to the right edge; turned 270, to the left
+    red = right_edge if turn == 90 else left_edge
+    assert red[0] > 200 and red[2] < 60
+
+
+def test_preview_maker_writes_the_newest_frame(tmp_path):
+  im = Image.new('RGB', (1280, 720), (0, 255, 0))
+  buf = io.BytesIO()
+  im.save(buf, 'JPEG', quality=80)
+  p = tmp_path / "prev.rgba"
+  m = b.PreviewMaker()
+  try:
+    m.submit(buf.getvalue(), b.preview_size((1280, 720)), True, 90, str(p))
+    import time
+    end = time.monotonic() + 5
+    while not p.exists() and time.monotonic() < end:
+      time.sleep(0.01)
+  finally:
+    m.stop()
+  w, h, n = b.PREVIEW_HEADER.unpack_from(p.read_bytes())
+  assert (w, h, n) == (720 // b.PREVIEW_SCALE, 1280 // b.PREVIEW_SCALE, 1)  # turned 90: tall
+
+
+def test_lone_right_camera_records_at_720p():
+  sl = b.CamSlot(None, '3-1')
+  assert sl.sizes == b.SIZES
+  sl.lone_side = True
+  assert sl.sizes == b.SIDE_SIZES and sl.sizes[0] == (1280, 720)
+
+
+def test_finish_alive_sees_a_running_finish(tmp_path):
+  (tmp_path / '12').mkdir()
+  (tmp_path / '12' / 'cmdline').write_bytes(b'python3\0-m\0openpilot.selfdrive.dashcam.dashcam\0finish\0/x\0')
+  (tmp_path / 'self').mkdir()
+  assert b.finish_alive(str(tmp_path))
+  (tmp_path / '12' / 'cmdline').write_bytes(b'python3\0-m\0openpilot.selfdrive.dashcam.blindspotd\0')
+  assert not b.finish_alive(str(tmp_path))
+
+
+def test_lone_side_camera_records_as_passenger():
+  sl = b.CamSlot(None, '3-1')
+  assert sl.rec_role is None
+  sl.lone_side = True
+  assert sl.rec_role == 'right'
+  from openpilot.selfdrive.dashcam import dashcam
+  assert dashcam.cam_dir(sl.rec_role) == 'Passenger'

@@ -93,7 +93,7 @@ def test_upload_videos_join_lowres_minutes_and_go_up_once(tmp_path):
     assert len(list(c.decode(c.streams.video[0]))) == 5 * 30  # five minutes (2 s each here) at 15 fps
   assert dashcam.join_ready(tmp_path, final=True) == []  # each minute joined once
   assert dashcam.upload_waiting(tmp_path, run=lambda cmd: 0) is None  # the cameras' videos aren't sent: only qcamera
-  assert sorted(p.name for p in (tmp_path / 'Upload' / 'Right').glob('*.mp4')) == [p.name for p in made]
+  assert sorted(p.name for p in (tmp_path / 'Upload' / 'Passenger').glob('*.mp4')) == [p.name for p in made]
 
 
 def test_no_internet_nothing_marked(tmp_path):

@@ -26,6 +26,12 @@ from openpilot.common.params import Params
 PARAM = "BlindspotCamPorts"
 ROLES = ('left', 'right', 'rear', 'front')  # front: set by hand (cameras set front <port>), e.g. a gimbal OBSBOT
 OTHER_SIDE = {'left': 'right', 'right': 'left'}
+# a camera mounted on its side or upside down: its picture turned clockwise by this many degrees before it's shown,
+# saved in the same param as {'turn': {role: degrees}} (a lone camera goes by the side it shows on: right or left)
+TURN_KEY, TURNS = 'turn', (0, 90, 180, 270)
+# side cameras' pictures are mirrored like a side mirror; a camera listed here is shown as it films instead (the
+# driver's right camera looked like the left side mirrored: Dec 17 2026). Saved as {'flip': [role, ...]}
+FLIP_KEY = 'flip'
 
 
 def saved_roles(params=None) -> dict[str, str]:
@@ -38,8 +44,52 @@ def saved_roles(params=None) -> dict[str, str]:
     return {}
 
 
+def saved_turns(params=None) -> dict[str, int]:
+  """{role: degrees clockwise} for cameras whose picture is turned (0 left out)."""
+  try:
+    raw = (params or Params()).get(PARAM)
+    t = (json.loads(raw) if raw else {}).get(TURN_KEY) or {}
+    return {k: int(v) for k, v in t.items() if k in ROLES and int(v) in TURNS and int(v)}
+  except Exception:
+    return {}
+
+
+def saved_flips(params=None) -> set[str]:
+  """Roles whose picture is shown as filmed, not mirrored."""
+  try:
+    raw = (params or Params()).get(PARAM)
+    return {r for r in (json.loads(raw) if raw else {}).get(FLIP_KEY) or [] if r in ROLES}
+  except Exception:
+    return set()
+
+
+def _put(roles: dict[str, str], turns: dict[str, int], params, flips: set[str] | None = None) -> None:
+  d: dict = {k: v for k, v in roles.items() if k in ROLES}
+  if turns:
+    d[TURN_KEY] = turns
+  flips = saved_flips(params) if flips is None else flips  # kept unless given
+  if flips:
+    d[FLIP_KEY] = sorted(flips)
+  params.put(PARAM, json.dumps(d))
+
+
+def save_flip(role: str, flipped: bool, params=None) -> None:
+  params = params or Params()
+  flips = saved_flips(params) - {role} | ({role} if flipped else set())
+  _put(saved_roles(params), saved_turns(params), params, flips)
+
+
 def save_roles(roles: dict[str, str], params=None) -> None:
-  (params or Params()).put(PARAM, json.dumps({k: v for k, v in roles.items() if k in ROLES}))
+  params = params or Params()
+  _put(roles, saved_turns(params), params)  # the turns are kept
+
+
+def save_turn(role: str, degrees: int, params=None) -> None:
+  params = params or Params()
+  turns = {k: v for k, v in saved_turns(params).items() if k != role}
+  if degrees % 360:
+    turns[role] = degrees % 360
+  _put(saved_roles(params), turns, params)
 
 
 def assign(ports: list[str], saved: dict[str, str]) -> dict[str | None, str]:
@@ -120,12 +170,29 @@ def main(argv: list[str] | None = None) -> None:
   st.add_argument('role', choices=ROLES)
   st.add_argument('port')
   sub.add_parser('clear')
+  tn = sub.add_parser('turn', help="turn a camera's picture clockwise (one mounted on its side: 90 or 270)")
+  tn.add_argument('role', choices=ROLES)
+  tn.add_argument('degrees', type=int, choices=TURNS)
+  fl = sub.add_parser('flip', help="show a camera's picture as it films ('on') or mirrored like a side mirror ('off')")
+  fl.add_argument('role', choices=ROLES)
+  fl.add_argument('state', choices=('on', 'off'))
   args = ap.parse_args(argv)
   params = Params()
+  if args.cmd == 'flip':
+    save_flip(args.role, args.state == 'on', params)
+    print(f"{args.role}: picture " + ("shown as the camera films it" if args.state == 'on' else "mirrored like a side mirror"))
+    return
+  if args.cmd == 'turn':
+    save_turn(args.role, args.degrees, params)
+    print(f"{args.role}: picture turned {args.degrees} degrees clockwise")
+    return
   found = find_uvc_cameras()
   roles = saved_roles(params)
   if args.cmd == 'clear':
+    turns, flips = saved_turns(params), saved_flips(params)
     params.remove(PARAM)
+    if turns or flips:
+      _put({}, turns, params, flips)  # the turns stay: they're about how a camera is mounted, not which port it's on
     print("cleared: cameras are named in port order until set again")
     return
   if args.cmd == 'set':

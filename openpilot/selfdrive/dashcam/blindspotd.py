@@ -25,6 +25,7 @@ from pathlib import Path
 
 from opendbc.car.structs import car
 from openpilot.cereal import messaging
+from openpilot.common.hardware import HARDWARE
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.dashcam import storage
@@ -68,12 +69,17 @@ SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like 
 SIDE_SIZES = ((1280, 720), (640, 480))  # with several cameras: the sides and the rear at 720p, the front (a gimbal
 REAR_SIZES = SIDE_SIZES  # OBSBOT, set with 'cameras set front <port>') and a lone camera at 1080p: SIZES
 RECORD_FPS = 2.0  # frames mode
+PREVIEW_SCALE = 4  # the screen's picture at 1/4 of the camera (320x180 for 720p), a low-quality test; 2 is the sharp one.
+# JPEG draft mode decodes 1/2, 1/4 and 1/8 straight, with no resize. The recording stays full size.
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
 VIDEO_SYNC_EVERY = 2.0  # s: video is forced onto the storage this often, so a power cut loses at most ~2 s
                         # (Linux otherwise holds new data in memory for up to ~30 s). ~260 kB per sync.
 PREVIEW_FPS = 8.0  # the small always-on view, and the blinker view's picture kept ready
-PREVIEW_FPS_BLINKER = 15.0  # while a blinker is on and the side camera fills the screen (the screen reads at 15)
+# while a blinker is on and the side camera fills the screen: every new camera frame, up to as often as the screen draws
+# (the comma 3X draws 20 times a second, the four 60; the cameras send up to 30). Was 15 on a timer: with the 3X
+# drawing 20, every 4th picture showed twice, and timer ticks between camera frames repeated or skipped some (Dec 17 2026)
+PREVIEW_FPS_BLINKER = 20.0 if HARDWARE.get_device_type() == 'tizi' else 30.0
 STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
 PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many commas lose power when the car turns off,
@@ -235,24 +241,74 @@ def open_camera_node(vid: int, pid: int) -> bool:
 
 
 def preview_size(cam_size: tuple[int, int] | None) -> tuple[int, int]:
-  """PREVIEW_SIZE's width, the camera's shape: 640x480 for 480p, 640x360 for 720p (the screen reads the size)."""
+  """Half the camera's size, which JPEG draft mode decodes straight with no resize: 640x360 for 720p, 960x540 for
+  1080p (shrinking 1080p to 640x360 took the 3X 33 ms a picture, too slow for smooth video: Dec 17 2026); 640x480
+  as it comes for 480p. The screen reads the size and scales it."""
   if not cam_size:
     return PREVIEW_SIZE
-  return PREVIEW_SIZE[0], round(PREVIEW_SIZE[0] * cam_size[1] / cam_size[0])
+  w, h = cam_size
+  return (w // PREVIEW_SCALE, h // PREVIEW_SCALE) if w >= 1280 else (w // (PREVIEW_SCALE // 2), h // (PREVIEW_SCALE // 2))
 
 
-def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool = True) -> bytes | None:
-  """RGBA preview, mirrored like a side mirror (`mirror`; not for the forward-facing OBSBOT). JPEG draft mode decodes
-  straight at 1/2 scale, so this is a few ms."""
+def turned_size(size: tuple[int, int], turn: int) -> tuple[int, int]:
+  return (size[1], size[0]) if turn in (90, 270) else size
+
+
+def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool = True, turn: int = 0) -> bytes | None:
+  """RGBA preview, turned `turn` degrees clockwise (a camera mounted on its side) and then mirrored like a side mirror
+  (`mirror`; not for the forward-facing OBSBOT): turned_size(size, turn). JPEG draft mode decodes straight at 1/2
+  scale, so with preview_size() there's no resize."""
   from PIL import Image, ImageOps
   try:
     im = Image.open(BytesIO(jpeg))
     im.draft('RGB', size)
-    im = im.convert('RGB').resize(size)
+    im = im.convert('RGB')
+    if im.size != size:
+      im = im.resize(size, Image.Resampling.BILINEAR)
+    if turn:
+      im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
     im = (ImageOps.mirror(im) if mirror else im).convert('RGBA')  # mirrored, like looking in the side mirror
     return im.tobytes()
   except Exception:
     return None
+
+
+class PreviewMaker:
+  """Makes and writes the screen's pictures on its own thread, so saving the video to the card (which can block for a
+  moment) doesn't hold them up: on Dec 17 2026 a 1080p camera's picture reached the screen ~17 times a second, some
+  ~0.25 s apart. Only the newest frame waits: one handed over while a picture is being made replaces any older one.
+  (Pillow lets other threads run while it decodes.)"""
+  def __init__(self):
+    self._cv = threading.Condition()
+    self._job = None
+    self._stop = False
+    self.count = 0
+    self._thread = threading.Thread(target=self._run, name='blindspot-preview', daemon=True)
+    self._thread.start()
+
+  def submit(self, jpeg: bytes, size: tuple[int, int], mirror: bool, turn: int, path: str) -> None:
+    with self._cv:
+      self._job = (jpeg, size, mirror, turn, path)
+      self._cv.notify()
+
+  def stop(self) -> None:
+    with self._cv:
+      self._stop = True
+      self._cv.notify()
+    self._thread.join(timeout=1.0)
+
+  def _run(self) -> None:
+    while True:
+      with self._cv:
+        while self._job is None and not self._stop:
+          self._cv.wait()
+        if self._stop:
+          return
+        jpeg, size, mirror, turn, path = self._job
+        self._job = None
+      if (rgba := preview_rgba(jpeg, size, mirror, turn)) is not None:
+        self.count += 1
+        write_preview(rgba, self.count, turned_size(size, turn), path)
 
 
 def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_right: bool):
@@ -299,9 +355,28 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
     pass
 
 
+def finish_alive(proc_dir: str = '/proc') -> bool:
+  """A `dashcam finish` already running, in either of its parts (the card's minutes, then the qcamera videos)."""
+  for d in os.listdir(proc_dir):
+    if not d.isdigit():
+      continue
+    try:
+      args = Path(proc_dir, d, 'cmdline').read_bytes().split(b'\0')
+    except OSError:
+      continue
+    if b'openpilot.selfdrive.dashcam.dashcam' in args and b'finish' in args:
+      return True
+  return False
+
+
 def start_finish(out_dir: Path, unmount: bool) -> subprocess.Popen | None:
   """The drive's last minutes into the HD, LowRes and Upload folders, uploaded if online (dashcam.py), in the
   background, then the card put away (unmount)."""
+  if finish_alive():
+    # one at a time: each camera restart used to start another, and four at once ate the memory the USB camera needs
+    # (submit_urb -12), so it froze and restarted again. The one running picks these minutes up with the rest.
+    cloudlog.info("blindspotd: already finishing a drive, not starting another")
+    return None
   cmd = [sys.executable, '-m', 'openpilot.selfdrive.dashcam.dashcam', 'finish', str(out_dir)] + (['--unmount'] if unmount else [])
   try:
     return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -353,14 +428,28 @@ class CamSlot:
     self.frame: bytes | None = None  # the newest one
     self.recorded = 0
     self.next_share = 0.0  # home sentry's connect video (usb_share.py)
+    self.lone_side = False  # the only camera, shown as the right side camera (BlindspotLoneRight)
 
   @property
   def prefix(self) -> str:
     return f"{self.role}_" if self.role else ""
 
   @property
+  def is_side(self) -> bool:
+    return self.role in ('left', 'right') or (self.role is None and self.lone_side)
+
+  @property
+  def rec_role(self) -> str | None:
+    """The folder and file name it records under: a lone side camera is the passenger (right) side."""
+    return 'right' if self.role is None and self.lone_side else self.role
+
+  @property
   def sizes(self):
-    return SIDE_SIZES if self.role in ('left', 'right') else REAR_SIZES if self.role == 'rear' else SIZES
+    # a lone camera used as the right side camera is a side camera too: 720p. At 1080p one camera took a whole CPU
+    # core and the kernel ran out of USB memory (submit_urb -12), so the recording dropped frames and froze
+    if self.is_side:
+      return SIDE_SIZES
+    return REAR_SIZES if self.role == 'rear' else SIZES
 
   def close_video(self) -> None:
     if self.video is not None:
@@ -424,7 +513,10 @@ def main():
   next_sync = 0.0
   out_dir, on_card = storage.INTERNAL_DIR, False
   next_card_check = 0.0
-  previews = 0
+  previews = PreviewMaker()
+  turns: dict[str, int] = {}  # cameras mounted on their side: their pictures turned (cameras.py turn)
+  flips: set[str] = set()  # cameras shown as they film, not mirrored (cameras.py flip)
+  preview_src = (None, -1)  # (camera slot, its frame total) of the last preview: only new frames make one
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
   pushed: bool | None = None  # HIGH_BEAM_HOLD in the last STALK_STATUS seen (None: none seen yet)
   rear_until = 0.0  # the rear camera fills the screen until then
@@ -507,6 +599,7 @@ def main():
         side_warn = params.get_bool(sided.PARAM)
         mic_on = audio.wanted(params)  # the dashcam mic toggle, or sentry mode
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
+        turns, flips = cameras.saved_turns(params), cameras.saved_flips(params)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
           fmt = new_fmt
@@ -529,6 +622,10 @@ def main():
             if r not in slots:
               slots[r] = CamSlot(r, port)
           cloudlog.info("blindspotd: cameras " + ", ".join(f"{r or 'only'}: {p}" for r, p in sorted(roles.items(), key=str)))
+        for sl in slots.values():
+          if sl.role is None and sl.lone_side != bool(lone_right):
+            sl.lone_side = bool(lone_right)
+            sl.close_cam()  # reopened at the size that goes with it
         cam_info = found
 
       if all_cameras_stuck(slots) and now - last_hub_reset >= HUB_RESET_EVERY:
@@ -633,7 +730,8 @@ def main():
       # the cabin's sound from a separate USB mic while recording, for the front camera's videos (audio.py)
       if now >= next_mic:
         next_mic = now + 1.0
-        mic_dir = out_dir / dashcam.HD / dashcam.cam_dir('front') if (rec_dir is not None and fmt == VIDEO) else None
+        mic_role = 'right' if any(sl.rec_role == 'right' and sl.role is None for sl in slots.values()) else 'front'
+        mic_dir = out_dir / dashcam.HD / dashcam.cam_dir(mic_role) if (rec_dir is not None and fmt == VIDEO) else None
         mic.update(mic_dir, mic_on, [sl.port for sl in slots.values()], dashcam.boot_id(), now)
       if now >= next_full:
         next_full = now + FULL_CHECK_EVERY
@@ -764,7 +862,7 @@ def main():
                     sl.video.close()
                     dashcam.trim(out_dir, on_card)
                   # a hidden working file until dashcam.py names it for when it really started (the clock can be off)
-                  sl.video = MjpegAviWriter(dashcam.work_path(out_dir, sl.role, now, time.time()),  # noqa: TID251
+                  sl.video = MjpegAviWriter(dashcam.work_path(out_dir, sl.rec_role, now, time.time()),  # noqa: TID251
                                             sl.size[0], sl.size[1], FPS, measure=True)
                   sl.video_seg += 1
                   sl.video_end = now + VIDEO_SEGMENT
@@ -823,16 +921,21 @@ def main():
         stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
         rear = not blinker and now < rear_until and stalk_cam is not None
         src, right = view_camera(slots, bool(sm.seen['carState'] and sm['carState'].rightBlinker) or peek, rear, stalk_cam, lone_right)
-        if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
-          psize = preview_size(src.size)
-          if (rgba := preview_rgba(ensure_dht(src.frame), psize, mirror=src.role != 'front')) is not None:
-            previews += 1
-            write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
-        next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
+        fresh = src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0
+        if fresh and preview_src != (id(src), src.total):
+          side = src.role or ('right' if lone_right else 'left')  # a lone camera: the side it shows on
+          mirror = (src.role != 'front') != (side in flips)
+          previews.submit(ensure_dht(src.frame), preview_size(src.size), mirror, turns.get(side, 0),
+                          RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
+          preview_src = (id(src), src.total)
+          # 0.8 of the interval: a camera frame landing just early isn't held back a whole tick (the new-frame check
+          # above keeps it from going over the camera's own rate)
+          next_preview = now + 0.8 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
     outcome = 'reconnecting' if restart else 'done'
   except KeyboardInterrupt:
     outcome = 'done'
   finally:
+    previews.stop()
     mic.close()
     for sl in slots.values():
       sl.close_cam()
