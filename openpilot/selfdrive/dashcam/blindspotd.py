@@ -44,6 +44,11 @@ RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera
 # holding 30 fps in the dark (AE priority 0) left these cameras' pictures black, so let the frame rate drop to
 # brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
 STEADY_FPS = False
+# ...but a camera can stay at 30 fps anyway, its picture nearly black, as if the priority were still 0 (the Innomaker in a
+# dark garage, Dec 18 2026: 30 fps until it was reopened, then 17 and brighter; setting it 0 then 1 did the same)
+DARK_CHECK_EVERY = 10.0  # s
+DARK_MEAN, DARK_FPS = 40.0, 25.0  # a picture darker than this (0-255) should have slowed the camera below this rate
+DARK_RETRY = 60.0  # s: a scene can be dark with bright lights in it, and the rate rightly high
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
 # a swipe right on the comma 3X's driving screen: the side camera full screen for a few seconds. The screen writes
 # the time.monotonic() it ends to this file; until then the side camera's picture is made as if signalling right
@@ -59,7 +64,7 @@ PUSH_BYTE, PUSH_MASK = 5, 0x80
 STALK_VIEW = ('front', 'rear')  # the camera a push of the stalk shows: the OBSBOT ('front'), or the rear one without it
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
-PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
+PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then NV12: width*height Y, width*height/2 CbCr (full range)
 PREVIEW_SIZE = (640, 480)  # sharp filling the driving screen on the blinker (at 16:9: 640x360, exactly half of 720p,
 # so JPEG draft mode decodes it straight, no slower than 320 was; 320 stretched to full screen looked blurry)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
@@ -69,8 +74,9 @@ SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like 
 SIDE_SIZES = ((1280, 720), (640, 480))  # with several cameras: the sides and the rear at 720p, the front (a gimbal
 REAR_SIZES = SIDE_SIZES  # OBSBOT, set with 'cameras set front <port>') and a lone camera at 1080p: SIZES
 RECORD_FPS = 2.0  # frames mode
-PREVIEW_SCALE = 4  # the screen's picture at 1/4 of the camera (320x180 for 720p), a low-quality test; 2 is the sharp one.
-# JPEG draft mode decodes 1/2, 1/4 and 1/8 straight, with no resize. The recording stays full size.
+# the open side view in full 720p on the comma 3X's big screen: 25 ms to make and 24 ms to draw, of 50 ms each (Dec 18
+# 2026); the four's small screen gains nothing from it
+PREVIEW_HD = HARDWARE.get_device_type() == 'tizi'
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
 VIDEO_SYNC_EVERY = 2.0  # s: video is forced onto the storage this often, so a power cut loses at most ~2 s
@@ -240,35 +246,38 @@ def open_camera_node(vid: int, pid: int) -> bool:
   return os.access(node, os.R_OK | os.W_OK)
 
 
-def preview_size(cam_size: tuple[int, int] | None) -> tuple[int, int]:
+def preview_size(cam_size: tuple[int, int] | None, hd: bool = False) -> tuple[int, int]:
   """Half the camera's size, which JPEG draft mode decodes straight with no resize: 640x360 for 720p, 960x540 for
   1080p (shrinking 1080p to 640x360 took the 3X 33 ms a picture, too slow for smooth video: Dec 17 2026); 640x480
-  as it comes for 480p. The screen reads the size and scales it."""
+  as it comes for 480p. `hd`: 720p as it comes too. The screen reads the size and scales it."""
   if not cam_size:
     return PREVIEW_SIZE
   w, h = cam_size
-  return (w // PREVIEW_SCALE, h // PREVIEW_SCALE) if w >= 1280 else (w // (PREVIEW_SCALE // 2), h // (PREVIEW_SCALE // 2))
+  k = 2 if w > 1280 or (w == 1280 and not hd) else 1
+  return w // k & ~1, h // k & ~1  # even, for NV12's half-size color
 
 
 def turned_size(size: tuple[int, int], turn: int) -> tuple[int, int]:
   return (size[1], size[0]) if turn in (90, 270) else size
 
 
-def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool = True, turn: int = 0) -> bytes | None:
-  """RGBA preview, turned `turn` degrees clockwise (a camera mounted on its side) and then mirrored like a side mirror
+def preview_nv12(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool = True, turn: int = 0) -> bytes | None:
+  """NV12 preview (the JPEG's own full-range YCbCr, which the screen draws ~7x faster than RGBA), turned `turn` degrees clockwise (a camera mounted on its side) and then mirrored like a side mirror
   (`mirror`; not for the forward-facing OBSBOT): turned_size(size, turn). JPEG draft mode decodes straight at 1/2
   scale, so with preview_size() there's no resize."""
   from PIL import Image, ImageOps
   try:
     im = Image.open(BytesIO(jpeg))
-    im.draft('RGB', size)
-    im = im.convert('RGB')
+    im.draft('YCbCr', size)
+    im = im.convert('YCbCr')
     if im.size != size:
       im = im.resize(size, Image.Resampling.BILINEAR)
     if turn:
       im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
-    im = (ImageOps.mirror(im) if mirror else im).convert('RGBA')  # mirrored, like looking in the side mirror
-    return im.tobytes()
+    if mirror:  # like looking in the side mirror
+      im = ImageOps.mirror(im)
+    y, cb, cr = im.split()
+    return y.tobytes() + Image.merge('LA', (cb.reduce(2), cr.reduce(2))).tobytes()
   except Exception:
     return None
 
@@ -306,9 +315,9 @@ class PreviewMaker:
           return
         jpeg, size, mirror, turn, path = self._job
         self._job = None
-      if (rgba := preview_rgba(jpeg, size, mirror, turn)) is not None:
+      if (nv12 := preview_nv12(jpeg, size, mirror, turn)) is not None:
         self.count += 1
-        write_preview(rgba, self.count, turned_size(size, turn), path)
+        write_preview(nv12, self.count, turned_size(size, turn), path)
 
 
 def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_right: bool):
@@ -344,11 +353,11 @@ def stalk_pushed(frames) -> bool | None:
   return None
 
 
-def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZE, path: str = PREVIEW_PATH) -> None:
+def write_preview(nv12: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZE, path: str = PREVIEW_PATH) -> None:
   tmp = f"{path}.tmp"
   try:
     with open(tmp, 'wb') as f:
-      f.write(PREVIEW_HEADER.pack(size[0], size[1], counter) + rgba)
+      f.write(PREVIEW_HEADER.pack(size[0], size[1], counter) + nv12)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
   except OSError:
@@ -411,6 +420,27 @@ def card_busy(proc: subprocess.Popen | None) -> bool:
   return (proc is not None and proc.poll() is None) or dashcam.finish_running()
 
 
+class DarkWatch:
+  """Notices a camera holding its full frame rate in the dark (DARK_MEAN, DARK_FPS)."""
+  def __init__(self):
+    self.start: tuple[float, int] | None = None  # (time, frames so far) at the start of this check
+    self.next_try = 0.0
+
+  def stuck(self, now: float, total: int, brightness) -> bool:
+    """`brightness`: a function giving the newest picture's mean, only called when the rate is high."""
+    if self.start is None or total < self.start[1]:
+      self.start = (now, total)
+      return False
+    t0, n0 = self.start
+    if now - t0 < DARK_CHECK_EVERY:
+      return False
+    self.start = (now, total)
+    if now < self.next_try or (total - n0) / (now - t0) < DARK_FPS or brightness() >= DARK_MEAN:
+      return False
+    self.next_try = now + DARK_RETRY
+    return True
+
+
 class CamSlot:
   """One camera's side of the recording: its session (open, reconnect back-off), its frames, its video file."""
   def __init__(self, role: str | None, port: str):
@@ -428,6 +458,7 @@ class CamSlot:
     self.frame: bytes | None = None  # the newest one
     self.recorded = 0
     self.next_share = 0.0  # home sentry's connect video (usb_share.py)
+    self.dark = DarkWatch()
     self.lone_side = False  # the only camera, shown as the right side camera (BlindspotLoneRight)
 
   @property
@@ -820,6 +851,11 @@ def main():
           sl.last_frame_t = now
           sl.frame = sl.asm.frames[-1]
           sl.video_frame = sl.frame
+          try:
+            if not STEADY_FPS and sl.dark.stuck(now, sl.total, lambda f=sl.frame: cameras.brightness(ensure_dht(f))) and cam.let_rate_drop():
+              cloudlog.info(f"blindspotd: {name}: dark at full frame rate, told again to slow down for a brighter picture")
+          except Exception as e:
+            cloudlog.warning(f"blindspotd: {name}: exposure not set ({e!r})")
           if stop_signs and now >= next_sign_frame and (sl.role == 'front' or (sl.role is None and len(slots) == 1)):
             next_sign_frame = now + 1.0 / SIGN_FRAME_HZ
             try:
@@ -925,7 +961,7 @@ def main():
         if fresh and preview_src != (id(src), src.total):
           side = src.role or ('right' if lone_right else 'left')  # a lone camera: the side it shows on
           mirror = (src.role != 'front') != (side in flips)
-          previews.submit(ensure_dht(src.frame), preview_size(src.size), mirror, turns.get(side, 0),
+          previews.submit(ensure_dht(src.frame), preview_size(src.size, PREVIEW_HD and bool(blinker or rear)), mirror, turns.get(side, 0),
                           RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
           preview_src = (id(src), src.total)
           # 0.8 of the interval: a camera frame landing just early isn't held back a whole tick (the new-frame check

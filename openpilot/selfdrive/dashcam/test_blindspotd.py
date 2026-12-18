@@ -22,16 +22,16 @@ def test_preview_size_and_mirrored(tmp_path):
   im.paste((255, 0, 0), (0, 0, 320, 480))  # left half red
   buf = io.BytesIO()
   im.save(buf, 'JPEG', quality=90)
-  rgba = b.preview_rgba(buf.getvalue())
+  nv12 = b.preview_nv12(buf.getvalue())
   pw, ph = b.PREVIEW_SIZE
-  assert len(rgba) == pw * ph * 4
-  first = rgba[:4]
-  assert first[2] > 200 and first[0] < 60  # mirrored: the left edge is now blue
+  assert len(nv12) == pw * ph * 3 // 2
+  cb, cr = nv12[pw * ph:pw * ph + 2]
+  assert cb > 200 and cr < 128  # mirrored: the left edge is now blue
   p = tmp_path / "prev.rgba"
-  b.write_preview(rgba, 7, path=str(p))
+  b.write_preview(nv12, 7, path=str(p))
   w, h, n = b.PREVIEW_HEADER.unpack_from(p.read_bytes())
-  assert (w, h, n) == (pw, ph, 7) and len(p.read_bytes()) == b.PREVIEW_HEADER.size + len(rgba)
-  assert b.preview_rgba(b"not a jpeg") is None
+  assert (w, h, n) == (pw, ph, 7) and len(p.read_bytes()) == b.PREVIEW_HEADER.size + len(nv12)
+  assert b.preview_nv12(b"not a jpeg") is None
   assert struct.calcsize('<HHI') == b.PREVIEW_HEADER.size
 
 
@@ -78,9 +78,10 @@ def test_cutoff_keeps_the_battery_well_above_the_comma_shutdown():
 
 
 def test_preview_keeps_the_cameras_shape():
-  s = b.PREVIEW_SCALE
-  assert b.preview_size((1920, 1080)) == (1920 // s, 1080 // s) and b.preview_size((1280, 720)) == (1280 // s, 720 // s)
-  assert b.preview_size((640, 480)) == (640 // (s // 2), 480 // (s // 2))
+  assert b.preview_size((1920, 1080)) == (960, 540) and b.preview_size((1280, 720)) == (640, 360)
+  assert b.preview_size((640, 480)) == (640, 480)
+  # the open side view: 720p whole, 1080p still halved (too slow whole)
+  assert b.preview_size((1280, 720), hd=True) == (1280, 720) and b.preview_size((1920, 1080), hd=True) == (960, 540)
   assert b.preview_size(None) == b.PREVIEW_SIZE
 
 
@@ -175,13 +176,14 @@ def test_preview_turned_for_a_camera_on_its_side():
   buf = io.BytesIO()
   im.save(buf, 'JPEG', quality=90)
   for turn in (90, 270):
-    rgba = b.preview_rgba(buf.getvalue(), (640, 360), mirror=False, turn=turn)
+    nv12 = b.preview_nv12(buf.getvalue(), (640, 360), mirror=False, turn=turn)
     w, h = b.turned_size((640, 360), turn)
-    assert (w, h) == (360, 640) and len(rgba) == w * h * 4
-    right_edge, left_edge = rgba[(w - 1) * 4:w * 4], rgba[:4]
+    assert (w, h) == (360, 640) and len(nv12) == w * h * 3 // 2
+    uv = nv12[w * h:]
+    right_edge, left_edge = uv[w - 2:w], uv[:2]  # (Cb, Cr)
     # turned clockwise, the top goes to the right edge; turned 270, to the left
     red = right_edge if turn == 90 else left_edge
-    assert red[0] > 200 and red[2] < 60
+    assert red[1] > 200 and red[0] < 128
 
 
 def test_preview_maker_writes_the_newest_frame(tmp_path):
@@ -199,7 +201,7 @@ def test_preview_maker_writes_the_newest_frame(tmp_path):
   finally:
     m.stop()
   w, h, n = b.PREVIEW_HEADER.unpack_from(p.read_bytes())
-  assert (w, h, n) == (720 // b.PREVIEW_SCALE, 1280 // b.PREVIEW_SCALE, 1)  # turned 90: tall
+  assert (w, h, n) == (360, 640, 1)  # turned 90: tall
 
 
 def test_lone_right_camera_records_at_720p():
@@ -225,3 +227,18 @@ def test_lone_side_camera_records_as_passenger():
   assert sl.rec_role == 'right'
   from openpilot.selfdrive.dashcam import dashcam
   assert dashcam.cam_dir(sl.rec_role) == 'Passenger'
+
+
+def test_dark_watch_only_at_full_rate_in_the_dark():
+  def run(fps, mean, seconds=100):
+    w = b.DarkWatch()
+    return [t for t in range(seconds) if w.stuck(float(t), t * fps, lambda: mean)]
+  assert run(30, 2) == [10, 70]  # stuck: told at once, then at most every DARK_RETRY
+  assert run(17, 2) == []  # slowed down for the dark, as it should
+  assert run(30, 90) == []  # daylight
+
+
+def test_dark_watch_starts_over_with_a_new_count():
+  w = b.DarkWatch()
+  w.stuck(0.0, 5000, lambda: 0)
+  assert not w.stuck(20.0, 10, lambda: 0) and w.start == (20.0, 10)

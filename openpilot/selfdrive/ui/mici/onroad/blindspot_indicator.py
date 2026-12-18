@@ -10,9 +10,10 @@ Parked: after 2 s in park, blindspotd stops recording and the drive's last minut
 /dev/shm/blindspot_stitch.json), since many commas lose power when the car turns off. The pill says "Saving video",
 then "Video saved", or "Card safe to pull" once the USB card is unmounted.
 
-Side view: blindspotd writes a small mirrored RGBA frame to /dev/shm (decoded there, so the UI only uploads
-640x480 pixels, 640x360 at 16:9, a few times a second). BlindspotCamView: 0 off, 1 full screen while the left blinker is on,
-2 always, small in the lower left. Either way it's drawn under the narrator captions and openpilot's alerts.
+Side view: blindspotd writes a small mirrored NV12 frame to /dev/shm (decoded there), drawn with the road camera's own
+routine (rl.cpu.nv12): the UI renders in software, where filling the 3X's screen from a texture took 26 ms a frame at any
+picture size, over half its 50 ms, and the side camera lagged (Dec 18 2026). BlindspotCamView: 0 off, 1 full screen
+while the left blinker is on, 2 always, small in the lower left. Either way it's drawn under the narrator captions and openpilot's alerts.
 """
 import struct
 import json
@@ -34,6 +35,12 @@ RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after pushing the high-beam stalk
 PEEK_PATH = '/dev/shm/blindspot_peek'  # blindspotd.PEEK_PATH: the comma 3X's swipe right, the side camera for a while
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
+# rl.cpu.nv12 expands video-range YCbCr (16-235); a JPEG's is full range already, so its color curve undoes that
+PREVIEW_CURVE = np.clip(np.rint((np.arange(1280) - 512) * 219 / 255 + 16), 0, 255).astype(np.uint8)
+PREVIEW_SATURATION = 262  # of 256: what's left of the same difference, in the color
+# a dark picture is brightened on the screen (the recording stays as filmed): full lift at a mean of 10, none from 70
+NIGHT_MEAN, NIGHT_GAMMA, NIGHT_STEPS = (10.0, 70.0), 0.55, 16
+PREVIEW_CURVES = [np.rint(255 * (PREVIEW_CURVE / 255) ** (1 - (1 - NIGHT_GAMMA) * k / NIGHT_STEPS)).astype(np.uint8) for k in range(NIGHT_STEPS + 1)]
 PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
 INSET_SIZE = (120, 90)  # the small view on screen: clear of the speed above and the PRNDL and gauge row to the right
 VIEW_PARAM_EVERY = 2.0
@@ -167,6 +174,12 @@ def camera_polygons(x: float, y: float, h: float) -> list[np.ndarray]:
   return [body, hood]
 
 
+def night_lift(mean: float) -> float:
+  """How much to brighten a picture with this mean (0-255): 0 not at all, 1 fully."""
+  lo, hi = NIGHT_MEAN
+  return min(1.0, max(0.0, (hi - mean) / (hi - lo)))
+
+
 class BlindspotIndicator:
   def __init__(self, preview_path: str = PREVIEW_PATH):
     self._preview_path = preview_path
@@ -176,8 +189,9 @@ class BlindspotIndicator:
     self._mtime = 0.0
     self._view = 0
     self._view_checked = -VIEW_PARAM_EVERY
-    self._tex: rl.Texture | None = None
-    self._tex_size = (0, 0)
+    self._pic: np.ndarray | None = None  # the newest preview, NV12
+    self._pic_size = (0, 0)
+    self._lift: float | None = None  # night_lift(), smoothed so passing headlights don't make the picture flicker
     self._preview_counter = -1
     self._ft_checked, self._ft_stops = -FT_CHECK_EVERY, 0
     self._preview_new_at = -1e9
@@ -197,7 +211,7 @@ class BlindspotIndicator:
     return self._view
 
   def _update_preview(self) -> bool:
-    """Upload the newest preview frame if there is one. True while the picture is fresh."""
+    """Read the newest preview frame if there is one. True while the picture is fresh."""
     now = time.monotonic()
     # every drawn frame, but only read when blindspotd wrote a new picture (was every 1/15 s: on the 3X, which draws
     # 20 times a second, that showed every 4th picture twice, and the side camera stuttered)
@@ -212,22 +226,24 @@ class BlindspotIndicator:
         with open(self._preview_path, 'rb') as f:
           data = f.read()
         w, h, counter = PREVIEW_HEADER.unpack_from(data)
-        pixels = data[PREVIEW_HEADER.size:]
-        if counter != self._preview_counter and len(pixels) == w * h * 4:
-          if self._tex is None or self._tex_size != (w, h):
-            if self._tex is not None:
-              rl.unload_texture(self._tex)
-            img = rl.gen_image_color(w, h, rl.BLACK)
-            self._tex = rl.load_texture_from_image(img)
-            rl.set_texture_filter(self._tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)  # smooth when scaled, not blocky
-            rl.unload_image(img)
-            self._tex_size = (w, h)
-          rl.update_texture(self._tex, pixels)
+        pixels = np.frombuffer(data, np.uint8, offset=PREVIEW_HEADER.size)
+        if counter != self._preview_counter and w > 0 and h > 0 and len(pixels) == w * h * 3 // 2:
+          self._pic, self._pic_size = pixels, (w, h)
+          lift = night_lift(float(pixels[:w * h:101].mean()))
+          fresh = self._lift is None or now - self._preview_new_at > PREVIEW_STALE_S
+          self._lift = lift if fresh else self._lift + 0.1 * (lift - self._lift)
           self._preview_counter = counter
           self._preview_new_at = now
       except (OSError, struct.error, ValueError):
         pass
-    return self._tex is not None and now - self._preview_new_at < PREVIEW_STALE_S
+    return self._pic is not None and now - self._preview_new_at < PREVIEW_STALE_S
+
+  def _draw_picture(self, dst: rl.Rectangle) -> None:
+    w, h = self._pic_size
+    rl.cpu.target_raylib()
+    # always as a new frame: the routine keeps the last one drawn, which may be the road camera's
+    rl.cpu.nv12(self._pic, w * h, w, w, h, dst, False, PREVIEW_CURVES[round((self._lift or 0.0) * NIGHT_STEPS)],
+                PREVIEW_SATURATION, True)
 
   def render_view(self, content: rl.Rectangle, show: bool, full: bool = False) -> bool:
     """The side camera's (mirrored) picture: small in the left of the camera view, or filling it (`full`).
@@ -240,8 +256,7 @@ class BlindspotIndicator:
     w, h = INSET_SIZE  # fixed on screen, whatever the preview's resolution
     x, y = content.x + 8, content.y + content.height - h - 10
     rl.draw_rectangle_rec(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), rl.Color(0, 0, 0, 200))
-    rl.draw_texture_pro(self._tex, rl.Rectangle(0, 0, self._tex_size[0], self._tex_size[1]), rl.Rectangle(x, y, w, h),
-                        rl.Vector2(0, 0), 0.0, rl.WHITE)
+    self._draw_picture(rl.Rectangle(x, y, w, h))
     rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
     return True
 
@@ -249,19 +264,18 @@ class BlindspotIndicator:
     """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly. A tall picture
     (a camera mounted on its side, turned upright) is shown whole instead, full height with black at the sides:
     covering the wide view would show only a thin band of it, zoomed in 4x."""
-    tw, th = self._tex_size
+    tw, th = self._pic_size
     if th > tw:
       scale = content.height / th
       w = tw * scale
       dst = rl.Rectangle(content.x + (content.width - w) / 2, content.y, w, content.height)
       rl.draw_rectangle_rec(content, rl.BLACK)
-      rl.draw_texture_pro(self._tex, rl.Rectangle(0, 0, tw, th), dst, rl.Vector2(0, 0), 0.0, rl.WHITE)
+      self._draw_picture(dst)
       rl.draw_rectangle_lines_ex(content, 4, rl.Color(255, 176, 0, 230))
       return
     scale = max(content.width / tw, content.height / th)
-    sw, sh = content.width / scale, content.height / scale  # the part of the picture that fits
-    src = rl.Rectangle((tw - sw) / 2, (th - sh) / 2, sw, sh)
-    rl.draw_texture_pro(self._tex, src, content, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    w, h = tw * scale, th * scale  # the part outside the view is clipped (the driving screen's scissor)
+    self._draw_picture(rl.Rectangle(content.x + (content.width - w) / 2, content.y + (content.height - h) / 2, w, h))
     rl.draw_rectangle_lines_ex(content, 4, rl.Color(255, 176, 0, 230))
 
   def _read(self) -> None:

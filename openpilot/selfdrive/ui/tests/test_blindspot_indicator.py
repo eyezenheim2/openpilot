@@ -79,3 +79,28 @@ def test_a_plugged_in_camera_still_warns():
   assert classify(waiting, 1000.0)[0] == NO_VIDEO  # plugged in but no picture
   dropped = {'state': 'reconnecting', 'time': 999.8, 'frames': 500, 'last_frame_age': None, 'reconnects': 1, 'plugged': 0}
   assert classify(dropped, 1000.0)[0] == NO_VIDEO  # it was working this drive and dropped off: still warned
+
+
+def test_side_picture_is_read_as_nv12(tmp_path):
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PREVIEW_HEADER, BlindspotIndicator
+  p = tmp_path / 'prev'
+  view = BlindspotIndicator(str(p))
+  p.write_bytes(PREVIEW_HEADER.pack(32, 18, 1) + bytes(32 * 18 * 4))  # not NV12: the wrong length is never drawn
+  assert not view._update_preview()
+  p.unlink()
+  p.write_bytes(PREVIEW_HEADER.pack(32, 18, 2) + bytes(32 * 18 * 3 // 2))
+  assert view._update_preview() and view._pic_size == (32, 18) and len(view._pic) == 32 * 18 * 3 // 2
+
+
+def test_side_picture_colors_stay_full_range():
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PREVIEW_CURVE
+  for y in (0, 16, 60, 128, 200, 235, 255):  # what rl.cpu.nv12 makes of a grey, then the curve: the same grey back
+    assert abs(int(PREVIEW_CURVE[round((y - 16) * 255 / 219) + 512]) - y) <= 1
+
+
+def test_night_picture_is_brightened_and_day_is_not():
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PREVIEW_CURVE, PREVIEW_CURVES, night_lift
+  assert night_lift(2) == 1 and night_lift(100) == 0 and 0 < night_lift(40) < 1
+  assert (PREVIEW_CURVES[0] == PREVIEW_CURVE).all()
+  dark, night = PREVIEW_CURVES[0].astype(int), PREVIEW_CURVES[-1].astype(int)
+  assert (night >= dark).all() and night[512 + 10] > 2 * dark[512 + 10] and night[-1] == 255 and (night[1:] >= night[:-1]).all()

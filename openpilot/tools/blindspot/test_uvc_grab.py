@@ -187,3 +187,14 @@ def test_isochronous_transfers_stay_small_enough_for_fragmented_memory():
     assert packets * pkt <= max(g.ISO_TRANSFER_BYTES, g.ISO_MIN_PACKETS * pkt)  # 32 KB: "order 3" or less
     assert packets * count >= g.ISO_QUEUE_PACKETS  # still ~256 ms queued
   assert g.iso_layout(1024) == (32, 64)  # these cameras: 1 KB packets, was 128 KB per transfer
+
+
+def test_let_rate_drop_sets_the_priority_off_then_on():
+  from openpilot.tools.blindspot.uvc_grab import Camera
+  sent = []
+  cam = Camera.__new__(Camera)
+  cam.handle = type('H', (), {'controlWrite': lambda self, *a: sent.append(a[4])})()
+  cam.vc_if, cam.terminal = 0, (1, 1 << 2)
+  assert cam.let_rate_drop() and sent == [bytes([0]), bytes([1])]
+  cam.terminal = (1, 0)  # no such control: nothing sent
+  assert not cam.let_rate_drop() and len(sent) == 2

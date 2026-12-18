@@ -124,23 +124,25 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       int(self._content_rect.height)
     )
 
-    if top_view:
+    # a side / rear camera (signalling, or a swipe right) fills the view, under the speed, the icons and the alerts: the
+    # road isn't drawn behind it, which took most of the frame's time and made the side camera lag (Dec 18 2026)
+    camera = self._draw_four_icons(views=True) or self._draw_side_peek()
+    if top_view and not camera:
       try:
         self._top_view.draw(self._content_rect)
       except Exception:
         cloudlog.exception("top view failed, falling back to camera view")
         self._top_view_failed = True
         top_view = False
-    if not top_view:
+    if not top_view and not camera:
       # Render the base camera view
       super()._render(self._content_rect)
 
       # Draw all UI overlays
       self.model_renderer.render(self._content_rect)
-    AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
-    peek = self._draw_side_peek()  # under the speed and openpilot's alerts
-    # the four's side / rear camera while signalling: under the speed and the icons too
-    camera = self._draw_four_icons(views=True) or peek
+    if not camera:
+      AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
+      self._draw_no_side_picture()
     self._hud_renderer.render(self._content_rect)
     # the car dashboard screen (cluster_ui.py); while a side / rear camera shows, its panels step aside for the picture
     cluster = ui_state.cluster_ui and self._draw_cluster(camera)
@@ -227,11 +229,13 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator, PREVIEW_PATH, RIGHT_PREVIEW_PATH
       self._side_views = (BlindspotIndicator(RIGHT_PREVIEW_PATH), BlindspotIndicator(PREVIEW_PATH))
     right, left = self._side_views
-    if right.render_view(self._content_rect, True, full=True) or left.render_view(self._content_rect, True, full=True):
-      return True
-    if now - self._side_from >= SIDE_NO_PICTURE_S:
+    return right.render_view(self._content_rect, True, full=True) or left.render_view(self._content_rect, True, full=True)
+
+  def _draw_no_side_picture(self) -> None:
+    """Over the road, after a swipe right that brought no picture."""
+    now = time.monotonic()
+    if now < self._side_until and now - self._side_from >= SIDE_NO_PICTURE_S:
       self._draw_side_message("No side camera picture")
-    return False
 
   def _dm_state(self) -> tuple[bool, bool]:
     """(warning, active) for the driver monitoring icon: active while engaged (or always-on driver monitoring), warning

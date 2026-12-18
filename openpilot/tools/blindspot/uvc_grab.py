@@ -581,6 +581,19 @@ class Camera:
     h.controlWrite(REQ_OUT, SET_CUR, CT_PANTILT_ABSOLUTE << 8, index, struct.pack('<ii', pan, tilt), TIMEOUT_MS)
     return round((pan * PAN_RIGHT if pan_deg is not None or tilt_deg is None else tilt) / 3600)
 
+  def let_rate_drop(self) -> bool:
+    """Auto-exposure priority off and on again while streaming: a camera stuck at its full rate in the dark goes back to
+    slowing down for a brighter picture. False if it has no such control."""
+    terminal = getattr(self, 'terminal', None)
+    if terminal is None or self.vc_if is None:
+      return False
+    for hold in (True, False):
+      req = steady_fps_request(terminal[0], terminal[1], self.vc_if, hold=hold)
+      if req is None:
+        return False
+      self.handle.controlWrite(REQ_OUT, SET_CUR, req[0], req[1], req[2], TIMEOUT_MS)
+    return True
+
   def _on_transfer(self, t):
     usb1 = self.usb1
     st = t.getStatus()
