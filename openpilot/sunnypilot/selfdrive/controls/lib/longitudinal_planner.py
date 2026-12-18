@@ -5,7 +5,7 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
-from openpilot.cereal import messaging, custom
+from openpilot.cereal import messaging, custom, log
 from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
@@ -22,6 +22,14 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+
+
+# bars on the car's display = personality + 1 (controlsd: leadDistanceBars)
+FOLLOW_DISTANCE_KEYS = (
+  (1, log.LongitudinalPersonality.aggressive),
+  (2, log.LongitudinalPersonality.standard),
+  (3, log.LongitudinalPersonality.relaxed),
+)
 
 
 class NoCurveSpeed:
@@ -52,6 +60,7 @@ class LongitudinalPlannerSP:
     # The fork's other speed extras then step aside: the closing guard, the uncapped cruise speed-up, the pre-comma boost.
     self.mvl_mode = False
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
+    self.follow_mpc = mpc  # Follow Distance per bar: the MPC's follow_scale is set from params below
 
     self.output_v_target = 0.
     self.output_a_target = 0.
@@ -92,6 +101,20 @@ class LongitudinalPlannerSP:
     if scc_curves != isinstance(self.curve_speed, NoCurveSpeed):
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
+  def _update_follow_distance(self) -> None:
+    # sunnylink "Follow Distance" (1/2/3 bars): percent of the stock follow time, 50-100; 100 is stock
+    if self.follow_mpc is None:
+      return
+    scale = {}
+    for bars, personality in FOLLOW_DISTANCE_KEYS:
+      try:
+        pct = self.boost_params.get(f"FollowDistance{bars}Bar")
+        pct = 100 if pct is None else int(pct)
+      except (TypeError, ValueError):
+        pct = 100
+      scale[personality] = min(max(pct, 50), 100) / 100.0
+    self.follow_mpc.follow_scale = scale
+
   def update(self, sm: messaging.SubMaster) -> None:
     self._update_curve_speed()
 
@@ -105,6 +128,7 @@ class LongitudinalPlannerSP:
         self.accel_boost = CommaAccelBoost() if comma else AccelBoost()
       if isinstance(self.accel_boost, AccelBoost):  # "Learn Boost From Gas Presses": off, the fork's boost adds nothing
         self.accel_boost.learn = self.boost_params.get_bool("AccelBoostLearn")
+      self._update_follow_distance()
 
     self.events_sp.clear()
     self.e2e_alerts_helper.update(sm, self.events_sp)

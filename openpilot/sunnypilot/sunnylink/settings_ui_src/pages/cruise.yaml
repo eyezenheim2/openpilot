@@ -30,6 +30,36 @@ sections:
       label: Relaxed
     enablement:
     - $ref: '#/macros/longitudinal'
+  - key: FollowDistance1Bar
+    widget: option
+    title: Follow Distance, 1 Bar
+    description: "How close openpilot follows the car ahead with 1 bar on the car's display, as a percent of the stock gap (1.25 s). 100 is stock; 50 is half. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
+    min: 50
+    max: 100
+    step: 5
+    unit: '%'
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: FollowDistance2Bar
+    widget: option
+    title: Follow Distance, 2 Bars
+    description: "How close openpilot follows the car ahead with 2 bars on the car's display, as a percent of the stock gap (1.45 s). 100 is stock; 50 is half. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
+    min: 50
+    max: 100
+    step: 5
+    unit: '%'
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: FollowDistance3Bar
+    widget: option
+    title: Follow Distance, 3 Bars
+    description: "How close openpilot follows the car ahead with 3 bars on the car's display, as a percent of the stock gap (1.45 s). 100 is stock; 50 is half. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
+    min: 50
+    max: 100
+    step: 5
+    unit: '%'
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: CommaAccelBoost
     widget: toggle
     title: Comma Acceleration Boost

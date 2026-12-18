@@ -81,6 +81,21 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
+# Follow Distance per bar (sunnylink: FollowDistance1Bar/2Bar/3Bar, percent of the stock follow time).
+# Bars on the car = personality + 1: 1 bar aggressive, 2 bars standard, 3 bars relaxed.
+# Safety floor: a shorter gap is allowed on streets, but at freeway speed the follow time never drops under 1.0 s.
+FOLLOW_SCALE_MIN, FOLLOW_SCALE_MAX = 0.5, 1.0
+FOLLOW_FLOOR_BP = [11.0, 24.6]   # m/s: ~25 mph -> ~55 mph
+FOLLOW_FLOOR_V = [0.6, 1.0]      # s: the least follow time allowed at that speed
+
+def get_scaled_T_FOLLOW(personality, scale, v_ego):
+  t_stock = get_T_FOLLOW(personality)
+  scale = float(np.clip(scale, FOLLOW_SCALE_MIN, FOLLOW_SCALE_MAX))
+  if scale >= FOLLOW_SCALE_MAX:
+    return t_stock
+  floor = float(np.interp(v_ego, FOLLOW_FLOOR_BP, FOLLOW_FLOOR_V))
+  return min(t_stock, max(t_stock * scale, floor))
+
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
 
@@ -220,6 +235,8 @@ class LongitudinalMpc:
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
     self.source = LongitudinalPlanSource.cruise
+    # personality -> fraction of the stock follow time (Follow Distance per bar), set by the planner from params
+    self.follow_scale = {}
 
   def reset(self):
     self.solver.reset()
@@ -331,7 +348,7 @@ class LongitudinalMpc:
     return radar_xv
 
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
-    t_follow = get_T_FOLLOW(personality)
+    t_follow = get_scaled_T_FOLLOW(personality, self.follow_scale.get(personality, 1.0), self.x0[1])
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)

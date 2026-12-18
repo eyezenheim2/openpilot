@@ -304,6 +304,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // --- sunnypilot params --- //
     {"CommaAccelBoost", {PERSISTENT | BACKUP, BOOL, "0"}},  // commaai's per-personality accel boost instead of the pre-comma one
     {"AccelBoostLearn", {PERSISTENT | BACKUP, BOOL, "0"}},  // the pre-comma boost learns extra accel from gas presses; off: no boost
+    {"FollowDistance1Bar", {PERSISTENT | BACKUP, INT, "100"}},  // follow time at 1 bar, percent of stock (50-100); never under 1.0 s at freeway speed
+    {"FollowDistance2Bar", {PERSISTENT | BACKUP, INT, "100"}},  // same, 2 bars
+    {"FollowDistance3Bar", {PERSISTENT | BACKUP, INT, "100"}},  // same, 3 bars
     {"ApiCache_DriveStats", {PERSISTENT, JSON}},
     {"AutoLaneChangeBsmDelay", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AutoLaneChangeTimer", {PERSISTENT | BACKUP, INT, "0"}},
