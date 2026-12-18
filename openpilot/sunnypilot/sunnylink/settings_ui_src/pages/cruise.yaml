@@ -30,33 +30,33 @@ sections:
       label: Relaxed
     enablement:
     - $ref: '#/macros/longitudinal'
-  - key: FollowDistance1Bar
+  - key: FollowCloser1Bar
     widget: option
-    title: Follow Distance, 1 Bar
-    description: "How close openpilot follows the car ahead with 1 bar on the car's display, as a percent of the stock gap (1.25 s). 100 is stock; 50 is half. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
-    min: 50
+    title: Follow Closer, 1 Bar
+    description: "How close openpilot follows the car ahead with 1 bar on the car's display. 0% is the stock gap (1.25 s); 100% is the closest allowed, half the stock gap. Also set by tapping the 1 bar tile on the Car Dashboard. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
+    min: 0
     max: 100
-    step: 5
+    step: 10
     unit: '%'
     enablement:
     - $ref: '#/macros/longitudinal'
-  - key: FollowDistance2Bar
+  - key: FollowCloser2Bar
     widget: option
-    title: Follow Distance, 2 Bars
-    description: "How close openpilot follows the car ahead with 2 bars on the car's display, as a percent of the stock gap (1.45 s). 100 is stock; 50 is half. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
-    min: 50
+    title: Follow Closer, 2 Bars
+    description: "How close openpilot follows the car ahead with 2 bars on the car's display. 0% is the stock gap (1.45 s); 100% is the closest allowed, half the stock gap. Also set by tapping the 2 bars tile on the Car Dashboard. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
+    min: 0
     max: 100
-    step: 5
+    step: 10
     unit: '%'
     enablement:
     - $ref: '#/macros/longitudinal'
-  - key: FollowDistance3Bar
+  - key: FollowCloser3Bar
     widget: option
-    title: Follow Distance, 3 Bars
-    description: "How close openpilot follows the car ahead with 3 bars on the car's display, as a percent of the stock gap (1.45 s). 100 is stock; 50 is half. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
-    min: 50
+    title: Follow Closer, 3 Bars
+    description: "How close openpilot follows the car ahead with 3 bars on the car's display. 0% is the stock gap (1.45 s); 100% is the closest allowed, half the stock gap. Also set by tapping the 3 bars tile on the Car Dashboard. Safety floor: at freeway speed (55 mph and up) the gap never goes under 1.0 s, easing in from 25 mph."
+    min: 0
     max: 100
-    step: 5
+    step: 10
     unit: '%'
     enablement:
     - $ref: '#/macros/longitudinal'

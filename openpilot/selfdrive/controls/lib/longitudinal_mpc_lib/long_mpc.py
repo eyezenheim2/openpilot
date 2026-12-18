@@ -81,7 +81,8 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
-# Follow Distance per bar (sunnylink: FollowDistance1Bar/2Bar/3Bar, percent of the stock follow time).
+# Follow Distance per bar (sunnylink: FollowCloser1Bar/2Bar/3Bar, 0 = stock, 100 = closest allowed; the planner turns
+# it into follow_scale = 1 - 0.5 * percent / 100, so 100% is half the stock follow time).
 # Bars on the car = personality + 1: 1 bar aggressive, 2 bars standard, 3 bars relaxed.
 # Safety floor: a shorter gap is allowed on streets, but at freeway speed the follow time never drops under 1.0 s.
 FOLLOW_SCALE_MIN, FOLLOW_SCALE_MAX = 0.5, 1.0

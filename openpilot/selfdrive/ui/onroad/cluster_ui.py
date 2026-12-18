@@ -9,8 +9,9 @@ The camera and openpilot's path stay full screen; dark glass panels sit over it,
   - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
     the lead car (distance, its speed, how fast you're closing) with the follow distance (the Honda-style icon: the car ahead over 1-3 bars), steering (angle, desired,
     lateral accel, torque), the comma's temperature and free space, and FOLLOW DISTANCE: three tiles (1 BAR, 2 BARS,
-    3 BARS) with each bar's gap as a percent of stock (FollowDistance1Bar/2Bar/3Bar, as in sunnylink). The bar you're on
-    is lit green; a tap on a tile steps that bar 10% closer (100, 90 ... 50, then back to 100)
+    3 BARS) with how close each bar follows (FollowCloser1Bar/2Bar/3Bar, as in sunnylink): 0% is stock, 100% the closest
+    allowed (half the stock gap; never under 1.0 s at freeway speed). The bar you're on is lit green; a tap steps that
+    bar 10% closer (0, 10 ... 100, then back to 0)
   - bottom bar: the turn signals, openpilot's state and the follow personality; the steering arc sits just above it
   - the blind-spot warning: an orange glow on the screen edge on that side
 Every value is read on its own and shows "--" when it isn't there, so one missing message never blanks the screen.
@@ -60,8 +61,8 @@ PERSONALITY = {0: "AGGRESSIVE", 1: "STANDARD", 2: "RELAXED"}
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 NA = "--"
 # FOLLOW DISTANCE tiles (the right panel's bottom row)
-FOLLOW_KEYS = ("FollowDistance1Bar", "FollowDistance2Bar", "FollowDistance3Bar")
-FOLLOW_MIN, FOLLOW_MAX, FOLLOW_STEP = 50, 100, 10
+FOLLOW_KEYS = ("FollowCloser1Bar", "FollowCloser2Bar", "FollowCloser3Bar")
+FOLLOW_MIN, FOLLOW_MAX, FOLLOW_STEP = 0, 100, 10  # 0: stock gap, 100: the closest allowed (half of stock)
 FOLLOW_Y, FOLLOW_H, FOLLOW_GAP = 806, 110, 14  # px down the right panel, tile height, gap between tiles
 FOLLOW_FLASH_S = 1.2  # a tapped tile glows this long
 
@@ -69,16 +70,16 @@ FOLLOW_FLASH_S = 1.2  # a tapped tile glows this long
 def follow_pct(params, key: str) -> int:
   try:
     v = params.get(key)
-    return FOLLOW_MAX if v is None else max(FOLLOW_MIN, min(FOLLOW_MAX, int(v)))
+    return FOLLOW_MIN if v is None else max(FOLLOW_MIN, min(FOLLOW_MAX, int(v)))
   except (TypeError, ValueError):
-    return FOLLOW_MAX
+    return FOLLOW_MIN
 
 
 def follow_step(pct: int) -> int:
-  """One tap: 10% closer (a value set in sunnylink between steps goes to the step under it); from 50 back to 100."""
-  if pct <= FOLLOW_MIN:
-    return FOLLOW_MAX
-  return max(FOLLOW_MIN, ((pct - 1) // FOLLOW_STEP) * FOLLOW_STEP)
+  """One tap: 10% closer (a value set in sunnylink between steps goes to the next step up); from 100 back to 0 (stock)."""
+  if pct >= FOLLOW_MAX:
+    return FOLLOW_MIN
+  return min(FOLLOW_MAX, (pct // FOLLOW_STEP + 1) * FOLLOW_STEP)
 
 
 def _roundness(w: float, h: float, radius: float) -> float:
@@ -133,7 +134,7 @@ class ClusterUI:
     self._rec_to_card = False
     self.panels_shown = False  # the side panels (and so the FOLLOW DISTANCE tiles) on screen last frame
     self._follow_flash = (-1, 0.0)  # (tile, time.monotonic()) of the last tap
-    self._follow_values = [FOLLOW_MAX] * 3
+    self._follow_values = [FOLLOW_MIN] * 3
     self._next_follow_read = 0.0
 
   # ---------- layout ----------
@@ -506,12 +507,12 @@ class ClusterUI:
       rl.draw_rectangle_rounded_lines_ex(t, rn, 12, 2, fade(GREEN, 0.75) if on else rl.Color(255, 255, 255, 34))
       # the Honda-style icon: the car ahead and 1, 2 or 3 bars, centred at the top
       honda_distance_icon(t.x + t.width / 2, t.y + 12, i + 1, 0.9, GREEN if on else WHITE, fade(WHITE, 0.18))
-      # the percent: dimmer at 100 (stock)
+      # the percent closer: dimmer at 0 (stock)
       pct = self._follow_values[i]
       num = str(pct)
       nw, uw = self._width(self._bold, num, 38), self._width(self._semi, "%", 22)
       vx = t.x + (t.width - nw - 3 - uw) / 2
-      vcol = WHITE if pct < FOLLOW_MAX else fade(WHITE, 0.6)
+      vcol = WHITE if pct > FOLLOW_MIN else fade(WHITE, 0.6)
       self._text(self._bold, num, vx, t.y + 56, 38, vcol)
       self._text(self._semi, "%", vx + nw + 3, t.y + 68, 22, LABEL)
 

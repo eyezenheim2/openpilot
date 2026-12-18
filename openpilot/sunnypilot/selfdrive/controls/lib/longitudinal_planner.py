@@ -102,17 +102,18 @@ class LongitudinalPlannerSP:
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
   def _update_follow_distance(self) -> None:
-    # sunnylink "Follow Distance" (1/2/3 bars): percent of the stock follow time, 50-100; 100 is stock
+    # sunnylink "Follow Closer" (1/2/3 bars): 0 is the stock gap, 100 the closest allowed (half of stock; the MPC's
+    # freeway floor still keeps it at 1.0 s or more at speed)
     if self.follow_mpc is None:
       return
     scale = {}
     for bars, personality in FOLLOW_DISTANCE_KEYS:
       try:
-        pct = self.boost_params.get(f"FollowDistance{bars}Bar")
-        pct = 100 if pct is None else int(pct)
+        pct = self.boost_params.get(f"FollowCloser{bars}Bar")
+        pct = 0 if pct is None else int(pct)
       except (TypeError, ValueError):
-        pct = 100
-      scale[personality] = min(max(pct, 50), 100) / 100.0
+        pct = 0
+      scale[personality] = 1.0 - 0.5 * min(max(pct, 0), 100) / 100.0
     self.follow_mpc.follow_scale = scale
 
   def update(self, sm: messaging.SubMaster) -> None:
