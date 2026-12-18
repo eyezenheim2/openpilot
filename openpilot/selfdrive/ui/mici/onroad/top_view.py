@@ -714,11 +714,14 @@ class TopView:
       length = SHELL_SIZE[body][0]
       cx = x + length * k / 2  # keep the rear bumper where the sensors put it
       if parked:
+        t = rl.get_time()
         phase = ghosts.phase_for(born)
-        fx, fy, fh = ghosts.float_offset(rl.get_time(), phase)
-        self._shadow(cx + fx, y + fy, a * max(0.2, 1.0 - fh / 3.0), k * 0.8, length * 0.6)
-        bodies.append((cx + fx, lambda cx=cx + fx, y=y + fy, h=fh, a=a, k=k, phase=phase:
-                       self._draw_ghost(cx, y, h, a, k, phase)))
+        _, _, fh = ghosts.float_offset(t, phase)
+        gx, gy, lift, fa = ghosts.fly_by(t, born, phase, cx, y, EGO_CENTER_X)  # now and then it swoops past us
+        fh += lift
+        self._shadow(gx, gy, a * fa * max(0.15, 1.0 - fh / 3.0), k * 0.8, length * 0.6)
+        bodies.append((gx, lambda gx=gx, gy=gy, h=fh, a=a * fa, k=k, phase=phase:
+                       self._draw_ghost(gx, gy, h, a, k, phase)))
         continue
       self._shadow(cx, y, a, k, length)
       bodies.append((cx, lambda cx=cx, y=y, paint=paint, a=a, k=k, body=body, brake=is_lead and lead_braking:
