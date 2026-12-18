@@ -184,6 +184,13 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       return
     if abs(dx) > TAP_MAX_MOVE or abs(dy) > TAP_MAX_MOVE:  # some other swipe: nothing
       return
+    # the car dashboard's FOLLOW DISTANCE tiles: a tap steps that bar closer (cluster_ui.py), nothing else
+    if ui_state.started and ui_state.cluster_ui and self._cluster is not None and not self._cluster_failed:
+      try:
+        if self._cluster.follow_tap(self._content_rect, mouse_pos.x, mouse_pos.y, ui_state.params):
+          return
+      except Exception:
+        cloudlog.exception("follow distance tap failed")
     if self._tap_bar.is_open(now):
       offset = self._tap_bar.tap(now, mouse_pos.x, self._content_rect, ui_state.params, self._learned_ratio(),
                                  ui_state.sm['carState'].vEgo)

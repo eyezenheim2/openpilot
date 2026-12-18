@@ -8,7 +8,9 @@ The camera and openpilot's path stay full screen; dark glass panels sit over it,
   - top bar: the road name, the time, Wi-Fi / cell with the upload arrow, and the blind-spot camera's REC / SD tag
   - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
     the lead car (distance, its speed, how fast you're closing) with the follow-distance bars, steering (angle, desired,
-    lateral accel, torque), and the comma's temperature and free space
+    lateral accel, torque), the comma's temperature and free space, and FOLLOW DISTANCE: three tiles (1 BAR, 2 BARS,
+    3 BARS) with each bar's gap as a percent of stock (FollowDistance1Bar/2Bar/3Bar, as in sunnylink). The bar you're on
+    is lit green; a tap on a tile steps that bar 10% closer (100, 90 ... 50, then back to 100)
   - bottom bar: the turn signals, openpilot's state and the follow personality; the steering arc sits just above it
   - the blind-spot warning: an orange glow on the screen edge on that side
 Every value is read on its own and shows "--" when it isn't there, so one missing message never blanks the screen.
@@ -57,6 +59,26 @@ GEARS = (("P", "park"), ("R", "reverse"), ("N", "neutral"), ("D", "drive"), ("L"
 PERSONALITY = {0: "AGGRESSIVE", 1: "STANDARD", 2: "RELAXED"}
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 NA = "--"
+# FOLLOW DISTANCE tiles (the right panel's bottom row)
+FOLLOW_KEYS = ("FollowDistance1Bar", "FollowDistance2Bar", "FollowDistance3Bar")
+FOLLOW_MIN, FOLLOW_MAX, FOLLOW_STEP = 50, 100, 10
+FOLLOW_Y, FOLLOW_H, FOLLOW_GAP = 812, 92, 14  # px down the right panel, tile height, gap between tiles
+FOLLOW_FLASH_S = 1.2  # a tapped tile glows this long
+
+
+def follow_pct(params, key: str) -> int:
+  try:
+    v = params.get(key)
+    return FOLLOW_MAX if v is None else max(FOLLOW_MIN, min(FOLLOW_MAX, int(v)))
+  except (TypeError, ValueError):
+    return FOLLOW_MAX
+
+
+def follow_step(pct: int) -> int:
+  """One tap: 10% closer (a value set in sunnylink between steps goes to the step under it); from 50 back to 100."""
+  if pct <= FOLLOW_MIN:
+    return FOLLOW_MAX
+  return max(FOLLOW_MIN, ((pct - 1) // FOLLOW_STEP) * FOLLOW_STEP)
 
 
 def _roundness(w: float, h: float, radius: float) -> float:
@@ -90,6 +112,10 @@ class ClusterUI:
     self._uploading = False
     self._rec = ""  # "REC" while the blind-spot camera records, "SD" with it, "" with nothing to show
     self._rec_to_card = False
+    self.panels_shown = False  # the side panels (and so the FOLLOW DISTANCE tiles) on screen last frame
+    self._follow_flash = (-1, 0.0)  # (tile, time.monotonic()) of the last tap
+    self._follow_values = [FOLLOW_MAX] * 3
+    self._next_follow_read = 0.0
 
   # ---------- layout ----------
   @staticmethod
@@ -111,6 +137,26 @@ class ClusterUI:
     """Top left of the driver monitoring icon: the right panel's top left."""
     p = cls.right_rect(r)
     return p.x + PAD - 14, p.y + 30 + (130 - dm_size) / 2
+
+  @classmethod
+  def follow_rects(cls, r: rl.Rectangle) -> list[rl.Rectangle]:
+    """The three FOLLOW DISTANCE tiles (1, 2, 3 bars) in the right panel's bottom row."""
+    p = cls.right_rect(r)
+    inner = p.width - 2 * PAD
+    w = (inner - 2 * FOLLOW_GAP) / 3
+    return [rl.Rectangle(p.x + PAD + i * (w + FOLLOW_GAP), p.y + FOLLOW_Y + 34, w, FOLLOW_H) for i in range(3)]
+
+  def follow_tap(self, r: rl.Rectangle, x: float, y: float, params) -> bool:
+    """A tap on a FOLLOW DISTANCE tile steps that bar 10% closer. True if the tap was on a tile."""
+    if not self.panels_shown:
+      return False
+    for i, t in enumerate(self.follow_rects(r)):
+      if t.x - 8 <= x <= t.x + t.width + 8 and t.y - 8 <= y <= t.y + t.height + 8:
+        new = follow_step(follow_pct(params, FOLLOW_KEYS[i]))
+        params.put(FOLLOW_KEYS[i], int(new))
+        self._follow_flash = (i, time.monotonic())
+        return True
+    return False
 
   @staticmethod
   def arc_bottom_room() -> float:
@@ -164,7 +210,9 @@ class ClusterUI:
       mx, mw = self.middle(r)
       if mw > 300:
         self._draw_bottom(rl.Rectangle(mx, r.y + r.height - MARGIN - BOTTOM_H, mw, BOTTOM_H), sm)
+      self.panels_shown = False
       return
+    self.panels_shown = True
     self._draw_left(self.left_rect(r), hud, sm)
     self._draw_right(self.right_rect(r), sm, dm_warning, dm_active)
     mx, mw = self.middle(r)
@@ -349,8 +397,8 @@ class ClusterUI:
     self._text(self._bold, state, tx, y0 + 90, 34, c)
 
     # the lead car
-    self._divider(p, y0 + 190)
-    y = y0 + 214
+    self._divider(p, y0 + 180)
+    y = y0 + 204
     self._label("LEAD VEHICLE", x0, y, 22)
     personality = self._personality(sm)
     for i in range(3):  # the follow-distance bars: aggressive 1, standard 2, relaxed 3
@@ -380,8 +428,8 @@ class ClusterUI:
     self._cell(col2, y, "CLOSING", closing, speed_unit, ccol)
 
     # steering
-    self._divider(p, y0 + 470)
-    y = y0 + 494
+    self._divider(p, y0 + 440)
+    y = y0 + 464
     self._label("STEERING", x0, y, 22)
     cs = sm['carState']
     angle = f"{float(cs.steeringAngleDeg):.1f}"
@@ -399,8 +447,8 @@ class ClusterUI:
     self._cell(col2, y + 96, "TORQUE", torque, "%")
 
     # the comma itself
-    self._divider(p, y0 + 756)
-    y = y0 + 780
+    self._divider(p, y0 + 686)
+    y = y0 + 710
     temp, free = NA, NA
     try:
       if sm.seen['deviceState']:
@@ -417,9 +465,42 @@ class ClusterUI:
       tcol = ORANGE
     self._cell(x0, y, "DEVICE", temp, "°C" if metric else "°F", tcol)
     self._cell(col2, y, "FREE SPACE", free, "%")
-    if self._rec:
-      self._label("BLIND-SPOT CAM", x0, y + 96)
-      self._text(self._bold, "Recording" + (" to SD" if self._rec_to_card else ""), x0, y + 124, 34, RED)
+    # (the blind-spot camera's REC / SD shows in the top bar)
+
+    self._draw_follow(p, sm)
+
+  def _draw_follow(self, p: rl.Rectangle, sm) -> None:
+    """FOLLOW DISTANCE: a tile per bar with its gap as a percent of stock; the bar you're on lit green."""
+    x0, y0, inner = p.x + PAD, p.y, p.width - 2 * PAD
+    now = time.monotonic()
+    if now >= self._next_follow_read or now - self._follow_flash[1] < 0.3:
+      self._next_follow_read = now + 1.0
+      self._follow_values = [follow_pct(ui_state.params, k) for k in FOLLOW_KEYS]
+    self._divider(p, y0 + FOLLOW_Y - 16)
+    self._label("FOLLOW DISTANCE", x0, y0 + FOLLOW_Y, 22)
+    personality = self._personality(sm)
+    w = (inner - 2 * FOLLOW_GAP) / 3
+    for i in range(3):
+      t = rl.Rectangle(x0 + i * (w + FOLLOW_GAP), y0 + FOLLOW_Y + 34, w, FOLLOW_H)
+      on = i == personality
+      flash = max(0.0, 1.0 - (now - self._follow_flash[1]) / FOLLOW_FLASH_S) if self._follow_flash[0] == i else 0.0
+      rn = _roundness(t.width, t.height, 22)
+      rl.draw_rectangle_rounded(t, rn, 12, fade(GREEN, 0.16 + 0.3 * flash) if on or flash else rl.Color(255, 255, 255, 14))
+      rl.draw_rectangle_rounded_lines_ex(t, rn, 12, 2, fade(GREEN, 0.75) if on else rl.Color(255, 255, 255, 34))
+      # the bars, as on the car's display: 1, 2 or 3 lit, centred at the top
+      bx0 = t.x + (t.width - (3 * 9 + 2 * 5)) / 2
+      for j in range(3):
+        h = 8 + 6 * j
+        col = (GREEN if on else WHITE) if j <= i else fade(WHITE, 0.18)
+        rl.draw_rectangle_rounded(rl.Rectangle(bx0 + j * 14, t.y + 32 - h, 9, h), 0.4, 4, col)
+      # the percent: dimmer at 100 (stock)
+      pct = self._follow_values[i]
+      num = str(pct)
+      nw, uw = self._width(self._bold, num, 38), self._width(self._semi, "%", 22)
+      vx = t.x + (t.width - nw - 3 - uw) / 2
+      vcol = WHITE if pct < FOLLOW_MAX else fade(WHITE, 0.6)
+      self._text(self._bold, num, vx, t.y + 42, 38, vcol)
+      self._text(self._semi, "%", vx + nw + 3, t.y + 54, 22, LABEL)
 
   @staticmethod
   def _personality(sm) -> int:
