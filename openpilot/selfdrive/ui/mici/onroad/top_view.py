@@ -4,7 +4,8 @@ Everything comes from what openpilot actually perceives through the road camera:
   - road surface between the model's road edges
   - lane lines from the model (fading with their confidence)
   - the planned path (teal, like the sim) up to the lead car
-  - our car (silver/black crossover) and the other cars (lavender rounded shells), styled after a robotaxi view
+  - our car (silver/black crossover) and the other cars (lavender rounded shells), styled after a robotaxi view;
+    in park the other cars are cartoon ghosts floating over their spots instead (ghosts.py)
   - the lead car from the vision model (modelV2.leadsV3), at its measured distance and lateral position
   - on the 11th-gen Accord, the other cars the car's own sensors track (decoded by honda_objectd from the
     driver-assist bus and published on customReservedRawData1, UI only)
@@ -23,6 +24,7 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.ui.mici.onroad import ghosts
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -558,6 +560,27 @@ class TopView:
         return
       _fan2d(scr, _rgba(rgb, alpha))
 
+  def _draw_ghost(self, x_center: float, y: float, h: float, alpha: float, scale: float, phase: float):
+    """A cartoon ghost (ghosts.py) floating h m over the spot, about a car wide."""
+    pts, z = self._cam.project(np.array([_wp(x_center, y, h), _wp(x_center, y + 1.0, h)]))
+    if z.min() < NEAR:
+      return
+    w = abs(pts[1, 0] - pts[0, 0]) * ghosts.GHOST_W * scale
+    if w < 4:
+      return
+    sx, sy, t = float(pts[0, 0]), float(pts[0, 1]), rl.get_time()
+    for poly, rgb, a in ghosts.ghost_shapes(sx, sy, w, t, phase, alpha):
+      _fan2d(poly, _rgba(rgb, a))
+    bubble = ghosts.boo_bubble(sx, sy, w, t, phase)
+    if bubble is not None:
+      (bx, by, bw, bh), tail, fs = bubble
+      rl.draw_rectangle_rounded(rl.Rectangle(bx, by, bw, bh), 0.5, 10, _rgba((255, 255, 255), alpha))
+      _fan2d(tail, _rgba((255, 255, 255), alpha))
+      font = gui_app.font(FontWeight.BOLD)
+      m = measure_text_cached(font, "BOO!", int(fs))
+      rl.draw_text_ex(font, "BOO!", rl.Vector2(bx + (bw - m.x) / 2, by + (bh - m.y) / 2), int(fs), 0,
+                      _rgba((120, 40, 200), alpha))
+
   def _shadow(self, x_center: float, y: float, alpha: float, scale: float = 1.0, length: float = CAR_LEN):
     """Soft rounded footprint, offset away from the light: a darker core over a slightly larger, fainter one."""
     o = _wp(x_center + SHADOW_OFFSET[1] * scale, y + SHADOW_OFFSET[0] * scale, 0.02)
@@ -642,11 +665,11 @@ class TopView:
         else:
           o['look'] = self._lead_look
         lead_matched = True
-        cars.append((x, y, o['look'], a, True))
+        cars.append((x, y, o['look'], a, True, o['born']))
       else:
-        cars.append((x, y, o['look'], a, False))
+        cars.append((x, y, o['look'], a, False, o['born']))
     if lead_a > 0.02 and not lead_matched:
-      cars.append((self._lead_x.x, self._lead_y.x, self._lead_look, lead_a, True))
+      cars.append((self._lead_x.x, self._lead_y.x, self._lead_look, lead_a, True, self._lead_born))
 
     # draw other cars closer than they are (DISPLAY_DIST_SCALE of the real gap), keeping their lane:
     # their offset from our path is preserved, so on curves they stay on the road
@@ -665,9 +688,9 @@ class TopView:
         y += float(np.interp(x_d, path[:, 0], path[:, 1]) - np.interp(x, path[:, 0], path[:, 1]))
       return x_d, y
 
-    cars = [(*to_display(x, y), look, a, is_lead) for x, y, look, a, is_lead in cars]
+    cars = [(*to_display(x, y), look, a, is_lead, born) for x, y, look, a, is_lead, born in cars]
     # the path stops at the nearest drawn car in our lane, whether the camera or the car's sensors reported it
-    in_lane = [x for x, y, _, a, _ in cars if a > 0.5 and path.shape[0] >= 2 and abs(y - float(np.interp(x, path[:, 0], path[:, 1]))) < IN_LANE_Y]
+    in_lane = [x for x, y, _, a, _, _ in cars if a > 0.5 and path.shape[0] >= 2 and abs(y - float(np.interp(x, path[:, 0], path[:, 1]))) < IN_LANE_Y]
     lead_disp_x = min(in_lane) if in_lane else None
 
     # planned path: teal, from our front bumper to the (drawn) lead, or as far as the model plans
@@ -683,11 +706,20 @@ class TopView:
     y0 = float(np.interp(0.0, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
     lead_braking = self._lead_brake.x > 0.5
     bodies = []  # (centre x, draw call) for every car including ours, painted far to near
-    for x, y, (paint, body), a, is_lead in cars:
+    # in park, the cars around us are cartoon ghosts floating over their spots (ghosts.py)
+    parked = str(sm['carState'].gearShifter) == 'park'
+    for x, y, (paint, body), a, is_lead, born in cars:
       near, far, most = FAR_BOOST
       k = 1.0 + (most - 1.0) * min(1.0, max(0.0, (x - near) / (far - near)))
       length = SHELL_SIZE[body][0]
       cx = x + length * k / 2  # keep the rear bumper where the sensors put it
+      if parked:
+        phase = ghosts.phase_for(born)
+        fx, fy, fh = ghosts.float_offset(rl.get_time(), phase)
+        self._shadow(cx + fx, y + fy, a * max(0.2, 1.0 - fh / 3.0), k * 0.8, length * 0.6)
+        bodies.append((cx + fx, lambda cx=cx + fx, y=y + fy, h=fh, a=a, k=k, phase=phase:
+                       self._draw_ghost(cx, y, h, a, k, phase)))
+        continue
       self._shadow(cx, y, a, k, length)
       bodies.append((cx, lambda cx=cx, y=y, paint=paint, a=a, k=k, body=body, brake=is_lead and lead_braking:
                      self._draw_car(cx, y, paint, a * SHELL_ALPHA, brake, k, body)))
