@@ -7,7 +7,7 @@ The camera and openpilot's path stay full screen; dark glass panels sit over it,
     and heading
   - top bar: the road name, the time, Wi-Fi / cell with the upload arrow, and the blind-spot camera's REC / SD tag
   - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
-    the lead car (distance, its speed, how fast you're closing) with the follow-distance bars, steering (angle, desired,
+    the lead car (distance, its speed, how fast you're closing) with the follow distance (the Honda-style icon: the car ahead over 1-3 bars), steering (angle, desired,
     lateral accel, torque), the comma's temperature and free space, and FOLLOW DISTANCE: three tiles (1 BAR, 2 BARS,
     3 BARS) with each bar's gap as a percent of stock (FollowDistance1Bar/2Bar/3Bar, as in sunnylink). The bar you're on
     is lit green; a tap on a tile steps that bar 10% closer (100, 90 ... 50, then back to 100)
@@ -62,7 +62,7 @@ NA = "--"
 # FOLLOW DISTANCE tiles (the right panel's bottom row)
 FOLLOW_KEYS = ("FollowDistance1Bar", "FollowDistance2Bar", "FollowDistance3Bar")
 FOLLOW_MIN, FOLLOW_MAX, FOLLOW_STEP = 50, 100, 10
-FOLLOW_Y, FOLLOW_H, FOLLOW_GAP = 812, 92, 14  # px down the right panel, tile height, gap between tiles
+FOLLOW_Y, FOLLOW_H, FOLLOW_GAP = 806, 110, 14  # px down the right panel, tile height, gap between tiles
 FOLLOW_FLASH_S = 1.2  # a tapped tile glows this long
 
 
@@ -99,6 +99,25 @@ def triangle(a, b, c, color: rl.Color) -> None:
 
 def fade(c: rl.Color, a: float) -> rl.Color:
   return rl.Color(c.r, c.g, c.b, max(0, min(255, round(c.a * a))))
+
+
+def honda_distance_icon(cx: float, top: float, lit: int, s: float, on: rl.Color, off: rl.Color) -> float:
+  """The follow-distance icon as on the Honda's display: the car ahead (from behind) at the top, and under it three flat
+  bars, each wider than the one above (the road coming toward you), `lit` of them lit from the car down. `s` scales it
+  (1.0: 44 px wide, 40 px tall). Returns its bottom."""
+  # the car ahead: body, roof, wheels
+  bw, bh = 26 * s, 9 * s
+  rl.draw_rectangle_rounded(rl.Rectangle(cx - bw / 2, top + 6 * s, bw, bh), 0.45, 6, on)
+  rl.draw_rectangle_rounded(rl.Rectangle(cx - bw * 0.32, top, bw * 0.64, 8 * s), 0.5, 6, on)
+  for side in (-1, 1):
+    rl.draw_rectangle_rounded(rl.Rectangle(cx + side * bw * 0.32 - 3 * s, top + 6 * s + bh - 1, 6 * s, 4 * s), 0.5, 4, on)
+  # the bars, wider toward you
+  y = top + 22 * s
+  for j in range(3):
+    w = (26 + 9 * j) * s
+    rl.draw_rectangle_rounded(rl.Rectangle(cx - w / 2, y, w, 4 * s), 1.0, 4, on if j < lit else off)
+    y += 7 * s
+  return y
 
 
 class ClusterUI:
@@ -401,10 +420,8 @@ class ClusterUI:
     y = y0 + 204
     self._label("LEAD VEHICLE", x0, y, 22)
     personality = self._personality(sm)
-    for i in range(3):  # the follow-distance bars: aggressive 1, standard 2, relaxed 3
-      h = 16 + 10 * i
-      bar = rl.Rectangle(x0 + inner - 3 * 16 - 2 * 8 + i * 24, y + 22 - h, 16, h)
-      rl.draw_rectangle_rounded(bar, 0.5, 6, GREEN if i <= personality else rl.Color(255, 255, 255, 50))
+    # the follow distance, Honda style: aggressive 1 bar, standard 2, relaxed 3
+    honda_distance_icon(x0 + inner - 24, y - 12, personality + 1, 1.0, GREEN, rl.Color(255, 255, 255, 50))
     lead = sm['radarState'].leadOne
     present = bool(lead.present)
     metric = ui_state.is_metric
@@ -487,20 +504,16 @@ class ClusterUI:
       rn = _roundness(t.width, t.height, 22)
       rl.draw_rectangle_rounded(t, rn, 12, fade(GREEN, 0.16 + 0.3 * flash) if on or flash else rl.Color(255, 255, 255, 14))
       rl.draw_rectangle_rounded_lines_ex(t, rn, 12, 2, fade(GREEN, 0.75) if on else rl.Color(255, 255, 255, 34))
-      # the bars, as on the car's display: 1, 2 or 3 lit, centred at the top
-      bx0 = t.x + (t.width - (3 * 9 + 2 * 5)) / 2
-      for j in range(3):
-        h = 8 + 6 * j
-        col = (GREEN if on else WHITE) if j <= i else fade(WHITE, 0.18)
-        rl.draw_rectangle_rounded(rl.Rectangle(bx0 + j * 14, t.y + 32 - h, 9, h), 0.4, 4, col)
+      # the Honda-style icon: the car ahead and 1, 2 or 3 bars, centred at the top
+      honda_distance_icon(t.x + t.width / 2, t.y + 12, i + 1, 0.9, GREEN if on else WHITE, fade(WHITE, 0.18))
       # the percent: dimmer at 100 (stock)
       pct = self._follow_values[i]
       num = str(pct)
       nw, uw = self._width(self._bold, num, 38), self._width(self._semi, "%", 22)
       vx = t.x + (t.width - nw - 3 - uw) / 2
       vcol = WHITE if pct < FOLLOW_MAX else fade(WHITE, 0.6)
-      self._text(self._bold, num, vx, t.y + 42, 38, vcol)
-      self._text(self._semi, "%", vx + nw + 3, t.y + 54, 22, LABEL)
+      self._text(self._bold, num, vx, t.y + 56, 38, vcol)
+      self._text(self._semi, "%", vx + nw + 3, t.y + 68, 22, LABEL)
 
   @staticmethod
   def _personality(sm) -> int:
