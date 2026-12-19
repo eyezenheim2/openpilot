@@ -185,8 +185,8 @@ def test_isochronous_transfers_stay_small_enough_for_fragmented_memory():
   for pkt in (1024, 2048, 3072, 3 * 1024, 512, 192):
     packets, count = g.iso_layout(pkt)
     assert packets * pkt <= max(g.ISO_TRANSFER_BYTES, g.ISO_MIN_PACKETS * pkt)  # 32 KB: "order 3" or less
-    assert packets * count >= g.ISO_QUEUE_PACKETS  # still ~256 ms queued
-  assert g.iso_layout(1024) == (32, 64)  # these cameras: 1 KB packets, was 128 KB per transfer
+    assert packets * count >= g.ISO_QUEUE_PACKETS  # still ~220 ms queued
+  assert g.iso_layout(1024) == (32, 55)  # these cameras: 1 KB packets, was 128 KB per transfer
 
 
 def test_let_rate_drop_sets_the_priority_off_then_on():
@@ -198,3 +198,15 @@ def test_let_rate_drop_sets_the_priority_off_then_on():
   assert cam.let_rate_drop() and sent == [bytes([0]), bytes([1])]
   cam.terminal = (1, 0)  # no such control: nothing sent
   assert not cam.let_rate_drop() and len(sent) == 2
+
+
+def test_less_is_queued_after_each_failure():
+  from openpilot.tools.blindspot import uvc_grab as g
+  assert g.queue_cap(0) == g.ISO_QUEUE_PACKETS  # the full queue first
+  steps = [g.queue_cap(n) for n in range(12)]
+  assert steps == sorted(steps, reverse=True) and steps[-1] < 255  # the last fits the list the controller starts with
+  assert g.queue_cap(1) == g.queue_cap(2)  # tried with the camera's own packets and with the small ones (packet_cap)
+  for pkt in (800, 1024, 2400, 3072):
+    for queue in set(steps):
+      packets, count = g.iso_layout(pkt, queue)
+      assert queue <= packets * count < queue + packets

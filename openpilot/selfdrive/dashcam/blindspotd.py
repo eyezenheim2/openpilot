@@ -34,7 +34,7 @@ from openpilot.selfdrive.dashcam import cameras
 from openpilot.selfdrive.dashcam import audio, dashcam, ptz, resets, restart, side_rec, sided, stopsignd, usb_share
 from openpilot.selfdrive.dashcam.car_sentry import ACTIVE_PARAM as CAR_SENTRY_PARAM
 from openpilot.selfdrive.dashcam.car_sentry import SENTRY_LOW_S, SENTRY_MAX_S, SENTRY_MIN_VOLTAGE, VoltageFilter, update_low_since
-from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
+from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap, queue_cap,
                                                 write_status)
 
 SIGN_FRAME_HZ = 5.0  # USB front camera frames for the stop-sign detector (stopsignd.py: it uses them instead of the road cameras)
@@ -801,7 +801,8 @@ def main():
             cap = SAFE_PACKET if len(slots) > 1 else packet_cap(sl.fail_streak)
             # auto-exposure priority set back to 1 (STEADY_FPS): a slower frame rate in the dark, but a picture
             sl.cam = Camera(usb1, ctx, info['vid'], info['pid'], sl.sizes, FPS, sl.asm, verbose=False,
-                            max_packet=cap, where=(info['bus'], info['dev']), steady_fps=STEADY_FPS)
+                            max_packet=cap, where=(info['bus'], info['dev']), steady_fps=STEADY_FPS,
+                            queue=queue_cap(sl.fail_streak))
             sl.cam.start()
             if sl.cam.size != sl.size:
               if sl.video is not None:  # another size mid-drive (a different camera plugged in): a new recording
@@ -813,7 +814,7 @@ def main():
             if sl.last_frame_t is not None:
               sl.reconnects += 1
             if sl.fail_streak <= 3 or sl.fail_streak % 10 == 0:
-              cloudlog.info(f"blindspotd: {name} streaming ({sl.reconnects} reconnects)")
+              cloudlog.info(f"blindspotd: {name} streaming ({sl.reconnects} reconnects, {queue_cap(sl.fail_streak)} packets queued)")
           except Exception as e:  # anything from a camera half on the bus: retry, never crash the recorder
             sl.cam = None
             sl.fail_streak += 1

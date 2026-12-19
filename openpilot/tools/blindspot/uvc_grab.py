@@ -31,10 +31,16 @@ NUM_TRANSFERS = 16  # bulk transfers queued
 # Isochronous: the kernel copies each transfer into one unbroken block of its memory. 128 packets of 1 KB (128 KB,
 # "order:5") stopped being found minutes into a drive, once writing video had broken memory up ("page allocation
 # failure: order:5", then "usb_submit_urb returned -12" and every camera dropped). So each transfer is kept to
-# ISO_TRANSFER_BYTES (32 KB: order 3, which the kernel works hard to find), and more of them keep the same ~256 ms
+# ISO_TRANSFER_BYTES (32 KB: order 3, which the kernel works hard to find), and more of them keep ~220 ms
 # queued: the stream survives the reader stalling that long (a busy CPU at startup, a slow write); 96 ms broke it.
 ISO_TRANSFER_BYTES = 32 * 1024
-ISO_QUEUE_PACKETS = 2048  # microframes queued (8000 a second): 256 ms
+# The USB controller also keeps a list of what's queued, from a small pool of kernel memory shared by everything on it
+# ("DMA: preallocated 256 KiB pool"), and that list doubles when it's full. On the comma four, with a hub, a card reader and
+# a mic there too, a 2048 packet queue didn't fit ("Ring expansion failed", usb_submit_urb -12, Dec 19 2026): the camera
+# opened and died at once, every time, and each try could leave its list behind. 1760 needs half the list 2048 did; after
+# a failure, half of that and then the smallest. A short queue can drop frames when the reader stalls, but there's a picture.
+ISO_QUEUE_PACKETS = 1760  # microframes queued (8000 a second): 220 ms
+ISO_QUEUE_STEPS = (ISO_QUEUE_PACKETS, 752, 752, 240)  # by failures in a row: 220, 94, 94, 30 ms
 ISO_MIN_PACKETS = 8
 TIMEOUT_MS = 1000
 STATUS_PATH = '/dev/shm/blindspot_status.json'  # read by the driving screen's camera icon (mici/onroad/blindspot_indicator.py)
@@ -142,11 +148,16 @@ def pick_size(wanted: list[tuple[int, int]], offered) -> tuple[int, int] | None:
   return next((s for s in wanted if s in offered), None)
 
 
-def iso_layout(pkt: int) -> tuple[int, int]:
+def iso_layout(pkt: int, queue: int = ISO_QUEUE_PACKETS) -> tuple[int, int]:
   """(packets per transfer, transfers) for a pkt-byte isochronous endpoint: each transfer at most ISO_TRANSFER_BYTES
-  (ISO_MIN_PACKETS at least), together ISO_QUEUE_PACKETS."""
+  (ISO_MIN_PACKETS at least), together `queue` packets."""
   packets = max(ISO_MIN_PACKETS, ISO_TRANSFER_BYTES // max(pkt, 1))
-  return packets, -(-ISO_QUEUE_PACKETS // packets)
+  return packets, -(-queue // packets)
+
+
+def queue_cap(failed_in_a_row: int) -> int:
+  """How many packets to queue after this many sessions in a row that died right away (ISO_QUEUE_STEPS)."""
+  return ISO_QUEUE_STEPS[min(failed_in_a_row, len(ISO_QUEUE_STEPS) - 1)]
 
 
 def packet_bytes(w_max_packet_size: int) -> int:
@@ -393,12 +404,13 @@ class Camera:
   def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
                max_packet: int | None = None, recenter: bool = True, quality: int | None = None,
                steady_fps: bool | None = None,
-               where: tuple[int, int] | None = None):
+               where: tuple[int, int] | None = None, queue: int = ISO_QUEUE_PACKETS):
     """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size).
     where: (bus, device number) to open that one camera, when several of the same model are plugged in."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
     self.packet: int | None = None
+    self.queue = queue  # isochronous packets kept queued (queue_cap)
     self.steady_fps = steady_fps  # True: hold the frame rate in the dark (AE priority 0); False: set it back (1); None: leave it
     self.steady: bool | None = None  # whether it took
     self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
@@ -501,7 +513,7 @@ class Camera:
       self.packet = pkt  # bytes per USB packet it got (for the log)
       if verbose:
         print(f"using alt setting {alt}: {pkt} B/packet")
-      packets, count = iso_layout(pkt)
+      packets, count = iso_layout(pkt, self.queue)
       for _ in range(count):
         t = h.getTransfer(iso_packets=packets)
         t.setIsochronous(ep, packets * pkt, callback=self._on_transfer, timeout=TIMEOUT_MS)
@@ -715,7 +727,7 @@ def main():
       if cam is None:
         try:
           cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None),
-                       max_packet=args.max_packet or packet_cap(quick_drops), quality=args.quality,
+                       max_packet=args.max_packet or packet_cap(quick_drops), queue=queue_cap(quick_drops), quality=args.quality,
                        steady_fps=True if args.steady_fps else None)
           cam.start()
           opened_t = time.monotonic()
