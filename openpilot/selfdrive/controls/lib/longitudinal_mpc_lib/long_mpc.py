@@ -97,6 +97,11 @@ def get_scaled_T_FOLLOW(personality, scale, v_ego):
   floor = float(np.interp(v_ego, FOLLOW_FLOOR_BP, FOLLOW_FLOOR_V))
   return min(t_stock, max(t_stock * scale, floor))
 
+def get_follow_scale(follow_scale, personality):
+  # a personality read from a message equals the plain number in follow_scale but doesn't hash like it, so a dict
+  # lookup with it always misses: look up its number
+  return follow_scale.get(getattr(personality, 'raw', personality), 1.0)
+
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
 
@@ -349,7 +354,7 @@ class LongitudinalMpc:
     return radar_xv
 
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
-    t_follow = get_scaled_T_FOLLOW(personality, self.follow_scale.get(personality, 1.0), self.x0[1])
+    t_follow = get_scaled_T_FOLLOW(personality, get_follow_scale(self.follow_scale, personality), self.x0[1])
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)

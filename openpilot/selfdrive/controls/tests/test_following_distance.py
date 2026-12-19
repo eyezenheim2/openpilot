@@ -4,7 +4,8 @@ from openpilot.common.parameterized import parameterized_class
 
 from openpilot.cereal import log
 
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_safe_obstacle_distance, get_stopped_equivalence_factor, get_T_FOLLOW
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_follow_scale, get_safe_obstacle_distance, get_scaled_T_FOLLOW, \
+                                                                                 get_stopped_equivalence_factor, get_T_FOLLOW
 from openpilot.selfdrive.test.longitudinal_maneuvers.maneuver import Maneuver
 
 
@@ -45,3 +46,19 @@ class TestFollowingDistance(OpenpilotTestCase):
     abs_err_margin = 0.5 if v_lead > 0.0 else 1.15
     self.assertAlmostEqual(simulation_steady_state, correct_steady_state,
                            delta=0.2 * correct_steady_state + abs_err_margin)
+
+
+def test_follow_distance_setting_reaches_the_gap():
+  """Follow Distance per bar, with the personality as the planner gets it: read from a message, not a plain number."""
+  P = log.LongitudinalPersonality
+  scales = {P.aggressive: 0.5, P.standard: 0.75, P.relaxed: 1.0}
+  for name, want in (('aggressive', 0.5), ('standard', 0.75), ('relaxed', 1.0)):
+    msg = log.Event.new_message()
+    msg.init('selfdriveState').personality = name
+    personality = msg.as_reader().selfdriveState.personality
+    assert get_follow_scale(scales, personality) == get_follow_scale(scales, getattr(P, name)) == want
+    assert get_follow_scale({}, personality) == 1.0
+  # on the street the full scale counts; at freeway speed never under 1.0 s
+  assert get_scaled_T_FOLLOW(P.aggressive, 0.5, 8.0) == 0.625
+  assert get_scaled_T_FOLLOW(P.aggressive, 0.5, 30.0) == 1.0
+  assert get_scaled_T_FOLLOW(P.aggressive, 1.0, 30.0) == get_T_FOLLOW(P.aggressive)
