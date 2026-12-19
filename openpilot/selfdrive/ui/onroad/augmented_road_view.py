@@ -46,6 +46,7 @@ DM_SIZE = 150
 DM_CENTER_FROM_TOP_RIGHT = (30 + 96, 30 + 96)  # the wheel button's centre: 30 px in, 192 px across
 DM_ALERTS = ('driverDistracted2', 'driverDistracted3')  # the four's: these turn the icon orange
 TOP_VIEW_CENTER_Y, TOP_VIEW_CAM_HEIGHT, TOP_VIEW_CAM_BACK = 0.64, 4.3, 8.5  # a little closer in on the car and lanes
+TOP_VIEW_LANE_SPREAD = 1.35  # the lane lines drawn further out than they are, clear of our car
 # a swipe right: the USB side camera full screen for a while (blindspotd makes its picture while PEEK_PATH says so)
 SIDE_PEEK_S = 8.0
 SIDE_SWIPE_MIN_DX = 150  # px to the right, and mostly sideways
@@ -108,7 +109,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       try:
         if self._top_view is None:
           from openpilot.selfdrive.ui.mici.onroad.top_view import TopView
-          self._top_view = TopView(center_y=TOP_VIEW_CENTER_Y, cam_height=TOP_VIEW_CAM_HEIGHT, cam_back=TOP_VIEW_CAM_BACK)
+          self._top_view = TopView(center_y=TOP_VIEW_CENTER_Y, cam_height=TOP_VIEW_CAM_HEIGHT, cam_back=TOP_VIEW_CAM_BACK,
+                                   lane_spread=TOP_VIEW_LANE_SPREAD, comma_lines=True)
         self._top_view.prepare(self._content_rect)
       except Exception:
         cloudlog.exception("top view failed, falling back to camera view")

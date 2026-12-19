@@ -24,7 +24,9 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.selfdrive.ui.mici.onroad import ghosts
+from openpilot.selfdrive.ui.mici.onroad import blend_colors, ghosts
+from openpilot.selfdrive.ui.mici.onroad.model_renderer import LANE_LINE_COLORS
+from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -34,6 +36,10 @@ BG = (21, 29, 43)
 ROAD = (45, 56, 73)
 SHOULDER = (31, 42, 57)
 LINE = (204, 214, 227)
+LINE_HALF = 0.06  # m: half a lane line's width
+LINE_HALF_SURE = (0.035, 0.14)  # ...or, with comma_lines, from no confidence to 100 %
+HIGH_TORQUE = (0.6, 0.8)  # as in comma's camera view: steering hard, the line on the outside of the turn goes orange
+ORANGE = rl.Color(255, 115, 0, 255)
 PATH = (40, 182, 154)  # sim's teal path
 PATH_ALPHA = 0.38
 
@@ -166,7 +172,14 @@ def _regular_polygon(center: rl.Vector2, sides: int, radius: float, rotation_deg
 
 
 class TopView:
-  def __init__(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK):
+  def __init__(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK, lane_spread: float = 1.0,
+               comma_lines: bool = False):
+    # lane lines as in comma's camera view: thicker the surer the model is of them, the two beside us green when engaged
+    self._comma_lines = comma_lines
+    self._status = StatusFade(0.1)
+    self._torque = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    # lane_spread: everything beside our path is drawn this many times further out (1: where it really is)
+    self._lane_spread = lane_spread
     # the comma 3X's bigger screen keeps its speed at the top middle: its chase camera sits lower and the scene lower
     # on the screen (center_y, the fraction of the height the camera looks at), so the cars ahead stay clear of it
     self._center_y, self._cam_height, self._cam_back = center_y, cam_height, cam_back
@@ -207,6 +220,8 @@ class TopView:
       self._yolo_only = ui_state.params.get_bool("YoloStopSign")  # testing YOLO: the car's own stop signs are left out
     self._counter += 1
 
+    if self._comma_lines:
+      self._torque.update(-sm['carOutput'].actuatorsOutput.torque)
     v_ego = max(0.0, sm['carState'].vEgo)
     self._odometer += v_ego / gui_app.target_fps
 
@@ -302,6 +317,30 @@ class TopView:
     t = min(1.0, max(0.0, (depth - FOG_NEAR) / (FOG_FAR - FOG_NEAR)))
     return rl.Color(int(rgb[0] + (BG[0] - rgb[0]) * t), int(rgb[1] + (BG[1] - rgb[1]) * t),
                     int(rgb[2] + (BG[2] - rgb[2]) * t), int(255 * max(0.0, min(1.0, a))))
+
+  def _line_half(self, prob: float) -> float:
+    lo, hi = LINE_HALF_SURE
+    return lo + (hi - lo) * min(1.0, max(0.0, prob)) if self._comma_lines else LINE_HALF
+
+  def _line_color(self, adjacent: bool, left: bool) -> tuple[int, int, int]:
+    """comma's lane line colors (model_renderer.py's _get_ll_color)."""
+    if not self._comma_lines or not adjacent:
+      return LINE
+    color, torque = self._status.color(LANE_LINE_COLORS), self._torque.x
+    if abs(torque) > HIGH_TORQUE[0] and left == (torque > 0):
+      color = blend_colors(color, ORANGE, float(np.interp(abs(torque), HIGH_TORQUE, (0.0, 1.0))))
+    return color.r, color.g, color.b
+
+  def _spread(self, x, y):
+    """Where to draw what's at (x, y): further from our path by lane_spread, so the lines stand clear of our car. Lines
+    and cars move out alike, so each car stays in its lane. Drawing only: which car is in our lane goes by the real y."""
+    path = self._path
+    if self._lane_spread == 1.0 or path.shape[0] < 2:
+      return y
+    return y + (self._lane_spread - 1.0) * (y - np.interp(x, path[:, 0], path[:, 1]))
+
+  def _spread_line(self, line: np.ndarray) -> np.ndarray:
+    return np.column_stack((line[:, 0], self._spread(line[:, 0], line[:, 1]))).astype(np.float32) if line.shape[0] else line
 
   @staticmethod
   def _extend_back(line: np.ndarray) -> np.ndarray:
@@ -626,8 +665,10 @@ class TopView:
     status = ui_state.status
     sm = ui_state.sm
 
+    edges, lanes = [self._spread_line(e) for e in self._edges], [self._spread_line(ln) for ln in self._lanes]
+
     # road: shoulder band, then the surface between the model's road edges
-    left, right = self._extend_back(self._edges[0]), self._extend_back(self._edges[1])
+    left, right = self._extend_back(edges[0]), self._extend_back(edges[1])
     if left.shape[0] >= 2 and right.shape[0] >= 2:
       far = float(min(left[-1, 0], right[-1, 0], 140.0))
       xs = np.append(np.arange(-BEHIND, far, 3.0), far)
@@ -637,17 +678,20 @@ class TopView:
       self._strip(xs, yl, yr, ROAD, 1.0)
 
     # road edges (soft) and lane lines: ours solid, the outer ones dashed and flowing with distance
-    for i, edge in enumerate(self._edges):
+    for i, edge in enumerate(edges):
       e = self._extend_back(edge)
       if e.shape[0]:
-        self._ribbon(e, 0.06, -BEHIND, float(min(e[-1, 0], 140.0)), LINE, 0.38 * (1.0 - min(1.0, float(self._edge_stds[i]))))
-    for i, lane in enumerate(self._lanes):
+        # no sure lane line on this side: the road edge takes its place, and its color
+        beside = self._comma_lines and len(self._lane_probs) > i + 1 and float(self._lane_probs[i + 1]) < 0.25
+        self._ribbon(e, 0.06, -BEHIND, float(min(e[-1, 0], 140.0)), self._line_color(beside, i == 0), (0.7 if beside else 0.38) * (1.0 - min(1.0, float(self._edge_stds[i]))))
+    for i, lane in enumerate(lanes):
       ln = self._extend_back(lane)
       if ln.shape[0] == 0:
         continue
       prob = float(self._lane_probs[i]) if i < len(self._lane_probs) else 0.0
       dash = None if i in (1, 2) else (12.0, 3.0)
-      self._ribbon(ln, 0.06, -BEHIND, float(min(ln[-1, 0], 120.0)), LINE, 0.85 * min(1.0, prob * 1.4), dash)
+      self._ribbon(ln, self._line_half(prob), -BEHIND, float(min(ln[-1, 0], 120.0)), self._line_color(i in (1, 2), i in (0, 1)),
+                   0.85 * min(1.0, prob * 1.4), dash)
 
     # cars to draw: tracked cars from the car's sensors, plus the camera lead unless one of them is that car
     lead_a = self._lead_alpha.x if self._lead_x.initialized else 0.0
@@ -692,6 +736,7 @@ class TopView:
     # the path stops at the nearest drawn car in our lane, whether the camera or the car's sensors reported it
     in_lane = [x for x, y, _, a, _, _ in cars if a > 0.5 and path.shape[0] >= 2 and abs(y - float(np.interp(x, path[:, 0], path[:, 1]))) < IN_LANE_Y]
     lead_disp_x = min(in_lane) if in_lane else None
+    cars = [(x, float(self._spread(x, y)), look, a, is_lead, born) for x, y, look, a, is_lead, born in cars]
 
     # planned path: teal, from our front bumper to the (drawn) lead, or as far as the model plans
     if path.shape[0] >= 2 and status != UIStatus.DISENGAGED:
@@ -733,7 +778,7 @@ class TopView:
       sx = self._sign_x.update(self._sign_distance())
       if sx > ego_front:
         x_d, _ = to_display(sx, 0.0)
-        edge = self._edges[1]
+        edge = edges[1]
         if edge.shape[0] >= 2:
           y_curb = float(np.interp(x_d, edge[:, 0], edge[:, 1])) + SIGN_CURB_OFFSET
         else:
