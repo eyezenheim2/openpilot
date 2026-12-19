@@ -35,7 +35,8 @@ def test_amber_only_when_closing_in():
 def test_path_color_and_night():
   assert sd.path_colors(UIStatus.ENGAGED) == sd.path_colors(UIStatus.LAT_ONLY) == sd.PATH_ON
   assert len({sd.path_colors(s) for s in (UIStatus.ENGAGED, UIStatus.OVERRIDE, UIStatus.DISENGAGED)}) == 3
-  assert sd.night_amount(5) == 1 and sd.night_amount(60) == 0
+  assert sd.night_amount(5) == 1 and sd.night_amount(60, 1.0) == 0
+  assert sd.night_amount(20, 0.0) == 0 and sd.night_amount(20, 1.0) == 1  # between the two: stays as it is
 
 
 def test_a_car_packs_into_one_list_of_triangles():
@@ -50,18 +51,62 @@ def test_a_car_packs_into_one_list_of_triangles():
   assert abs(area(pts.reshape(-1, 3, 2)) - whole) < 1e-4
 
 
-def test_palms_and_posts_stay_off_the_road():
-  v = sd.SunsetDrive.__new__(sd.SunsetDrive)
-  xs = np.linspace(0, 100, 33)
-  line = lambda y: np.column_stack((xs, 0.001 * xs ** 2 + y)).astype(np.float32)
-  v._path, v._lanes = line(0.0), [line(y) for y in (-5.4, -1.8, 1.8, 5.4)]
-  at = np.array([0.0, 40.0, 90.0])
-  for edge, want in ((7.2, 7.2), (3.0, 5.4)):  # an edge inside the outer lane line: the line counts
-    for side in (-1, 1):
-      out = v._roadside([line(-edge), line(edge)], at, side) - np.interp(at, xs, v._path[:, 1])
-      assert np.allclose(out * side, want, atol=0.05)
-  v._lanes = [np.zeros((0, 2), np.float32)] * 4
-  assert (np.abs(v._roadside([v._lanes[0]] * 2, np.array([0.0]), 1)) >= 4.5).all()  # nothing seen: still beside our lane
+def feed(road, curve=0.0, offs=(-5.4, -1.8, 1.8, 5.4), n=1, noise=0.0, shift=0.0, seed=0):
+  rng, xs = np.random.default_rng(seed), np.linspace(0, 190, 33)
+  out = []
+  for _ in range(n):
+    line = lambda y: np.column_stack((xs, curve * xs ** 2 + y + noise * rng.normal() * (1 + xs / 30))).astype(np.float32)
+    path = line(0.0)
+    path[:, 1] += shift * np.clip(xs / 40, 0, 1)
+    road.update(path, [line(y) for y in offs], [0.6, 0.95, 0.95, 0.6], [line(-7.2), line(7.2)], [0.2, 0.2])
+    out.append([ln.copy() for part in road.lines() for ln in (part if isinstance(part, list) else [part])])
+  return out
+
+
+def test_the_road_stands_still_when_the_model_shakes():
+  frames = feed(sd.SteadyRoad(0.05), n=200, noise=0.03)
+  moved = np.abs(np.diff(np.array([[ln[:31, 1] for ln in f] for f in frames[40:]]), axis=0))  # out to 60 m
+  assert moved.max() < 0.02
+
+
+def test_the_road_follows_a_real_bend():
+  road = sd.SteadyRoad(0.05)
+  feed(road, n=10)
+  edges, lanes, path = feed(road, curve=0.002, n=80)[-1][:2], road.lines()[1], road.lines()[2]
+  at50 = lambda ln: np.interp(50.0, ln[:, 0], ln[:, 1])
+  assert abs(at50(path) - 5.0) < 0.7 and abs(at50(lanes[2]) - 6.8) < 0.7 and at50(edges[0]) < at50(lanes[0]) < at50(lanes[1])
+
+
+def test_lines_do_not_jump_in_a_lane_change():
+  road = sd.SteadyRoad(0.05)
+  feed(road, n=5)
+  last, seen = None, []
+  for t in np.linspace(0, 1, 80):  # one lane to the right; halfway the model counts from the new lane
+    offs = np.array((-5.4, -1.8, 1.8, 5.4)) - 3.6 * t + (3.6 if t > 0.5 else 0.0)
+    feed(road, offs=offs)
+    inner = np.array([ln[0, 1] for ln in road.lines()[1]])
+    if last is not None:
+      seen.append(max(np.abs(inner[i] - last).min() for i in (1, 2)))
+    last = inner
+  assert max(seen) < 0.12, max(seen)
+  feed(road, n=60)
+  assert np.allclose([ln[0, 1] for ln in road.lines()[1][1:3]], (-1.8, 1.8), atol=0.2)
+
+
+def test_the_path_shows_a_lane_change():
+  road = sd.SteadyRoad(0.05)
+  feed(road, n=60, shift=3.6)
+  assert road.lines()[2][-1, 1] > 2.5
+
+
+def test_the_road_holds_its_lines_and_copes_with_nothing():
+  road = sd.SteadyRoad(0.05)
+  none = np.zeros((0, 2), np.float32)
+  road.update(none, [none] * 4, [], [none] * 2, [])
+  edges, lanes, path = road.lines()
+  assert all(len(x) == 0 for x in edges + lanes) and np.isfinite(path).all()
+  feed(road, offs=(-9.0, -1.8, 1.8, 9.0), n=40)  # an edge inside the outer lane line: the line counts
+  assert road.lines()[0][0][0, 1] <= -9.3 and road.lines()[0][1][0, 1] >= 9.3
 
 
 def test_the_other_cars_are_whole_and_the_right_size():

@@ -702,11 +702,15 @@ class TopView:
   def _draw_lead_glow(self, x_center: float, y: float, alpha: float, scale: float):
     """Around the car ahead, under its body: nothing here (sunset_drive.py warns with it)."""
 
+  def _drawn_road(self) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
+    """The road edges, lane lines and path to draw: here the model's own (sunset_drive.py steadies them)."""
+    return [self._spread_line(e) for e in self._edges], [self._spread_line(ln) for ln in self._lanes], self._path
+
   def _draw_scene(self):
     status = ui_state.status
     sm = ui_state.sm
 
-    edges, lanes = [self._spread_line(e) for e in self._edges], [self._spread_line(ln) for ln in self._lanes]
+    edges, lanes, drawn = self._drawn_road()
     self._draw_road(edges, lanes)
 
     # cars to draw: tracked cars from the car's sensors, plus the camera lead unless one of them is that car
@@ -745,12 +749,12 @@ class TopView:
       if abs(y - y_path) < IN_LANE_Y:
         x_d = max(x_d, ego_front + MIN_DISPLAY_GAP)
       if path.shape[0] >= 2:
-        y += float(np.interp(x_d, path[:, 0], path[:, 1]) - np.interp(x, path[:, 0], path[:, 1]))
+        y += float(np.interp(x_d, drawn[:, 0], drawn[:, 1]) - np.interp(x, path[:, 0], path[:, 1]))
       return x_d, y
 
     cars = [(*to_display(x, y), look, a, is_lead, born) for x, y, look, a, is_lead, born in cars]
     # the path stops at the nearest drawn car in our lane, whether the camera or the car's sensors reported it
-    in_lane = [x for x, y, _, a, _, _ in cars if a > 0.5 and path.shape[0] >= 2 and abs(y - float(np.interp(x, path[:, 0], path[:, 1]))) < IN_LANE_Y]
+    in_lane = [x for x, y, _, a, _, _ in cars if a > 0.5 and path.shape[0] >= 2 and abs(y - float(np.interp(x, drawn[:, 0], drawn[:, 1]))) < IN_LANE_Y]
     lead_disp_x = min(in_lane) if in_lane else None
     cars = [(x, float(self._spread(x, y)), look, a, is_lead, born) for x, y, look, a, is_lead, born in cars]
 
@@ -759,12 +763,12 @@ class TopView:
       end = float(min(path[-1, 0], 85.0))
       if lead_disp_x is not None:
         end = min(end, lead_disp_x - 0.5)
-      self._draw_path(path, end)
+      self._draw_path(drawn, end)
 
     # cars: shadows on the road first, then the bodies far to near
     cc = sm['carControl']
     braking = sm['carState'].brakePressed or (cc.longActive and cc.actuators.accel < -0.5)
-    y0 = float(np.interp(0.0, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
+    y0 = float(np.interp(0.0, drawn[:, 0], drawn[:, 1])) if drawn.shape[0] >= 2 else 0.0
     lead_braking = self._lead_brake.x > 0.5
     bodies = []  # (centre x, draw call) for every car including ours, painted far to near
     # in park, the cars around us are ghosts or critters floating over their spots (the ParkedCharacters setting)
@@ -800,7 +804,7 @@ class TopView:
         if edge.shape[0] >= 2:
           y_curb = float(np.interp(x_d, edge[:, 0], edge[:, 1])) + SIGN_CURB_OFFSET
         else:
-          y_curb = (float(np.interp(x_d, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0) + 3.5
+          y_curb = (float(np.interp(x_d, drawn[:, 0], drawn[:, 1])) if drawn.shape[0] >= 2 else 0.0) + 3.5
         self._draw_stop_sign_post(x_d, y_curb, sign_a, SIGN_BOOST)
     for _, draw in sorted(bodies, key=lambda b: -b[0]):  # far to near, so a car beside or behind us overlaps ours correctly
       draw()

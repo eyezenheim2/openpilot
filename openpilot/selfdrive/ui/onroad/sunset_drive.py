@@ -1,8 +1,10 @@
 """Sunset Drive: the comma 3X's stylized driving view (OnroadStyle 1), a drawn world seen from behind and above our car.
 
-The road, the lane lines, the path and the other cars are what the model and the car's sensors see, exactly as in the top
-view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery: they move with our speed
-and steering but show nothing real. No camera picture is drawn. It's sunset while it's light out and night when it's dark.
+The road, the lane lines, the path and the other cars come from what the model and the car's sensors see, as in the top
+view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery. The world stands still and
+only the cars move: the camera is fixed, nothing scrolls by, and the road is the model's made steady (SteadyRoad), so it
+bends and shifts smoothly and only for a real change. No camera picture is drawn. It's sunset while it's light out and
+night when it's dark.
 
 Our car is the Comet, an original low coupe: deep teal, an off-center copper stripe, a louvred rear window and one
 full-width tail light that's thin in the middle and flares toward the corners. It leans in turns, lifts its tail under
@@ -32,24 +34,113 @@ PATH_ON = ((0, 196, 178), (150, 255, 236))
 SKY_TOP, SKY_MID, HAZE = ((62, 40, 104), (6, 8, 26)), ((222, 96, 112), (26, 24, 66)), ((255, 190, 128), (74, 58, 116))
 GROUND_FAR, GROUND_NEAR = ((206, 128, 108), (44, 38, 76)), ((84, 54, 78), (14, 16, 30))
 HILLS_FAR, HILLS_NEAR, PALM = ((176, 84, 112), (40, 34, 78)), ((112, 58, 96), (24, 22, 50)), ((44, 28, 56), (8, 10, 22))
-ROAD, ROAD_BAND, SHOULDER = ((66, 58, 76), (28, 30, 44)), ((72, 63, 82), (32, 34, 49)), ((108, 78, 90), (38, 38, 58))
+ROAD, SHOULDER = ((69, 60, 79), (30, 32, 46)), ((108, 78, 90), (38, 38, 58))
 SUN, LANE, EDGE = ((255, 232, 164), (214, 220, 240)), ((255, 228, 190), (255, 222, 178)), ((255, 170, 120), (255, 140, 104))
 
 # chase camera: behind our car and a little above it, looking slightly down
 CAM_HEIGHT, CAM_BACK = 3.1, 8.2  # m
 CAM_PITCH, CAM_FOVY = 8.2, 54.0  # deg
 CENTER_Y, CENTER_Y_PLAIN = 0.5, 0.41  # higher without the dashboard screen, clear of the gear letters
-CAM_SWING = 0.09  # rad: how far it swings into a turn
 CAR_WIDTH = 1.85  # m
 PATH_HALF = 0.72  # m
 REAR = tv.EGO_CENTER_X - tv.EGO_LEN / 2  # m: our tail
-ROAD_STEP = 4.5  # m
 PALM_EVERY, POST_EVERY, SCENERY_FAR = 26.0, 13.0, 150.0  # m
 NIGHT_LIGHT = (12.0, 30.0)  # ui_state.light_sensor (0 dark to 100 bright): night below the first, sunset above the second
+# the steady road. FIT_X: where along the model's lines it's measured; ROAD_X: where it's drawn (m ahead)
+FIT_X, ROAD_X = np.arange(0.0, 73.0, 6.0), np.linspace(0.0, 190.0, 96)
+FIT_W = 1.0 / (1.0 + FIT_X / 30.0)
+MAX_CURVE = 0.008  # 1/m, drawn
+PATH_SHIFT_X = 40.0  # m ahead: where a path to another lane has got there
 
 
-def night_amount(light: float) -> float:
-  return float(np.interp(light, NIGHT_LIGHT, (1.0, 0.0)))
+def night_amount(light: float, now: float = 0.0) -> float:
+  """1 for night, 0 for sunset; in between it stays what it is now, so passing street lights don't flicker the world."""
+  return 1.0 if light < NIGHT_LIGHT[0] else 0.0 if light > NIGHT_LIGHT[1] else now
+
+
+class Steady:
+  """A value that stands still until the measurement is more than band away from it, then follows smoothly."""
+  def __init__(self, rc: float, band: float, dt: float):
+    self.k, self.band, self.x = dt / (rc + dt), band, None
+
+  def update(self, v: float) -> float:
+    if self.x is None:
+      self.x = float(v)
+    else:
+      e = float(v) - self.x
+      self.x += self.k * math.copysign(max(0.0, abs(e) - self.band), e)
+    return self.x
+
+
+class SteadyRoad:
+  """The model's road as one rigid shape: a single curve that every line shares and a distance to the side for each line,
+  each made steady. The model's own lines shake a little, each in its own way, with every picture."""
+  def __init__(self, dt: float):
+    self._curve = Steady(0.6, 0.00012, dt)  # the band is 0.15 m at 50 m
+    self._lanes = [Steady(0.6, 0.12, dt) for _ in range(4)]
+    self._probs = [Steady(0.6, 0.08, dt) for _ in range(4)]
+    self._edges = [Steady(1.2, 0.5, dt) for _ in range(2)]
+    self._shift = Steady(0.5, 0.4, dt)
+    self.probs = np.zeros(4, dtype=np.float32)
+
+  def update(self, path: np.ndarray, lanes: list[np.ndarray], probs, edges: list[np.ndarray], stds):
+    at = lambda ln: np.interp(FIT_X, ln[:, 0], ln[:, 1])
+    lane_y = [at(ln) if ln.shape[0] >= 2 else None for ln in lanes]
+    edge_y = [at(e) if e.shape[0] >= 2 else None for e in edges]
+    probs = [float(probs[i]) if i < len(probs) and lane_y[i] is not None else 0.0 for i in range(4)]
+    sure = [(y, p) for y, p in zip(lane_y, probs, strict=True) if p > 0.2]
+    sure += [(y, 0.3) for i, y in enumerate(edge_y) if y is not None and i < len(stds) and stds[i] < 0.6]
+    if not sure and path.shape[0] >= 2 and path[-1, 0] > FIT_X[-1]:  # no lines to go by
+      sure.append((at(path), 1.0))
+    # one heading and one curve for all of them, least squares, each line with its own distance to the side
+    heading = curve = 0.0
+    if sure:
+      w = np.array([p for _, p in sure])
+      y = (w[:, None] * np.array([y for y, _ in sure])).sum(axis=0) / w.sum()
+      c2, heading, _ = np.polyfit(FIT_X, y, 2, w=np.sqrt(FIT_W))
+      curve = float(c2)
+      self._curve.update(min(MAX_CURVE, max(-MAX_CURVE, curve)))
+    bend = heading * FIT_X + curve * FIT_X ** 2
+    side = lambda y: float(np.mean((y - bend)[:4]))  # over the first 18 m
+
+    want = [side(y) if y is not None else None for y in lane_y]
+    self._relabel(want)
+    for i, y in enumerate(want):
+      if y is not None and (probs[i] > 0.2 or self._lanes[i].x is None):
+        self._lanes[i].update(y)
+      self._probs[i].update(probs[i])
+    self.probs = np.array([p.x for p in self._probs], dtype=np.float32)
+    for i, y in enumerate(edge_y):
+      if y is not None and (self._edges[i].x is None or (i < len(stds) and stds[i] < 1.0)):
+        self._edges[i].update(side(y))
+    if path.shape[0] >= 2:
+      x = min(PATH_SHIFT_X, float(path[-1, 0]))  # a path to the side of where the road goes: a lane change
+      self._shift.update(float(np.interp(x, path[:, 0], path[:, 1])) - heading * x - curve * x * x if x > 15.0 else 0.0)
+
+  def _relabel(self, want: list):
+    """Once we're over a line the model counts its lines from our new lane: ours move along, so nothing on screen jumps."""
+    now = [s.x for s in self._lanes]
+    if any(v is None for v in want + now):
+      return
+    cost = {k: abs(want[1] - now[1 + k]) + abs(want[2] - now[2 + k]) for k in (-1, 0, 1)}
+    k = min(cost, key=cost.get)
+    if k == 0 or cost[k] > cost[0] - 1.5:
+      return
+    probs = [s.x for s in self._probs]
+    for i in range(4):
+      self._lanes[i].x = now[i + k] if 0 <= i + k < 4 else want[i]
+      self._probs[i].x = probs[i + k] if 0 <= i + k < 4 else 0.0
+
+  def lines(self) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
+    """(road edges, lane lines, path) to draw, each (n, 2): x ahead, y to the right; empty if never seen."""
+    bend = (self._curve.x or 0.0) * ROAD_X ** 2
+    line = lambda y: np.column_stack((ROAD_X, bend + y)).astype(np.float32) if y is not None else np.zeros((0, 2), dtype=np.float32)
+    shown = [s.x for s, p in zip(self._lanes, self._probs, strict=True) if s.x is not None and (p.x or 0.0) > 0.2]
+    edges = []
+    for side, e in zip((-1, 1), self._edges, strict=True):  # the road is at least as wide as the lines on it
+      edges.append(line(None if e.x is None else side * max([side * e.x, 2.0] + [side * y + 0.3 for y in shown])))
+    t = np.clip(ROAD_X / PATH_SHIFT_X, 0.0, 1.0)
+    return edges, [line(s.x) for s in self._lanes], line((self._shift.x or 0.0) * t * t * (3 - 2 * t))
 
 
 def closing_glow(d_rel: float, v_rel: float, v_ego: float) -> float:
@@ -255,10 +346,11 @@ class SunsetDrive(tv.TopView):
       self._cars[body] = tris, normals, shade.astype(np.float32)[:, None], paint[:, None], lamp[:, None], fixed
     dt = 1 / gui_app.target_fps
     self._night = FirstOrderFilter(0.0, 1.5, dt, initialized=False)
-    self._swing = FirstOrderFilter(0.0, 0.5, dt)
+    self._is_night = 0.0
+    self._road = SteadyRoad(dt)
+    self._path_end = FirstOrderFilter(0.0, 0.5, dt, initialized=False)
     self._roll, self._lift = FirstOrderFilter(0.0, 0.35, dt), FirstOrderFilter(0.0, 0.25, dt)
     self._brake, self._glow = FirstOrderFilter(0.0, 0.08, dt), FirstOrderFilter(0.0, 0.3, dt)
-    self._heading = 0.0
     self._horizon = 0.0
 
   def _new_look(self) -> tuple:
@@ -273,14 +365,14 @@ class SunsetDrive(tv.TopView):
 
   def prepare(self, rect: rl.Rectangle):
     super().prepare(rect)
-    sm, dt = ui_state.sm, 1 / gui_app.target_fps
+    sm = ui_state.sm
     cs, cc = sm['carState'], sm['carControl']
     v_ego, curvature = max(0.0, cs.vEgo), sm['controlsState'].curvature  # positive: to the right
-    if ui_state.light_sensor >= 0 or not self._night.initialized:
-      self._night.update(night_amount(ui_state.light_sensor if ui_state.light_sensor >= 0 else 100.0))
-    self._heading = (self._heading + v_ego * curvature * dt) % (2 * math.pi)
-    ahead = float(np.interp(22.0, self._path[:, 0], self._path[:, 1])) if self._path.shape[0] >= 2 else 0.0
-    self._swing.update(float(np.clip(ahead / 22.0 * 0.5, -CAM_SWING, CAM_SWING)))
+    if ui_state.light_sensor >= 0:
+      self._is_night = night_amount(ui_state.light_sensor, self._is_night)
+    self._night.update(self._is_night)
+    if self._path.shape[0] >= 2:
+      self._road.update(self._path, self._lanes, self._lane_probs, self._edges, self._edge_stds)
     self._roll.update(float(np.clip(-v_ego ** 2 * curvature * 0.016, -0.055, 0.055)))  # the body leans out of a turn
     self._lift.update(float(np.clip(-cs.aEgo * 0.006, -0.012, 0.022)))
     self._brake.update(1.0 if cs.brakePressed or (cc.longActive and cc.actuators.accel < -0.5) else 0.0)
@@ -288,15 +380,17 @@ class SunsetDrive(tv.TopView):
     self._glow.update(closing_glow(lead.dRel, lead.vRel, v_ego) if lead is not None and lead.present else 0.0)
 
   def draw(self, rect: rl.Rectangle):
-    yaw, pitch = self._swing.x, math.radians(CAM_PITCH)
-    way = np.array([math.sin(yaw) * math.cos(pitch), -math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
-    y0 = float(np.interp(0.0, self._path[:, 0], self._path[:, 1])) if self._path.shape[0] >= 2 else 0.0
-    eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK * math.cos(yaw), y0 - CAM_BACK * math.sin(yaw), CAM_HEIGHT)
+    pitch = math.radians(CAM_PITCH)
+    way = np.array([0.0, -math.sin(pitch), -math.cos(pitch)])
+    eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK, 0.0, CAM_HEIGHT)
     self._cam = tv._Camera(eye, eye + way, CAM_FOVY, rect, CENTER_Y if ui_state.cluster_ui else CENTER_Y_PLAIN)
     self._horizon = self._cam.cy - self._cam.focal * math.tan(pitch)
     self._draw_backdrop(rect)
     self._draw_scene()
     self._draw_stop_sign_badge(rect)
+
+  def _drawn_road(self) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
+    return self._road.lines()
 
   # --- scenery
   def _draw_backdrop(self, rect: rl.Rectangle):
@@ -310,7 +404,7 @@ class SunsetDrive(tv.TopView):
       rl.cpu.rect(x0, y0, x1, y1, a, a, b, b)
     night, focal = self._night.x, self._cam.focal
     # the sun ahead of us, sinking, cut by bands of haze; at night a small pale moon higher up
-    sx, r = self._cam.cx - focal * math.tan(self._swing.x), rect.height * (0.135 - 0.095 * night)
+    sx, r = self._cam.cx, rect.height * (0.135 - 0.095 * night)
     sy = hor - r * (0.62 + 3.0 * night)
     tv._fan2d(_oval(sx, sy, r * 1.3, r * 1.3, 32), _rgba(self._c(SUN), 0.16))
     tv._fan2d(_oval(sx, sy, r, r, 40), _rgba(self._c(SUN)))
@@ -320,9 +414,9 @@ class SunsetDrive(tv.TopView):
         half, h = math.sqrt(max(0.0, 1 - ((y - sy) / r) ** 2)) * r + 2, r * (0.03 + 0.015 * k)
         c = _mix(self._c(SKY_MID), self._c(HAZE), min(1.0, max(0.0, (y - knee) / max(1, hor - knee))))
         rl.draw_rectangle_rec(rl.Rectangle(sx - half, y, 2 * half, h), _rgba(c, 1.0 - night))
-    # two rows of hills that turn with us
+    # two rows of hills
     xs = np.linspace(x0, x1, 49)
-    ang = np.arctan((xs - self._cam.cx) / focal) + self._swing.x + self._heading
+    ang = np.arctan((xs - self._cam.cx) / focal)
     for pair, tall, waves in ((HILLS_FAR, 0.085, ((5, 0.3), (11, 2.1), (23, 4.0))), (HILLS_NEAR, 0.045, ((7, 1.2), (17, 0.4), (31, 3.0)))):
       up = sum(np.sin(k * ang + p) / (i + 1.4) for i, (k, p) in enumerate(waves))
       ys = hor - rect.height * tall * np.clip(0.55 + 0.4 * up, 0.08, 1.3)
@@ -331,29 +425,19 @@ class SunsetDrive(tv.TopView):
     for y0, y1, a, b in ((hor, low, far, near), (low, rect.y + rect.height, near, near)):
       rl.cpu.rect(x0, y0, x1, y1, a, a, b, b)
 
-  def _roadside(self, edges: list[np.ndarray], xs: np.ndarray, side: int) -> np.ndarray:
-    """The lateral position, at xs, of the side of the road: its edge, or past the outer lane line if that's further out."""
-    path = self._path
-    out = np.interp(xs, path[:, 0], path[:, 1]) + side * 4.5
-    for line in (edges[0 if side < 0 else 1], self._lanes[0 if side < 0 else 3]):
-      if line.shape[0] >= 2:
-        y = np.interp(xs, line[:, 0], line[:, 1])
-        out = np.maximum(out, y) if side > 0 else np.minimum(out, y)
-    return out
-
   def _draw_roadside(self, edges: list[np.ndarray]):
-    """Palms and reflector posts beside the road, going by at our speed. All in one draw, far to near."""
-    if self._path.shape[0] < 2:
+    """Palms and reflector posts beside the road, standing still. All in one draw, far to near."""
+    if any(e.shape[0] < 2 for e in edges):
       return
     for shape, every, off in ((POST_SHAPE, POST_EVERY, 1.6), (PALM_SHAPE, PALM_EVERY, 5.0)):
       palm = shape is PALM_SHAPE
-      first = math.ceil((self._odometer - 6.0) / every)
-      n = np.repeat(np.arange(first + int(SCENERY_FAR / every), first, -1), 2)  # far to near
+      first = 1 if palm else 0  # the nearest palms would be cut off by the sides of the screen
+      n = np.repeat(np.arange(int(SCENERY_FAR / every), first - 1, -1), 2)  # far to near
       side = np.tile((-1.0, 1.0), len(n) // 2)
-      # each has its own size and place, from its number along the road, so it keeps them as it comes closer
-      own = (np.sin(n * 12.9898 + side * 4.1) * 43758.5453) % 1.0
-      xs = n * every + (own * 9.0 if palm else 0.0) - self._odometer
-      ys = np.where(side < 0, self._roadside(edges, xs, -1), self._roadside(edges, xs, 1)) + side * (off + (own * 5.0 if palm else 0.0))
+      own = (np.sin(n * 12.9898 + side * 4.1) * 43758.5453) % 1.0  # each has its own size and place
+      xs = n * every + (own * 9.0 if palm else 0.0)
+      left, right = (np.interp(xs, e[:, 0], e[:, 1]) for e in edges)
+      ys = np.where(side < 0, left, right) + side * (off + (own * 5.0 if palm else 0.0))
       scr, z = self._cam.project(np.column_stack((ys, np.zeros(xs.size), -xs)))
       px = self._cam.focal / np.maximum(z, 0.1)
       show = (z > 3.0) & (np.abs(scr[:, 0] - self._cam.cx) < self._cam.cx + 3 * px)
@@ -372,24 +456,18 @@ class SunsetDrive(tv.TopView):
   def _draw_road(self, edges: list[np.ndarray], lanes: list[np.ndarray]):
     left, right = self._extend_back(edges[0]), self._extend_back(edges[1])
     if left.shape[0] >= 2 and right.shape[0] >= 2:
-      # shoulder, road, shoulder side by side, each stretch a little lighter or darker than the next so our speed shows
-      far = float(min(left[-1, 0], right[-1, 0], 190.0))
-      first = math.floor((self._odometer - tv.BEHIND) / ROAD_STEP)
-      n = np.arange(first, math.ceil((self._odometer + far) / ROAD_STEP) + 1)
-      xs = np.clip(n * ROAD_STEP - self._odometer, -tv.BEHIND, far)
+      xs = np.append(np.arange(-tv.BEHIND, 190.0, 5.0), 190.0)  # shoulder, road, shoulder side by side
       yl, yr = np.interp(xs, left[:, 0], left[:, 1]), np.interp(xs, right[:, 0], right[:, 1])
-      band = (n[:-1] // 2 % 2)[:, None]
-      road = np.where(band, np.array(self._c(ROAD)), np.array(self._c(ROAD_BAND)))
-      self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, road, 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
+      self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, self._c(ROAD), 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
     self._draw_roadside(edges)
     lines = []
-    for i, edge in enumerate(edges):
+    for edge in edges:
       e = self._extend_back(edge)
       if e.shape[0]:
-        lines.append(self._line(e, 0.07, -tv.BEHIND, 140.0, self._c(EDGE), 0.75 * (1.0 - min(1.0, float(self._edge_stds[i])))))
+        lines.append(self._line(e, 0.07, -tv.BEHIND, 140.0, self._c(EDGE), 0.5))
     for i, lane in enumerate(lanes):
       ln = self._extend_back(lane)
-      prob = float(self._lane_probs[i]) if i < len(self._lane_probs) else 0.0
+      prob = float(self._road.probs[i])
       if ln.shape[0] == 0 or prob < 0.05:
         continue
       ours = i in (1, 2)
@@ -399,11 +477,11 @@ class SunsetDrive(tv.TopView):
     self._strips(lines)
 
   def _line(self, line: np.ndarray, half: float, x0: float, x1: float, rgb, a: float, dash: tuple | None = None) -> tuple:
-    """A strip half m to each side of line, for _strips. dash: (every, on) m, moving with our speed."""
+    """A strip half m to each side of line, for _strips. dash: (every, on) m."""
     x1 = min(x1, float(line[-1, 0]))
     if dash is not None:
       every, on = dash
-      starts = np.arange(math.floor((self._odometer + x0) / every), math.ceil((self._odometer + x1) / every)) * every - self._odometer
+      starts = np.arange(math.floor(x0 / every), math.ceil(x1 / every)) * every
       xs = np.clip(np.column_stack((starts, starts + on)).reshape(-1), x0, x1)
     else:
       d0 = x0 - 2.5  # closer together near the camera, where a line bends most on the screen
@@ -437,6 +515,7 @@ class SunsetDrive(tv.TopView):
   def _draw_path(self, path: np.ndarray, end: float):
     main, light = path_colors(ui_state.status)
     start = REAR + 1.0
+    end = min(end, self._path_end.update(end))  # the plan's length shakes; it never reaches into the car ahead
     if end <= start + 0.5:
       return
     path = self._extend_back(path)
