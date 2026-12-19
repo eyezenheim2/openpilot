@@ -65,7 +65,7 @@ class UIStateSP:
     self.onroad_brightness_timer: int = 0
     self.onroad_brightness_timer_param: int = 0
     self.rainbow_path: bool = False
-    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view
+    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view, 3 sunset drive
     self.parked_characters: int = 0  # 0 ghosts, 1 road crew, 2 pocket critters, 3 a mix (critters.py)
     self.road_name_toggle: bool = False
     self.rocket_fuel: bool = False
@@ -73,7 +73,7 @@ class UIStateSP:
     self.standstill_timer: bool = False
     self.sunnylink_enabled: bool = False
     self.torque_bar: bool = False
-    self.cluster_ui: bool = True  # the car dashboard screen (onroad/cluster_ui.py)
+    self.cluster_ui: bool = True  # the car dashboard screen (3X: onroad/cluster_ui.py, four: mici/onroad/dash.py)
     self.enforce_torque_control: bool = False
     self.custom_torque_params: bool = False
     self.torque_override_enabled: bool = False

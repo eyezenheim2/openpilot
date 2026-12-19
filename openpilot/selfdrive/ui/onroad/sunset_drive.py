@@ -336,8 +336,10 @@ class SunsetDrive(tv.TopView):
   DIST_SCALE, DIST_BLEND = 0.36, 9.0  # the cars ahead closer than they are, so they're big enough to see from this low
   PATH_WHEN_OFF = True  # in grey
 
-  def __init__(self):
+  def __init__(self, center_y: float | None = None):
+    """center_y: how far down the screen the camera looks; None: by the comma 3X's dashboard setting."""
     super().__init__(comma_lines=True)
+    self._look_y = center_y
     self._cars = {}
     for body in tv.SHELL_SIZE:
       tris, normals, keys, shade = car_template(*tv.SHELL_SIZE[body], body)
@@ -383,7 +385,7 @@ class SunsetDrive(tv.TopView):
     pitch = math.radians(CAM_PITCH)
     way = np.array([0.0, -math.sin(pitch), -math.cos(pitch)])
     eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK, 0.0, CAM_HEIGHT)
-    self._cam = tv._Camera(eye, eye + way, CAM_FOVY, rect, CENTER_Y if ui_state.cluster_ui else CENTER_Y_PLAIN)
+    self._cam = tv._Camera(eye, eye + way, CAM_FOVY, rect, self._look_y or (CENTER_Y if ui_state.cluster_ui else CENTER_Y_PLAIN))
     self._horizon = self._cam.cy - self._cam.focal * math.tan(pitch)
     self._draw_backdrop(rect)
     self._draw_scene()

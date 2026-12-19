@@ -42,6 +42,7 @@ SECTIONS = (
 MAX_BUTTONS = 5  # more choices than this don't fit in a row: shown as a - / + control instead
 BUTTON_WIDTH, BUTTON_WIDTH_WIDE = 230, 310
 LABELS_HERE = {"OnroadStyle": {1: "Sunset Drive"}}  # what a choice is called on this screen, where it isn't the comma four's
+SAME_HERE = {"OnroadStyle": {3: 1}}  # choices that are the same thing on the comma 3X (Sunset Drive): listed once, as the second
 DROPDOWNS = ("ParkedCharacters",)  # shown as the current choice and a button that opens the list
 
 
@@ -123,7 +124,8 @@ class ExtrasLayout(Widget):
     title, desc = item.get("title", key), item.get("description", "")
     enabled = enabled_fn(item)
     here = LABELS_HERE.get(key, {})
-    options = [{**o, "label": here.get(o["value"], o["label"])} for o in item.get("options") or []]
+    options = [{**o, "label": here.get(o["value"], o["label"])} for o in item.get("options") or []
+               if o["value"] not in SAME_HERE.get(key, {})]
     if widget == "toggle":
       row = toggle_item_sp(title=title, description=desc, param=key, initial_state=ui_state.params.get_bool(key),
                            enabled=enabled)
@@ -179,6 +181,7 @@ class ExtrasLayout(Widget):
   def _index(key: str, values: list) -> int:
     try:
       v = ui_state.params.get(key, return_default=True)
+      v = SAME_HERE.get(key, {}).get(v, v)
       return values.index(v) if v in values else values.index(int(v))
     except Exception:
       return 0

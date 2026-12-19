@@ -1714,7 +1714,7 @@
               "key": "OnroadStyle",
               "widget": "multiple_button",
               "title": "Onroad View",
-              "description": "Normal: camera with lane lines and path. GTA: GTA VI-style color grade with your car, the lead car and a blue path; on the comma 3X it is Sunset Drive, a drawn road at sunset seen from behind your car. Top View: bird's-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Visual only; it does not affect driving in any way.",
+              "description": "Normal: camera with lane lines and path. GTA: GTA VI-style color grade with your car, the lead car and a blue path (on the comma 3X it is Sunset Drive). Top View: bird's-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Sunset Drive: a drawn road at sunset seen from behind your car, night when it is dark out. Visual only; it does not affect driving in any way.",
               "options": [
                 {
                   "value": 0,
@@ -1727,14 +1727,24 @@
                 {
                   "value": 2,
                   "label": "Top View"
+                },
+                {
+                  "value": 3,
+                  "label": "Sunset Drive"
                 }
               ]
+            },
+            {
+              "key": "ClusterUI",
+              "widget": "toggle",
+              "title": "Car Dashboard Screen",
+              "description": "A car-style driving screen with two big panels: speed, max, gear and speed limit on the left, the car ahead and the follow distance on the right. On the comma four it shows over the Top View and Sunset Drive, and a tap on the right panel shows more. Visual only; it does not affect driving in any way."
             },
             {
               "key": "ParkedCharacters",
               "widget": "multiple_button",
               "title": "Parked Car Characters",
-              "description": "Who floats over the cars around you while you are in park, in the top view. Road Crew: a traffic cone, a tire, a traffic light, a gas pump and the odd goose. Pocket Critters: a mushroom, a planet, a cactus, an ice cube and a slice of toast. Visual only; it does not affect driving in any way.",
+              "description": "Who floats over the cars around you while you are in park, in the top view and Sunset Drive. Road Crew: a traffic cone, a tire, a traffic light, a gas pump and the odd goose. Pocket Critters: a mushroom, a planet, a cactus, an ice cube and a slice of toast. Visual only; it does not affect driving in any way.",
               "options": [
                 {
                   "value": 0,

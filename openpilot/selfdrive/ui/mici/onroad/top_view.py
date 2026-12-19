@@ -174,6 +174,8 @@ def _regular_polygon(center: rl.Vector2, sides: int, radius: float, rotation_deg
 class TopView:
   DIST_SCALE, DIST_BLEND = DISPLAY_DIST_SCALE, DISPLAY_BLEND
   PATH_WHEN_OFF = False  # draw the planned path when not engaged too
+  BADGE_RIGHT = 62
+  badge_right = BADGE_RIGHT  # px from the right edge to the middle of the stop sign badge
 
   def __init__(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK, lane_spread: float = 1.0,
                comma_lines: bool = False):
@@ -646,6 +648,9 @@ class TopView:
   def prepare(self, rect: rl.Rectangle):
     self._update_data()
 
+  def set_camera(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK):
+    self._center_y, self._cam_height, self._cam_back = center_y, cam_height, cam_back
+
   def draw(self, rect: rl.Rectangle):
     eye = _wp(EGO_CENTER_X - self._cam_back, 0.0, self._cam_height)
     target = _wp(EGO_CENTER_X + CAM_LOOK_AHEAD, 0.0, 0.0)
@@ -661,7 +666,7 @@ class TopView:
     if a < 0.02:
       return
     r = 24.0
-    c = rl.Vector2(rect.x + rect.width - 62, rect.y + rect.height * 0.58)
+    c = rl.Vector2(rect.x + rect.width - self.badge_right, rect.y + rect.height * 0.58)
     _fan2d(_regular_polygon(c, 8, r + 3, 22.5), rl.Color(255, 255, 255, int(255 * a)))
     _fan2d(_regular_polygon(c, 8, r, 22.5), rl.Color(200, 16, 32, int(255 * a)))
     font = gui_app.font(FontWeight.BOLD)
