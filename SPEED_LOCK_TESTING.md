@@ -46,12 +46,10 @@ The other speed lock settings (defaults are fine for testing): **speed lock time
 **Expect:** the set speed becomes the speed you let go at, to the nearest mph (or 5 mph with **rounds to 5**), and
 "Speed lock 30" plays.
 
-- If you haven't changed the set speed since engaging (it's still the **Initial Max Speed**, 65 on the 3X), the lock is
-  your let-go speed **even when that's lower**.
-- If you set a speed yourself (buttons or voice), it's only ever **raised**: let go under it and you lock the set speed.
+- The set speed is only ever **raised**: let go under it and you lock the set speed. That includes the **Initial Max
+  Speed**: at 65, letting go at 31 locks 65. Keep it low (25 mph) so the lock is the speed you let go at.
 
-**Real example:** Dec 17, 8:16 am. Let go at 31 mph with 65 set: locked **30** ("lowered from the initial set speed").
-At 8:17, a hold let go at 38 mph **raised** it to 40 (rounds to 5).
+**Real example:** Dec 17, 8:17 am. A hold let go at 38 mph **raised** it from 30 to 40 (rounds to 5).
 
 ### 2. Cruise with no car ahead
 
@@ -70,11 +68,8 @@ ahead sets the pace, not the lock.
 
 ### 4. The car ahead pulls away
 
-**Expect:** once it's faster than you and its gap is growing (and it's at least 1.5 seconds ahead), you pick back up
-toward the lock. Changed Dec 17: before, a car within 70–90 m held you back even as it drove off.
-
-**Real example:** Dec 17, 8:18–8:21 am, lock 40: the car ahead pulled away about 70 times (half-second readings), and
-openpilot kept speeding up every time.
+**Expect:** once it's well ahead (about 3–4 seconds) and its gap is growing, you pick back up toward the lock. Nearer
+than that, the model sets the pace even as the car drives off.
 
 ### 5. Hold the gas again to raise it
 

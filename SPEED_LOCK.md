@@ -42,9 +42,8 @@ connect's qcamera video and in the Drive video that goes to Google Drive. The na
 second, and the videos read it from there. Drives recorded before this update have no purple frame. With the setting
 off, the videos stay green.
 
-- From the set speed openpilot engaged with (the Initial Max Speed, 65 on the 3X), it takes the speed you let go at,
-  even lower (Dec 17 2026: let go at 31 with 65 set, it locks 30). A set speed you changed yourself (buttons, voice) is
-  only ever **raised**: let go under it and the set speed stays, locked at it.
+- It only ever **raises** the set speed. Let go under it (you used the gas to get back up to it) and the set speed
+  stays, locked at it. That includes the Initial Max Speed: at 65, letting go at 31 locks 65, so keep it low.
 - Never over **70 mph** (Dec 14 2026, was 80): let go faster and the set speed is 70.
 - Your pickup (Dec 14 2026): when Speed Lock comes back on after a red light (at 15 mph), it climbs to the locked
   speed like you do: 15 to 30 mph in about 5 seconds, easing off over the last 5 mph. It's a table tuned by hand
