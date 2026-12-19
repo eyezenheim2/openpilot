@@ -95,7 +95,9 @@ SUSTAIN_CLEAR_A = -0.1  # car): not lifted until it eases back to this
 CUTIN_GAP_S = 2.0  # s: a car appearing this close (time gap at our speed, + FOLLOW_GAP_M) is a cut-in ...
 CUTIN_S = 3.0  # s: ... no speeding up in hold for this long after it
 CUTIN_JUMP_M = 10.0  # m: a car ahead this much closer than the last one (from one cycle to the next) is a new car
-LIMIT_MARGIN = 4.47  # m/s (10 mph): a held speed more than this over a known speed limit: the model's slowing isn't lifted
+LIMIT_MARGIN = 4.7  # m/s (10.5 mph): a held speed more than this over a known speed limit: the model's slowing isn't lifted.
+# The half mph is for rounding: at 4.47 (10 mph) exactly 10 over counted as more. Dec 17 2026, 40 held in a 30: the model
+# drifted to 28-32 mph and the lock ended, twice. 11 over still counts
 PLAN_S = 6.0  # s of the model's plan looked at ...
 PLAN_SLACK = 4.5  # m/s (~10 mph): ... a planned speed this far below the speed now is a real slowdown: not lifted.
 # (Was below the held speed. Dec 14 2026 night, freeway, lock 65: Chronos cruised at 53 mph planning ~55, which is 10 under

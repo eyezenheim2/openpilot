@@ -1,5 +1,6 @@
 """Hold the gas 3 s to set the speed (speed_lock.py)."""
 import json
+import math
 
 import pytest
 
@@ -583,6 +584,20 @@ def test_over_the_speed_limit_the_model_slows_as_it_likes():
   assert not p.over_limit and p.lift(-0.3, 0.0, v, v) == pytest.approx(0.0)
   p.update(v, False, False, 0.0, v, False, None)  # no known limit: as before
   assert not p.over_limit
+
+
+@pytest.mark.parametrize('limit', [25, 30, 35, 45, 55])
+def test_exactly_ten_over_the_limit_is_held(limit):
+  """Dec 17 2026: 40 held in a 30 counted as more than 10 over, by rounding, and the model slowed it to 28."""
+  for held_kph in ((limit + 10) * gh.MPH_TO_KPH, math.ceil((limit + 10) * gh.MPH_TO_KPH)):  # as card has it, or whole km/h
+    p, v = _ph(), limit * MPH
+    p.reader.h = (held_kph / 3.6, 1.0)
+    p.update(v, False, False, 0.0, v, False, limit * 0.44704)
+    assert not p.over_limit and p.lift(-0.3, 0.0, v, held_kph / 3.6) == pytest.approx(0.0)
+  p = _ph(limit + 11)
+  p.update(v, False, False, 0.0, v, False, limit * 0.44704)
+  assert p.over_limit and p.lift(-0.3, 0.0, v, (limit + 11) * MPH) == -0.3  # 11 over: the model slows as it likes
+
 
 # The driver's pickup after a red light (a hand-tuned table)
 
