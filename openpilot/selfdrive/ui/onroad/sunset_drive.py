@@ -1,0 +1,497 @@
+"""Sunset Drive: the comma 3X's stylized driving view (OnroadStyle 1), a drawn world seen from behind and above our car.
+
+The road, the lane lines, the path and the other cars are what the model and the car's sensors see, exactly as in the top
+view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery: they move with our speed
+and steering but show nothing real. No camera picture is drawn. It's sunset while it's light out and night when it's dark.
+
+Our car is the Comet, an original low coupe: deep teal, an off-center copper stripe, a louvred rear window and one
+full-width tail light that's thin in the middle and flares toward the corners. It leans in turns, lifts its tail under
+braking, and the light flares with the brakes. The car ahead glows amber as we close in on it.
+"""
+import functools
+import math
+
+import numpy as np
+import raylib_nb as rl
+
+from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.ui.mici.onroad import top_view as tv
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.system.ui.lib.application import gui_app
+
+TEAL, TEAL_HI, TEAL_LO = (16, 104, 112), (46, 158, 160), (7, 56, 66)
+COPPER, COPPER_HI = (206, 122, 66), (246, 178, 116)
+GLASS, GLASS_HI, DARK, TIRE = (16, 22, 32), (58, 78, 98), (14, 17, 22), (9, 10, 13)
+LIGHT, LIGHT_HOT = (236, 58, 66), (255, 196, 176)
+AMBER = (255, 166, 40)
+PAINTS = ((206, 198, 186), (92, 98, 118), (168, 84, 62), (122, 120, 88), (58, 62, 80), (186, 150, 96))  # the other cars
+PATH_COLORS = {UIStatus.DISENGAGED: ((128, 134, 146), (190, 196, 206)), UIStatus.OVERRIDE: ((222, 228, 236), (255, 255, 255))}
+PATH_ON = ((0, 196, 178), (150, 255, 236))
+
+# the world's colors: (at sunset, at night)
+SKY_TOP, SKY_MID, HAZE = ((62, 40, 104), (6, 8, 26)), ((222, 96, 112), (26, 24, 66)), ((255, 190, 128), (74, 58, 116))
+GROUND_FAR, GROUND_NEAR = ((206, 128, 108), (44, 38, 76)), ((84, 54, 78), (14, 16, 30))
+HILLS_FAR, HILLS_NEAR, PALM = ((176, 84, 112), (40, 34, 78)), ((112, 58, 96), (24, 22, 50)), ((44, 28, 56), (8, 10, 22))
+ROAD, ROAD_BAND, SHOULDER = ((66, 58, 76), (28, 30, 44)), ((72, 63, 82), (32, 34, 49)), ((108, 78, 90), (38, 38, 58))
+SUN, LANE, EDGE = ((255, 232, 164), (214, 220, 240)), ((255, 228, 190), (255, 222, 178)), ((255, 170, 120), (255, 140, 104))
+
+# chase camera: behind our car and a little above it, looking slightly down
+CAM_HEIGHT, CAM_BACK = 3.1, 8.2  # m
+CAM_PITCH, CAM_FOVY = 8.2, 54.0  # deg
+CENTER_Y, CENTER_Y_PLAIN = 0.5, 0.41  # higher without the dashboard screen, clear of the gear letters
+CAM_SWING = 0.09  # rad: how far it swings into a turn
+CAR_WIDTH = 1.85  # m
+PATH_HALF = 0.72  # m
+REAR = tv.EGO_CENTER_X - tv.EGO_LEN / 2  # m: our tail
+ROAD_STEP = 4.5  # m
+PALM_EVERY, POST_EVERY, SCENERY_FAR = 26.0, 13.0, 150.0  # m
+NIGHT_LIGHT = (12.0, 30.0)  # ui_state.light_sensor (0 dark to 100 bright): night below the first, sunset above the second
+
+
+def night_amount(light: float) -> float:
+  return float(np.interp(light, NIGHT_LIGHT, (1.0, 0.0)))
+
+
+def closing_glow(d_rel: float, v_rel: float, v_ego: float) -> float:
+  """0 to 1: how strongly the car ahead glows amber, from how fast we close in and how small the gap is."""
+  closing = np.interp(-v_rel, (0.5, 6.0), (0.0, 1.0))
+  gap = np.interp(d_rel / max(v_ego, 3.0), (0.6, 1.2), (0.6, 0.0))
+  return float(max(closing, gap if v_ego > 1.0 else 0.0))
+
+
+def path_colors(status) -> tuple[tuple, tuple]:
+  return PATH_COLORS.get(status, PATH_ON)
+
+
+def _mix(a, b, k: float):
+  return tuple(int(x + (y - x) * k) for x, y in zip(a, b, strict=True))
+
+
+def _rgba(rgb, alpha: float = 1.0) -> rl.Color:
+  return rl.Color(*rgb, int(255 * min(1.0, max(0.0, alpha))))
+
+
+def _packed(rgb) -> np.ndarray:
+  """(..., 3) colors, opaque, as rl.cpu.triangles takes them."""
+  c = np.clip(np.asarray(rgb), 0, 255).astype(np.uint32)
+  return c[..., 0] | c[..., 1] << 8 | c[..., 2] << 16 | np.uint32(255 << 24)
+
+
+def _draw_list(pts: np.ndarray, colors: np.ndarray):
+  if len(pts):
+    rl.cpu.target_raylib()
+    rl.cpu.triangles(np.ascontiguousarray(pts, dtype=np.float32), np.ascontiguousarray(colors, dtype=np.uint32), rl.cpu.TRIANGLE_LIST)
+
+
+def pack_shapes(shapes) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+  """(polygon, rgb, alpha) shapes as one list of triangles, so a whole car is a single draw: points, rgb, alpha per corner."""
+  pts, rgbs, alphas = [], [], []
+  for p, rgb, a in shapes:
+    n = len(p) - 2
+    tri = np.empty((n * 3, 2), dtype=np.float32)
+    tri[0::3], tri[1::3], tri[2::3] = p[0], p[1:-1], p[2:]
+    pts.append(tri)
+    rgbs.append(np.full(n * 3, rgb[0] | rgb[1] << 8 | rgb[2] << 16, dtype=np.uint32))
+    alphas.append(np.full(n * 3, a, dtype=np.float32))
+  return np.concatenate(pts), np.concatenate(rgbs), np.concatenate(alphas)
+
+
+def _oval(x, y, rx, ry, n=20) -> np.ndarray:
+  a = np.linspace(0, 2 * math.pi, n, endpoint=False)
+  return np.column_stack((x + rx * np.cos(a), y + ry * np.sin(a)))
+
+
+def _mirror(pts) -> np.ndarray:
+  """A shape from its right half, bottom to top."""
+  p = np.asarray(pts, dtype=float)
+  return np.vstack((p, (p * (-1, 1))[::-1]))
+
+
+def comet_shapes(roll: float = 0.0, lift: float = 0.0, brake: float = 0.0) -> list:
+  """The Comet from behind, as (polygon, rgb, alpha) back to front, every polygon convex. One unit is its width; x right,
+  y up from the road under its middle. roll (rad) leans the body over its wheels, lift raises its tail."""
+  out = []
+  c, s = math.cos(roll), math.sin(roll)
+
+  def add(p, rgb, a=1.0, body=True):
+    p = np.asarray(p, dtype=float)
+    if body:
+      x, y = p[:, 0], p[:, 1] - 0.12
+      p = np.column_stack((x * c + y * s, -x * s + y * c + 0.12 + lift))
+    out.append((p, rgb, a))
+
+  add(_oval(0, 0.015, 0.6, 0.065, 28), (0, 0, 0), 0.28, body=False)
+  add(_oval(0, 0.02, 0.53, 0.045, 28), (0, 0, 0), 0.4, body=False)
+  add(_oval(0, -0.02, 0.46, 0.035, 24), LIGHT, 0.12 + 0.3 * brake, body=False)  # the tail light on the road
+  for side in (-1, 1):
+    add(_mirror([(0.085, 0.0), (0.1, 0.03), (0.1, 0.24)]) + (side * 0.385, 0), TIRE, body=False)
+  # tail: wide hips over a dark diffuser
+  add(_mirror([(0.39, 0.07), (0.46, 0.13), (0.46, 0.22)]), DARK)
+  add(_mirror([(0.45, 0.16), (0.5, 0.21), (0.505, 0.3), (0.47, 0.385), (0.38, 0.43)]), TEAL_LO)
+  add(_mirror([(0.46, 0.215), (0.495, 0.25), (0.495, 0.305), (0.46, 0.38), (0.37, 0.425)]), TEAL)
+  add(_mirror([(0.472, 0.352), (0.455, 0.385), (0.37, 0.425)]), TEAL_HI, 0.55)
+  # cabin: roof seen from a little above, pillars, then the louvred window
+  add(_mirror([(0.335, 0.42), (0.225, 0.63), (0.17, 0.7)]), TEAL)
+  add(_mirror([(0.222, 0.632), (0.168, 0.7)]), TEAL_HI, 0.8)
+  add(_mirror([(0.285, 0.435), (0.2, 0.618)]), GLASS)
+  for i in range(4):  # louvres, each a lit front edge
+    y = 0.46 + 0.04 * i
+    half = 0.285 - (y - 0.435) * 0.465 - 0.012
+    add(_mirror([(half, y), (half - 0.008, y + 0.016)]), GLASS_HI, 0.85)
+  # the stripe: over the roof and down the tail, off center to the right
+  for (x0, x1, y0), (x2, x3, y1) in (((0.085, 0.145, 0.632), (0.066, 0.113, 0.7)), ((0.135, 0.225, 0.335), (0.12, 0.2, 0.425))):
+    add([(x0, y0), (x1, y0), (x3, y1), (x2, y1)], COPPER)
+    add([(x0, y0), (x0 + 0.012, y0), (x2 + 0.01, y1), (x2, y1)], COPPER_HI)
+  # a ducktail lip
+  add(_mirror([(0.395, 0.41), (0.375, 0.452)]), TEAL_HI)
+  add(_mirror([(0.4, 0.4), (0.395, 0.415)]), TEAL_LO)
+  # the tail light: thin in the middle, flaring to the corners
+  add(_mirror([(0.47, 0.258), (0.485, 0.285), (0.465, 0.33)]), (10, 22, 28), 0.9)
+  if brake > 0.02:
+    for grow, a in ((0.05, 0.14), (0.025, 0.24)):
+      add(_mirror([(0.47, 0.262 - grow), (0.49 + grow, 0.29), (0.47, 0.322 + grow)]), LIGHT, a * brake)
+  red, core = _mix((176, 30, 44), LIGHT, 0.35 + 0.65 * brake), _mix((255, 120, 110), LIGHT_HOT, brake)
+  for side in (-1, 1):
+    add(np.array([(0.0, 0.289), (0.46, 0.266), (0.478, 0.29), (0.458, 0.322), (0.0, 0.299)]) * (side, 1), red)
+    add(np.array([(0.12, 0.2925), (0.45, 0.283), (0.462, 0.292), (0.447, 0.304), (0.12, 0.2955)]) * (side, 1), core, 0.6 + 0.4 * brake)
+  # diffuser fins and twin copper tailpipes
+  for x in (-0.24, -0.12, 0.0, 0.12, 0.24):
+    add([(x - 0.006, 0.08), (x + 0.006, 0.08), (x + 0.006, 0.16), (x - 0.006, 0.16)], (46, 54, 64))
+  for x in (-0.055, 0.055):
+    add(_oval(x, 0.125, 0.036, 0.03, 16), COPPER)
+    add(_oval(x, 0.125, 0.024, 0.02, 14), (8, 8, 10))
+  return out
+
+
+@functools.lru_cache(maxsize=256)
+def _comet(roll: int, lift: int, brake: int):
+  return pack_shapes(comet_shapes(roll / 400, lift / 500, brake / 10))
+
+
+def _palm() -> np.ndarray:
+  """A palm as triangles, (3 n, 2) in m: x right, y up from its foot."""
+  tris = []
+  ys = np.linspace(0.0, 6.6, 5)
+  xs, half = 0.018 * ys ** 2, np.linspace(0.2, 0.1, 5)
+  for i in range(4):
+    a, b = (xs[i] - half[i], ys[i]), (xs[i] + half[i], ys[i])
+    c, d = (xs[i + 1] + half[i + 1], ys[i + 1]), (xs[i + 1] - half[i + 1], ys[i + 1])
+    tris += [a, b, c, a, c, d]
+  top = np.array([xs[-1], ys[-1]])
+  for deg, length in ((168, 2.6), (140, 2.5), (108, 2.1), (72, 2.1), (40, 2.5), (12, 2.6), (-18, 2.0), (198, 2.0)):
+    way = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg))])
+    bend, tip = top + way * length * 0.55 + (0, 0.25), top + way * length - (0, 0.75)
+    side = np.array([-way[1], way[0]]) * 0.26
+    tris += [top, bend + side, bend - side, bend + side, tip, bend - side]
+  return np.array(tris, dtype=np.float32)
+
+
+def car_template(length: float, width: float, height: float, body: str) -> tuple:
+  """Another car, low-poly, in local world axes (x right, y up, z backward) around its middle: triangles (n, 3, 3), their
+  normals, color keys and shading. In drawing order: each part covers the ones before it, seen from behind and above."""
+  tris, normals, keys = [], [], []
+  hw, hl = width / 2, length / 2
+
+  def add(poly, normal, key):
+    p, n = np.array(poly, dtype=float), np.array(normal, dtype=float)
+    for i in range(1, len(p) - 1):
+      tris.append((p[0], p[i], p[i + 1]))
+      normals.append(n / np.linalg.norm(n))
+      keys.append(key)
+
+  for s in (-1, 1):  # tires, from behind
+    x0, x1 = s * (hw - 0.3), s * (hw - 0.04)
+    add([(x0, 0, hl - 0.5), (x1, 0, hl - 0.5), (x1, 0.45, hl - 0.5), (x0, 0.45, hl - 0.5)], (0, 0, 1), TIRE)
+  belt = 0.62 * height if body == 'suv' else 0.64 * height
+  tail, nose = hl, -hl
+  # the body: rear (a dark bumper below), the deck, then the sides with their wheels
+  add([(-hw, 0.55, tail), (hw, 0.55, tail), (hw * 0.95, belt, tail - 0.08), (-hw * 0.95, belt, tail - 0.08)], (0, 0.1, 1), 'paint')
+  add([(-hw * 0.97, 0.26, tail), (hw * 0.97, 0.26, tail), (hw, 0.55, tail), (-hw, 0.55, tail)], (0, -0.1, 1), DARK)
+  add([(-hw * 0.95, belt, tail - 0.08), (hw * 0.95, belt, tail - 0.08), (hw * 0.9, belt - 0.06, nose + 0.1), (-hw * 0.9, belt - 0.06, nose + 0.1)], (0, 1, 0), 'paint')
+  for s in (-1, 1):
+    add([(s * hw, 0.26, tail), (s * hw, 0.26, nose), (s * hw, 0.55, nose), (s * hw, 0.55, tail)], (s, 0, 0), DARK)
+    add([(s * hw, 0.55, tail), (s * hw, 0.55, nose), (s * hw * 0.9, belt - 0.06, nose + 0.1), (s * hw * 0.95, belt, tail - 0.08)], (s, 0.15, 0), 'paint')
+    for z in (hl - 0.85, -hl + 0.85):
+      ring = np.radians(np.arange(0, 360, 36))
+      for rad, key in ((0.35, TIRE), (0.2, 'rim')):
+        add([(s * (hw + 0.01), 0.34 + rad * math.sin(a), z + rad * math.cos(a)) for a in ring], (s, 0, 0), key)
+  # tail lights, wrapping the corners, and a plate
+  for s in (-1, 1):
+    lo, hi = belt - 0.26, belt - 0.09
+    add([(s * hw * 0.55, lo, tail), (s * hw * 0.97, lo, tail), (s * hw * 0.95, hi, tail - 0.05), (s * hw * 0.6, hi, tail - 0.05)], (0, 0, 1), 'brake')
+  add([(-0.2, 0.6, tail + 0.01), (0.2, 0.6, tail + 0.01), (0.2, 0.72, tail), (-0.2, 0.72, tail)], (0, 0, 1), 'rim')
+  # the cabin, narrower at the top: (z at the bottom rear, top rear, top front, bottom front)
+  zs = {'sedan': (hl - 0.75, hl - 1.5, -0.35, -1.15), 'suv': (hl - 0.12, hl - 0.5, -0.45, -1.25), 'hatch': (hl - 0.12, hl - 0.75, -0.35, -1.1)}[body]
+  bot, top = hw * 0.9, hw * 0.7
+  faces = [([(-bot, belt, zs[0]), (bot, belt, zs[0]), (top, height, zs[1]), (-top, height, zs[1])], (0, zs[0] - zs[1], height - belt))]
+  faces += [([(s * bot, belt, zs[0]), (s * bot, belt, zs[3]), (s * top, height, zs[2]), (s * top, height, zs[1])], (s * (height - belt), bot - top, 0)) for s in (-1, 1)]
+  for poly, n in faces:
+    q = np.array(poly)
+    add(q, n, 'paint')
+    c = q.mean(axis=0)
+    add(c + (q - c) * (0.86, 0.74, 0.86), n, GLASS)
+  add([(-top, height, zs[1]), (top, height, zs[1]), (top, height, zs[2]), (-top, height, zs[2])], (0, 1, 0), 'paint')
+  normals = np.array(normals)
+  shade = 0.62 + 0.38 * np.clip(normals @ tv.LIGHT, 0.0, 1.0)
+  return np.array(tris), normals, keys, shade
+
+
+PALM_SHAPE = _palm()
+POST_SHAPE = np.array([(-0.06, 0), (0.06, 0), (0.06, 0.95), (-0.06, 0), (0.06, 0.95), (-0.06, 0.95),
+                       (-0.06, 0.68), (0.06, 0.68), (0.06, 0.88), (-0.06, 0.68), (0.06, 0.88), (-0.06, 0.88)], dtype=np.float32)
+
+
+class SunsetDrive(tv.TopView):
+  DIST_SCALE, DIST_BLEND = 0.36, 9.0  # the cars ahead closer than they are, so they're big enough to see from this low
+  PATH_WHEN_OFF = True  # in grey
+
+  def __init__(self):
+    super().__init__(comma_lines=True)
+    self._cars = {}
+    for body in tv.SHELL_SIZE:
+      tris, normals, keys, shade = car_template(*tv.SHELL_SIZE[body], body)
+      paint, lamp = (np.array([k == want for k in keys]) for want in ('paint', 'brake'))
+      fixed = np.array([(96, 100, 110) if k == 'rim' else k if isinstance(k, tuple) else (0, 0, 0) for k in keys], dtype=np.float32)
+      self._cars[body] = tris, normals, shade.astype(np.float32)[:, None], paint[:, None], lamp[:, None], fixed
+    dt = 1 / gui_app.target_fps
+    self._night = FirstOrderFilter(0.0, 1.5, dt, initialized=False)
+    self._swing = FirstOrderFilter(0.0, 0.5, dt)
+    self._roll, self._lift = FirstOrderFilter(0.0, 0.35, dt), FirstOrderFilter(0.0, 0.25, dt)
+    self._brake, self._glow = FirstOrderFilter(0.0, 0.08, dt), FirstOrderFilter(0.0, 0.3, dt)
+    self._heading = 0.0
+    self._horizon = 0.0
+
+  def _new_look(self) -> tuple:
+    return self._rng.choice(PAINTS), super()._new_look()[1]
+
+  def _c(self, pair) -> tuple[int, int, int]:
+    return _mix(*pair, self._night.x)
+
+  def _fog(self, rgb, a: float, depth: float) -> rl.Color:
+    t = min(1.0, max(0.0, (depth - tv.FOG_NEAR) / (tv.FOG_FAR - tv.FOG_NEAR)))
+    return _rgba(_mix(rgb, self._c(GROUND_FAR), t), a)
+
+  def prepare(self, rect: rl.Rectangle):
+    super().prepare(rect)
+    sm, dt = ui_state.sm, 1 / gui_app.target_fps
+    cs, cc = sm['carState'], sm['carControl']
+    v_ego, curvature = max(0.0, cs.vEgo), sm['controlsState'].curvature  # positive: to the right
+    if ui_state.light_sensor >= 0 or not self._night.initialized:
+      self._night.update(night_amount(ui_state.light_sensor if ui_state.light_sensor >= 0 else 100.0))
+    self._heading = (self._heading + v_ego * curvature * dt) % (2 * math.pi)
+    ahead = float(np.interp(22.0, self._path[:, 0], self._path[:, 1])) if self._path.shape[0] >= 2 else 0.0
+    self._swing.update(float(np.clip(ahead / 22.0 * 0.5, -CAM_SWING, CAM_SWING)))
+    self._roll.update(float(np.clip(-v_ego ** 2 * curvature * 0.016, -0.055, 0.055)))  # the body leans out of a turn
+    self._lift.update(float(np.clip(-cs.aEgo * 0.006, -0.012, 0.022)))
+    self._brake.update(1.0 if cs.brakePressed or (cc.longActive and cc.actuators.accel < -0.5) else 0.0)
+    lead = sm['radarState'].leadOne if sm.valid['radarState'] else None
+    self._glow.update(closing_glow(lead.dRel, lead.vRel, v_ego) if lead is not None and lead.present else 0.0)
+
+  def draw(self, rect: rl.Rectangle):
+    yaw, pitch = self._swing.x, math.radians(CAM_PITCH)
+    way = np.array([math.sin(yaw) * math.cos(pitch), -math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
+    y0 = float(np.interp(0.0, self._path[:, 0], self._path[:, 1])) if self._path.shape[0] >= 2 else 0.0
+    eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK * math.cos(yaw), y0 - CAM_BACK * math.sin(yaw), CAM_HEIGHT)
+    self._cam = tv._Camera(eye, eye + way, CAM_FOVY, rect, CENTER_Y if ui_state.cluster_ui else CENTER_Y_PLAIN)
+    self._horizon = self._cam.cy - self._cam.focal * math.tan(pitch)
+    self._draw_backdrop(rect)
+    self._draw_scene()
+    self._draw_stop_sign_badge(rect)
+
+  # --- scenery
+  def _draw_backdrop(self, rect: rl.Rectangle):
+    x0, x1, hor = rect.x, rect.x + rect.width, round(self._horizon)
+    top, mid, haze = _rgba(self._c(SKY_TOP)), _rgba(self._c(SKY_MID)), _rgba(self._c(HAZE))
+    knee = round(rect.y + (hor - rect.y) * 0.62)
+    far, near = _rgba(self._c(GROUND_FAR)), _rgba(self._c(GROUND_NEAR))
+    rl.cpu.target_raylib()
+    low = round(hor + (rect.y + rect.height - hor) * 0.45)
+    for y0, y1, a, b in ((rect.y, knee, top, mid), (knee, hor, mid, haze)):
+      rl.cpu.rect(x0, y0, x1, y1, a, a, b, b)
+    night, focal = self._night.x, self._cam.focal
+    # the sun ahead of us, sinking, cut by bands of haze; at night a small pale moon higher up
+    sx, r = self._cam.cx - focal * math.tan(self._swing.x), rect.height * (0.135 - 0.095 * night)
+    sy = hor - r * (0.62 + 3.0 * night)
+    tv._fan2d(_oval(sx, sy, r * 1.3, r * 1.3, 32), _rgba(self._c(SUN), 0.16))
+    tv._fan2d(_oval(sx, sy, r, r, 40), _rgba(self._c(SUN)))
+    if night < 0.95:
+      for k in range(4):
+        y = sy + r * (0.02 + 0.19 * k)
+        half, h = math.sqrt(max(0.0, 1 - ((y - sy) / r) ** 2)) * r + 2, r * (0.03 + 0.015 * k)
+        c = _mix(self._c(SKY_MID), self._c(HAZE), min(1.0, max(0.0, (y - knee) / max(1, hor - knee))))
+        rl.draw_rectangle_rec(rl.Rectangle(sx - half, y, 2 * half, h), _rgba(c, 1.0 - night))
+    # two rows of hills that turn with us
+    xs = np.linspace(x0, x1, 49)
+    ang = np.arctan((xs - self._cam.cx) / focal) + self._swing.x + self._heading
+    for pair, tall, waves in ((HILLS_FAR, 0.085, ((5, 0.3), (11, 2.1), (23, 4.0))), (HILLS_NEAR, 0.045, ((7, 1.2), (17, 0.4), (31, 3.0)))):
+      up = sum(np.sin(k * ang + p) / (i + 1.4) for i, (k, p) in enumerate(waves))
+      ys = hor - rect.height * tall * np.clip(0.55 + 0.4 * up, 0.08, 1.3)
+      tv._strip2d(np.column_stack((xs, ys)), np.column_stack((xs, np.full(xs.size, hor + 1.0))), _rgba(self._c(pair)))
+    rl.cpu.target_raylib()  # the ground last, over the part of the sun that has set
+    for y0, y1, a, b in ((hor, low, far, near), (low, rect.y + rect.height, near, near)):
+      rl.cpu.rect(x0, y0, x1, y1, a, a, b, b)
+
+  def _roadside(self, edges: list[np.ndarray], xs: np.ndarray, side: int) -> np.ndarray:
+    """The lateral position, at xs, of the side of the road: its edge, or past the outer lane line if that's further out."""
+    path = self._path
+    out = np.interp(xs, path[:, 0], path[:, 1]) + side * 4.5
+    for line in (edges[0 if side < 0 else 1], self._lanes[0 if side < 0 else 3]):
+      if line.shape[0] >= 2:
+        y = np.interp(xs, line[:, 0], line[:, 1])
+        out = np.maximum(out, y) if side > 0 else np.minimum(out, y)
+    return out
+
+  def _draw_roadside(self, edges: list[np.ndarray]):
+    """Palms and reflector posts beside the road, going by at our speed. All in one draw, far to near."""
+    if self._path.shape[0] < 2:
+      return
+    for shape, every, off in ((POST_SHAPE, POST_EVERY, 1.6), (PALM_SHAPE, PALM_EVERY, 5.0)):
+      palm = shape is PALM_SHAPE
+      first = math.ceil((self._odometer - 6.0) / every)
+      n = np.repeat(np.arange(first + int(SCENERY_FAR / every), first, -1), 2)  # far to near
+      side = np.tile((-1.0, 1.0), len(n) // 2)
+      # each has its own size and place, from its number along the road, so it keeps them as it comes closer
+      own = (np.sin(n * 12.9898 + side * 4.1) * 43758.5453) % 1.0
+      xs = n * every + (own * 9.0 if palm else 0.0) - self._odometer
+      ys = np.where(side < 0, self._roadside(edges, xs, -1), self._roadside(edges, xs, 1)) + side * (off + (own * 5.0 if palm else 0.0))
+      scr, z = self._cam.project(np.column_stack((ys, np.zeros(xs.size), -xs)))
+      px = self._cam.focal / np.maximum(z, 0.1)
+      show = (z > 3.0) & (np.abs(scr[:, 0] - self._cam.cx) < self._cam.cx + 3 * px)
+      scr, z, px, n, side, own = scr[show], z[show], px[show], n[show], side[show], own[show]
+      k = px * ((0.8 + 0.5 * own) if palm else 1.0)
+      scale = np.column_stack((k * np.where(n % 3 > 0, side, -side), -k))
+      pts = (scr[:, None, :] + shape[None] * scale[:, None, :]).reshape(-1, 2)
+      fog = np.clip((z - 35.0) / 130.0, 0.0, 0.85)[:, None]
+      haze = np.array(self._c(HAZE))
+      colors = np.repeat(_packed(np.array(self._c(PALM)) * (1 - fog) + haze * fog), len(shape)).reshape(len(z), len(shape))
+      if not palm:
+        colors[:, 6:] = _packed(np.array(AMBER) * (1 - fog) + haze * fog)[:, None]
+      _draw_list(pts, colors.reshape(-1))
+
+  # --- the road
+  def _draw_road(self, edges: list[np.ndarray], lanes: list[np.ndarray]):
+    left, right = self._extend_back(edges[0]), self._extend_back(edges[1])
+    if left.shape[0] >= 2 and right.shape[0] >= 2:
+      # shoulder, road, shoulder side by side, each stretch a little lighter or darker than the next so our speed shows
+      far = float(min(left[-1, 0], right[-1, 0], 190.0))
+      first = math.floor((self._odometer - tv.BEHIND) / ROAD_STEP)
+      n = np.arange(first, math.ceil((self._odometer + far) / ROAD_STEP) + 1)
+      xs = np.clip(n * ROAD_STEP - self._odometer, -tv.BEHIND, far)
+      yl, yr = np.interp(xs, left[:, 0], left[:, 1]), np.interp(xs, right[:, 0], right[:, 1])
+      band = (n[:-1] // 2 % 2)[:, None]
+      road = np.where(band, np.array(self._c(ROAD)), np.array(self._c(ROAD_BAND)))
+      self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, road, 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
+    self._draw_roadside(edges)
+    lines = []
+    for i, edge in enumerate(edges):
+      e = self._extend_back(edge)
+      if e.shape[0]:
+        lines.append(self._line(e, 0.07, -tv.BEHIND, 140.0, self._c(EDGE), 0.75 * (1.0 - min(1.0, float(self._edge_stds[i])))))
+    for i, lane in enumerate(lanes):
+      ln = self._extend_back(lane)
+      prob = float(self._lane_probs[i]) if i < len(self._lane_probs) else 0.0
+      if ln.shape[0] == 0 or prob < 0.05:
+        continue
+      ours = i in (1, 2)
+      if ours:
+        lines.append(self._line(ln, 0.08 + 0.16 * prob, -tv.BEHIND, 60.0, self._c(LANE), 0.22 * prob))
+      lines.append(self._line(ln, self._line_half(prob), -tv.BEHIND, 120.0, self._c(LANE), 0.95 * min(1.0, prob * 1.4), None if ours else (12.0, 3.0)))
+    self._strips(lines)
+
+  def _line(self, line: np.ndarray, half: float, x0: float, x1: float, rgb, a: float, dash: tuple | None = None) -> tuple:
+    """A strip half m to each side of line, for _strips. dash: (every, on) m, moving with our speed."""
+    x1 = min(x1, float(line[-1, 0]))
+    if dash is not None:
+      every, on = dash
+      starts = np.arange(math.floor((self._odometer + x0) / every), math.ceil((self._odometer + x1) / every)) * every - self._odometer
+      xs = np.clip(np.column_stack((starts, starts + on)).reshape(-1), x0, x1)
+    else:
+      d0 = x0 - 2.5  # closer together near the camera, where a line bends most on the screen
+      xs = d0 + 2.5 * (max(x1 - d0, 3.0) / 2.5) ** np.linspace(0.0, 1.0, 30)
+    ys = np.interp(xs, line[:, 0], line[:, 1])
+    return xs, ys - half, ys + half, rgb, a, dash
+
+  def _strips(self, strips: list[tuple]):
+    """Ground strips (xs, y left, y right, color or one per piece, alpha, dash), in this order, all in one draw."""
+    world, pieces, rgbs, alphas, at = [], [], [], [], 0
+    for xs, yl, yr, rgb, a, dash in strips:
+      n = len(xs)
+      if n < 2 or a <= 0.01:
+        continue
+      world.append(np.column_stack((np.concatenate((yl, yr)), np.zeros(2 * n), -np.concatenate((xs, xs)))))
+      i = np.arange(0, n - 1, 1 if dash is None else 2)
+      pieces.append(at + np.column_stack((i, i + 1, n + i, n + i, i + 1, n + i + 1)))
+      rgbs.append(np.broadcast_to(np.asarray(rgb, dtype=np.float32), (n - 1, 3))[i])
+      alphas.append(np.full(len(i), int(255 * min(1.0, a)), dtype=np.uint32))
+      at += 2 * n
+    if not world:
+      return
+    scr, z = self._cam.project(np.concatenate(world))
+    pieces, rgb, alpha = np.concatenate(pieces), np.concatenate(rgbs), np.concatenate(alphas)
+    ok = z[pieces].min(axis=1) >= tv.NEAR
+    pieces, rgb, alpha = pieces[ok], rgb[ok], alpha[ok]
+    fog = np.clip((z[pieces].mean(axis=1) - tv.FOG_NEAR) / (tv.FOG_FAR - tv.FOG_NEAR), 0.0, 1.0)[:, None]
+    colors = (_packed(rgb * (1 - fog) + np.array(self._c(GROUND_FAR)) * fog) & np.uint32(0xFFFFFF)) | alpha << np.uint32(24)
+    _draw_list(scr[pieces.reshape(-1)], np.repeat(colors, 6))
+
+  def _draw_path(self, path: np.ndarray, end: float):
+    main, light = path_colors(ui_state.status)
+    start = REAR + 1.0
+    if end <= start + 0.5:
+      return
+    path = self._extend_back(path)
+    strips = [self._line(path, PATH_HALF, start, end, main, 0.5)]
+    for side in (-1, 1):  # bright edges with a little glow outside
+      edge = path + np.float32((0.0, side * PATH_HALF))
+      strips += [self._line(edge, 0.16, start, end, main, 0.35), self._line(edge, 0.06, start, end, light, 0.95)]
+    self._strips(strips)
+
+  # --- cars
+  def _draw_lead_glow(self, x_center: float, y: float, alpha: float, scale: float):
+    glow = self._glow.x * alpha
+    if glow < 0.02:
+      return
+    scr, z = self._cam.project(np.array([tv._wp(x_center - 2.0, y, 0.7)]))
+    if z[0] < 2.0:
+      return
+    m = self._cam.focal / z[0] * scale
+    for i in range(7):  # soft: many faint ovals
+      tv._fan2d(_oval(scr[0, 0], scr[0, 1], m * (1.9 - 0.13 * i), m * (1.35 - 0.1 * i), 32), _rgba(AMBER, 0.12 * glow))
+
+  def _draw_car(self, x_center: float, y: float, paint, alpha: float, brake: bool, scale: float = 1.0, body: str = 'sedan'):
+    if body == 'ego':
+      self._draw_comet(y)
+      return
+    tris, normals, shade, paints, lamps, fixed = self._cars[body]
+    pts = tris * scale + tv._wp(x_center, y)
+    visible = np.einsum('ij,ij->i', normals, self._cam.eye - pts[:, 0]) > 0
+    pts = pts[visible]
+    scr, z = self._cam.project(pts.reshape(-1, 3))
+    if z.size == 0 or z.min() < 1.0:
+      return
+    night = self._night.x
+    lamp = np.float32((255, 84, 70) if brake else _mix((168, 30, 38), (214, 44, 52), night))
+    rgb = np.where(paints, np.float32(paint), fixed) * shade * (1.0 - 0.42 * night)
+    up = (normals[:, 1:2] > 0.7) & paints  # what faces up catches the sky
+    rgb = np.where(up, rgb * 0.8 + np.float32(self._c(HAZE)) * 0.2, rgb)
+    rgb = np.where(lamps, lamp, rgb)
+    a = np.uint32(int(255 * min(1.0, alpha / tv.SHELL_ALPHA)) << 24)
+    _draw_list(scr, np.repeat((_packed(rgb[visible]) & np.uint32(0xFFFFFF)) | a, 3))
+
+  def _shadow(self, x_center: float, y: float, alpha: float, scale: float = 1.0, length: float = tv.CAR_LEN):
+    """One soft patch under the car, reaching back toward us: the sun is ahead. The Comet brings its own."""
+    if x_center == tv.EGO_CENTER_X:
+      return
+    ang = np.radians(np.arange(0, 360, 24))
+    ring = np.column_stack((1.12 * scale * np.cos(ang), np.zeros(ang.size), (length / 2 + 0.7) * scale * np.sin(ang) + 0.5))
+    scr, z = self._cam.project(tv._wp(x_center, y) + ring)
+    if z.min() >= 1.0:
+      tv._fan2d(scr, rl.Color(0, 0, 0, int(105 * alpha)))
+
+  def _draw_comet(self, y: float):
+    scr, z = self._cam.project(np.array([tv._wp(REAR + 0.4, y - CAR_WIDTH / 2), tv._wp(REAR + 0.4, y + CAR_WIDTH / 2)]))
+    if z.min() < tv.NEAR:
+      return
+    w = float(scr[1, 0] - scr[0, 0])
+    pts, rgb, a = _comet(round(self._roll.x * 400), round(self._lift.x * 500), round(self._brake.x * 10))
+    _draw_list(pts * np.float32((w, -w)) + scr.mean(axis=0).astype(np.float32), rgb | (a * 255).astype(np.uint32) << 24)

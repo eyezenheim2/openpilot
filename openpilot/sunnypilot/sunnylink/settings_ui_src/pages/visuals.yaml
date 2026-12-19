@@ -115,7 +115,7 @@ sections:
     widget: multiple_button
     title: Onroad View
     description: 'Normal: camera with lane lines and path. GTA: GTA VI-style color grade with your car, the lead car and a
-      blue path. Top View: bird''s-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Visual only;
+      blue path; on the comma 3X it is Sunset Drive, a drawn road at sunset seen from behind your car. Top View: bird''s-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Visual only;
       it does not affect driving in any way.'
     options:
     - value: 0
@@ -124,3 +124,18 @@ sections:
       label: GTA
     - value: 2
       label: Top View
+  - key: ParkedCharacters
+    widget: multiple_button
+    title: Parked Car Characters
+    description: 'Who floats over the cars around you while you are in park, in the top view. Road Crew: a traffic cone, a
+      tire, a traffic light, a gas pump and the odd goose. Pocket Critters: a mushroom, a planet, a cactus, an ice cube and
+      a slice of toast. Visual only; it does not affect driving in any way.'
+    options:
+    - value: 0
+      label: Ghosts
+    - value: 1
+      label: Road Crew
+    - value: 2
+      label: Pocket Critters
+    - value: 3
+      label: Mix of All

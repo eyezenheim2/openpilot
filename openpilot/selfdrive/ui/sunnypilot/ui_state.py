@@ -65,7 +65,8 @@ class UIStateSP:
     self.onroad_brightness_timer: int = 0
     self.onroad_brightness_timer_param: int = 0
     self.rainbow_path: bool = False
-    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta, 2 top view
+    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view
+    self.parked_characters: int = 0  # 0 ghosts, 1 road crew, 2 pocket critters, 3 a mix (critters.py)
     self.road_name_toggle: bool = False
     self.rocket_fuel: bool = False
     self.speed_limit_mode = None
@@ -191,6 +192,7 @@ class UIStateSP:
     self.onroad_brightness_timer_param = self.params.get("OnroadScreenOffTimer", return_default=True)
     self.rainbow_path = self.params.get_bool("RainbowMode")
     self.onroad_style = int(self.params.get("OnroadStyle", return_default=True) or 0)
+    self.parked_characters = int(self.params.get("ParkedCharacters", return_default=True) or 0)
     self.road_name_toggle = self.params.get_bool("RoadNameToggle")
     self.rocket_fuel = self.params.get_bool("RocketFuel")
     self.speed_limit_mode = self.params.get("SpeedLimitMode", return_default=True)

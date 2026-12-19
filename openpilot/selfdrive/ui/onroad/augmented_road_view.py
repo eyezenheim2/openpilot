@@ -60,6 +60,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._set_placeholder_color(BORDER_COLORS[UIStatus.DISENGAGED])
     self._top_view = None  # the comma four's top view (OnroadStyle 2), made on first use
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
+    self._sunset = None  # Sunset Drive (OnroadStyle 1, sunset_drive.py), made on first use
+    self._sunset_failed = False  # set if it ever errors; we fall back to the camera view
     self._press_pos: tuple[float, float] | None = None
     self._side_from, self._side_until = 0.0, 0.0  # the side camera peek (a swipe right), time.monotonic()
     self._side_views = None  # (right camera, left or only camera) views, made on first use
@@ -103,7 +105,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       rect.height - 2 * UI_BORDER_SIZE,
     )
 
-    # the comma four's top view (OnroadStyle 2): a bird's-eye scene from the model instead of the camera
+    # Sunset Drive (OnroadStyle 1) or the comma four's top view (2): a drawn scene from the model instead of the camera
+    sunset = self._prepare_sunset()
     top_view = ui_state.onroad_style == 2 and not self._top_view_failed
     if top_view:
       try:
@@ -136,7 +139,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         cloudlog.exception("top view failed, falling back to camera view")
         self._top_view_failed = True
         top_view = False
-    if not top_view and not camera:
+    if sunset and not camera:
+      sunset = self._draw_sunset()
+    if not top_view and not sunset and not camera:
       # Render the base camera view
       super()._render(self._content_rect)
 
@@ -164,6 +169,30 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # the tap bar last, across the whole screen: over the sidebar too
     if self._tap_bar.is_open(time.monotonic()):
       self._tap_bar.draw(self._content_rect, ui_state.params, self._learned_ratio())
+
+  def _prepare_sunset(self) -> bool:
+    if ui_state.onroad_style != 1 or self._sunset_failed:
+      return False
+    try:
+      if self._sunset is None:
+        from openpilot.selfdrive.ui.onroad.sunset_drive import SunsetDrive
+        self._sunset = SunsetDrive()
+      self._sunset.prepare(self._content_rect)
+      return True
+    except Exception:
+      return self._fail_sunset()
+
+  def _draw_sunset(self) -> bool:
+    try:
+      self._sunset.draw(self._content_rect)
+      return True
+    except Exception:
+      return self._fail_sunset()
+
+  def _fail_sunset(self) -> bool:
+    cloudlog.exception("Sunset Drive failed, falling back to camera view")
+    self._sunset_failed = True
+    return False
 
   def _handle_mouse_press(self, mouse_pos):
     self._press_pos = (mouse_pos.x, mouse_pos.y)

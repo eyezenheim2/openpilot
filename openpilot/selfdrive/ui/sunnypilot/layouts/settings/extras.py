@@ -12,8 +12,9 @@ import raylib_nb as rl
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, multiple_button_item_sp, option_item_sp
-from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.sunnypilot.widgets.list_view import button_item_sp, toggle_item_sp, multiple_button_item_sp, option_item_sp
+from openpilot.system.ui.widgets import Widget, DialogResult
+from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
 SETTINGS_UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../../sunnypilot/sunnylink/settings_ui.json")
@@ -33,13 +34,15 @@ SECTIONS = (
                        "DriveNarrationTime", "DriveNarrationLive")),
   ("Sound", ("AlertVolumeFloor", "UsbAudioOutput", "UsbAudioAlarmBackup")),
   ("Potholes", ("RecordPotholes", "SharePotholes")),
-  ("Screen", ("OnroadStyle",)),
+  ("Screen", ("OnroadStyle", "ParkedCharacters")),
   ("Recording and Voice", ("VoiceEnabled", "BuiltinMic", "AutoRestoreCalibration", "NavigationEnabled")),
   ("At Home", ("HomeFeatures", "HomeOnroad", "SmartCameraMode", "SmartCameraView", "SelfieCam", "WifiWebcam",
                "BlindspotCamSentry", "SentryConnectUpload", "GoLive", "GoLiveLayout")),
 )
 MAX_BUTTONS = 5  # more choices than this don't fit in a row: shown as a - / + control instead
-BUTTON_WIDTH = 230
+BUTTON_WIDTH, BUTTON_WIDTH_WIDE = 230, 310
+LABELS_HERE = {"OnroadStyle": {1: "Sunset Drive"}}  # what a choice is called on this screen, where it isn't the comma four's
+DROPDOWNS = ("ParkedCharacters",)  # shown as the current choice and a button that opens the list
 
 
 def load_items() -> dict[str, dict]:
@@ -98,6 +101,7 @@ class ExtrasLayout(Widget):
     super().__init__()
     self._choices: list[tuple[str, list, object]] = []  # (key, option values, multiple-button item) to refresh
     self._toggles: list[tuple[str, object]] = []
+    self._dropdowns: list[tuple[str, list, list[str], object]] = []  # (key, option values, labels, row)
     try:
       widgets = self._build(load_items())
     except Exception:
@@ -118,16 +122,19 @@ class ExtrasLayout(Widget):
     key, widget = item["key"], item["widget"]
     title, desc = item.get("title", key), item.get("description", "")
     enabled = enabled_fn(item)
-    options = item.get("options") or []
+    here = LABELS_HERE.get(key, {})
+    options = [{**o, "label": here.get(o["value"], o["label"])} for o in item.get("options") or []]
     if widget == "toggle":
       row = toggle_item_sp(title=title, description=desc, param=key, initial_state=ui_state.params.get_bool(key),
                            enabled=enabled)
       self._toggles.append((key, row))
       return row
+    if options and key in DROPDOWNS:
+      return self._dropdown(key, title, desc, options, enabled)
     if options and len(options) <= MAX_BUTTONS:
       values = [o["value"] for o in options]
       row = multiple_button_item_sp(title=title, description=desc, buttons=[str(o["label"]) for o in options],
-                                    selected_index=self._index(key, values), button_width=BUTTON_WIDTH,
+                                    selected_index=self._index(key, values), button_width=BUTTON_WIDTH if key not in LABELS_HERE else BUTTON_WIDTH_WIDE,
                                     callback=lambda i, k=key, v=values: self._put(k, v[i]), inline=False)
       if enabled is not True:
         row.action_item.set_enabled(enabled)
@@ -148,6 +155,25 @@ class ExtrasLayout(Widget):
                             value_change_step=max(1, round(step * 100)), description=desc, enabled=enabled,
                             use_float_scaling=True, label_callback=lambda v: f"{v / 100:.2f}")
     return None
+
+  def _dropdown(self, key: str, title: str, desc: str, options: list[dict], enabled):
+    """The current choice, and a button that opens the list to pick from."""
+    values, labels = [o["value"] for o in options], [str(o["label"]) for o in options]
+
+    def open_list():
+      dialog = MultiOptionDialog(title, labels, labels[self._index(key, values)])
+
+      def picked(result: DialogResult):
+        if result == DialogResult.CONFIRM and dialog.selection in labels:
+          self._put(key, values[labels.index(dialog.selection)])
+          row.action_item.set_value(dialog.selection)
+      dialog._callback = picked
+      gui_app.push_widget(dialog)
+
+    row = button_item_sp(title, "CHANGE", desc, callback=open_list, enabled=enabled)
+    row.action_item.set_value(labels[self._index(key, values)])
+    self._dropdowns.append((key, values, labels, row))
+    return row
 
   @staticmethod
   def _index(key: str, values: list) -> int:
@@ -174,6 +200,8 @@ class ExtrasLayout(Widget):
       row.action_item.set_state(ui_state.params.get_bool(key))
     for key, values, row in self._choices:
       row.action_item.selected_button = self._index(key, values)
+    for key, values, labels, row in self._dropdowns:
+      row.action_item.set_value(labels[self._index(key, values)])
 
   def _render(self, rect):
     self._scroller.render(rect)

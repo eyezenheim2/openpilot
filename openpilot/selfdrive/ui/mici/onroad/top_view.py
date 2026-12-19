@@ -5,7 +5,7 @@ Everything comes from what openpilot actually perceives through the road camera:
   - lane lines from the model (fading with their confidence)
   - the planned path (teal, like the sim) up to the lead car
   - our car (silver/black crossover) and the other cars (lavender rounded shells), styled after a robotaxi view;
-    in park the other cars are cartoon ghosts floating over their spots instead (ghosts.py)
+    in park the other cars are little characters floating over their spots instead (ghosts.py, critters.py)
   - the lead car from the vision model (modelV2.leadsV3), at its measured distance and lateral position
   - on the 11th-gen Accord, the other cars the car's own sensors track (decoded by honda_objectd from the
     driver-assist bus and published on customReservedRawData1, UI only)
@@ -24,7 +24,7 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.selfdrive.ui.mici.onroad import blend_colors, ghosts
+from openpilot.selfdrive.ui.mici.onroad import blend_colors, critters, ghosts
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import LANE_LINE_COLORS
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -172,6 +172,9 @@ def _regular_polygon(center: rl.Vector2, sides: int, radius: float, rotation_deg
 
 
 class TopView:
+  DIST_SCALE, DIST_BLEND = DISPLAY_DIST_SCALE, DISPLAY_BLEND
+  PATH_WHEN_OFF = False  # draw the planned path when not engaged too
+
   def __init__(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK, lane_spread: float = 1.0,
                comma_lines: bool = False):
     # lane lines as in comma's camera view: thicker the surer the model is of them, the two beside us green when engaged
@@ -599,8 +602,8 @@ class TopView:
         return
       _fan2d(scr, _rgba(rgb, alpha))
 
-  def _draw_ghost(self, x_center: float, y: float, h: float, alpha: float, scale: float, phase: float):
-    """A cartoon ghost (ghosts.py) floating h m over the spot, about a car wide."""
+  def _draw_critter(self, x_center: float, y: float, h: float, alpha: float, scale: float, phase: float):
+    """A ghost (ghosts.py) or a critter (critters.py) floating h m over the spot, about a car wide."""
     pts, z = self._cam.project(np.array([_wp(x_center, y, h), _wp(x_center, y + 1.0, h)]))
     if z.min() < NEAR:
       return
@@ -608,16 +611,21 @@ class TopView:
     if w < 4:
       return
     sx, sy, t = float(pts[0, 0]), float(pts[0, 1]), rl.get_time()
-    for poly, rgb, a in ghosts.ghost_shapes(sx, sy, w, t, phase, alpha):
+    cast = critters.cast_for(ui_state.parked_characters, phase)
+    if cast == critters.GHOSTS:
+      shapes, bubble = ghosts.ghost_shapes(sx, sy, w, t, phase, alpha), ghosts.boo_bubble(sx, sy, w, t, phase)
+      bubble = bubble and (*bubble, "BOO!")
+    else:
+      shapes, bubble = critters.critter_shapes(sx, sy, w, t, phase, alpha, cast), critters.name_bubble(sx, sy, w, t, phase, cast)
+    for poly, rgb, a in shapes:
       _fan2d(poly, _rgba(rgb, a))
-    bubble = ghosts.boo_bubble(sx, sy, w, t, phase)
     if bubble is not None:
-      (bx, by, bw, bh), tail, fs = bubble
+      (bx, by, bw, bh), tail, fs, text = bubble
       rl.draw_rectangle_rounded(rl.Rectangle(bx, by, bw, bh), 0.5, 10, _rgba((255, 255, 255), alpha))
       _fan2d(tail, _rgba((255, 255, 255), alpha))
       font = gui_app.font(FontWeight.BOLD)
-      m = measure_text_cached(font, "BOO!", int(fs))
-      rl.draw_text_ex(font, "BOO!", rl.Vector2(bx + (bw - m.x) / 2, by + (bh - m.y) / 2), int(fs), 0,
+      m = measure_text_cached(font, text, int(fs))
+      rl.draw_text_ex(font, text, rl.Vector2(bx + (bw - m.x) / 2, by + (bh - m.y) / 2), int(fs), 0,
                       _rgba((120, 40, 200), alpha))
 
   def _shadow(self, x_center: float, y: float, alpha: float, scale: float = 1.0, length: float = CAR_LEN):
@@ -661,12 +669,7 @@ class TopView:
     m = measure_text_cached(font, "STOP", size)
     rl.draw_text_ex(font, "STOP", rl.Vector2(c.x - m.x / 2, c.y - m.y / 2), size, 0, rl.Color(255, 255, 255, int(255 * a)))
 
-  def _draw_scene(self):
-    status = ui_state.status
-    sm = ui_state.sm
-
-    edges, lanes = [self._spread_line(e) for e in self._edges], [self._spread_line(ln) for ln in self._lanes]
-
+  def _draw_road(self, edges: list[np.ndarray], lanes: list[np.ndarray]):
     # road: shoulder band, then the surface between the model's road edges
     left, right = self._extend_back(edges[0]), self._extend_back(edges[1])
     if left.shape[0] >= 2 and right.shape[0] >= 2:
@@ -692,6 +695,19 @@ class TopView:
       dash = None if i in (1, 2) else (12.0, 3.0)
       self._ribbon(ln, self._line_half(prob), -BEHIND, float(min(ln[-1, 0], 120.0)), self._line_color(i in (1, 2), i in (0, 1)),
                    0.85 * min(1.0, prob * 1.4), dash)
+
+  def _draw_path(self, path: np.ndarray, end: float):
+    self._ribbon(path, 0.75, EGO_CENTER_X + 2.4, end, PATH, PATH_ALPHA)
+
+  def _draw_lead_glow(self, x_center: float, y: float, alpha: float, scale: float):
+    """Around the car ahead, under its body: nothing here (sunset_drive.py warns with it)."""
+
+  def _draw_scene(self):
+    status = ui_state.status
+    sm = ui_state.sm
+
+    edges, lanes = [self._spread_line(e) for e in self._edges], [self._spread_line(ln) for ln in self._lanes]
+    self._draw_road(edges, lanes)
 
     # cars to draw: tracked cars from the car's sensors, plus the camera lead unless one of them is that car
     lead_a = self._lead_alpha.x if self._lead_x.initialized else 0.0
@@ -723,7 +739,7 @@ class TopView:
     def to_display(x: float, y: float) -> tuple[float, float]:
       g = x - ego_front
       if g > 0:  # slope 1 at our bumper, DISPLAY_DIST_SCALE far away: no jump as a car comes alongside
-        g = g * DISPLAY_DIST_SCALE + (1.0 - DISPLAY_DIST_SCALE) * DISPLAY_BLEND * (1.0 - math.exp(-g / DISPLAY_BLEND))
+        g = g * self.DIST_SCALE + (1.0 - self.DIST_SCALE) * self.DIST_BLEND * (1.0 - math.exp(-g / self.DIST_BLEND))
       x_d = ego_front + g
       y_path = float(np.interp(x, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
       if abs(y - y_path) < IN_LANE_Y:
@@ -739,11 +755,11 @@ class TopView:
     cars = [(x, float(self._spread(x, y)), look, a, is_lead, born) for x, y, look, a, is_lead, born in cars]
 
     # planned path: teal, from our front bumper to the (drawn) lead, or as far as the model plans
-    if path.shape[0] >= 2 and status != UIStatus.DISENGAGED:
+    if path.shape[0] >= 2 and (self.PATH_WHEN_OFF or status != UIStatus.DISENGAGED):
       end = float(min(path[-1, 0], 85.0))
       if lead_disp_x is not None:
         end = min(end, lead_disp_x - 0.5)
-      self._ribbon(path, 0.75, EGO_CENTER_X + 2.4, end, PATH, PATH_ALPHA)
+      self._draw_path(path, end)
 
     # cars: shadows on the road first, then the bodies far to near
     cc = sm['carControl']
@@ -751,7 +767,7 @@ class TopView:
     y0 = float(np.interp(0.0, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
     lead_braking = self._lead_brake.x > 0.5
     bodies = []  # (centre x, draw call) for every car including ours, painted far to near
-    # in park, the cars around us are cartoon ghosts floating over their spots (ghosts.py)
+    # in park, the cars around us are ghosts or critters floating over their spots (the ParkedCharacters setting)
     parked = str(sm['carState'].gearShifter) == 'park'
     for x, y, (paint, body), a, is_lead, born in cars:
       near, far, most = FAR_BOOST
@@ -766,9 +782,11 @@ class TopView:
         fh += lift
         self._shadow(gx, gy, a * fa * max(0.15, 1.0 - fh / 3.0), k * 0.8, length * 0.6)
         bodies.append((gx, lambda gx=gx, gy=gy, h=fh, a=a * fa, k=k, phase=phase:
-                       self._draw_ghost(gx, gy, h, a, k, phase)))
+                       self._draw_critter(gx, gy, h, a, k, phase)))
         continue
       self._shadow(cx, y, a, k, length)
+      if is_lead:
+        self._draw_lead_glow(cx, y, a, k)
       bodies.append((cx, lambda cx=cx, y=y, paint=paint, a=a, k=k, body=body, brake=is_lead and lead_braking:
                      self._draw_car(cx, y, paint, a * SHELL_ALPHA, brake, k, body)))
     self._shadow(EGO_CENTER_X, y0, 1.0, 1.0, EGO_LEN)
