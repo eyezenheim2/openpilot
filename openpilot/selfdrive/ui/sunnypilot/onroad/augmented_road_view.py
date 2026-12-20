@@ -6,6 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.ui.onroad.still_panels import gradient
 from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
 from openpilot.system.ui.lib.application import gui_app
 
@@ -25,12 +26,23 @@ class AugmentedRoadViewSP:
 
   def update_fade_out_bottom_overlay(self, _content_rect):
     # Fade out bottom of overlays for looks (only when engaged)
-    fade_alpha = self._fade_alpha_filter.update(ui_state.status != UIStatus.DISENGAGED)
-    if ui_state.torque_bar and fade_alpha > 1e-2:
+    self._fade_alpha_filter.update(ui_state.status != UIStatus.DISENGAGED)
+    self.draw_bottom_fade(_content_rect)
+
+  def bottom_fade_alphas(self) -> tuple:
+    """What the fade at the bottom is drawn with now: (start, end) alpha per band, empty with no fade."""
+    fade_alpha = self._fade_alpha_filter.x
+    if not ui_state.torque_bar or fade_alpha <= 1e-2:
+      return ()
+    return tuple((int(a0 * fade_alpha), int(a1 * fade_alpha)) for _, _, a0, a1 in FADE_BANDS)
+
+  def draw_bottom_fade(self, _content_rect, holes=()):
+    """`holes`: parts covered by the dashboard's panels later, not worth drawing (still_panels.py)."""
+    if alphas := self.bottom_fade_alphas():
       # the device UI renders in software: a full-screen texture blend drops tizi from 20 to 10 fps
       h = _content_rect.height * FADE_HEIGHT
       y = _content_rect.y + _content_rect.height - h
-      for f0, f1, a0, a1 in FADE_BANDS:
+      for (f0, f1, _, _), (a0, a1) in zip(FADE_BANDS, alphas, strict=True):
         y0, y1 = int(y + h * f0), int(y + h * f1)
-        rl.draw_rectangle_gradient_v(int(_content_rect.x), y0, int(_content_rect.width), y1 - y0,
-                                     rl.Color(0, 0, 0, int(a0 * fade_alpha)), rl.Color(0, 0, 0, int(a1 * fade_alpha)))
+        gradient(int(_content_rect.x), y0, int(_content_rect.x) + int(_content_rect.width), y1,
+                 rl.Color(0, 0, 0, a0), rl.Color(0, 0, 0, a1), holes)

@@ -117,7 +117,8 @@ class DriverStateRenderer(Widget):
     person_color = lerp_color(PERSON_WHITE, PERSON_ORANGE, warning)
     person_alpha = 255 * 0.9 * self._fade_filter.x
     rl.draw_texture_ex(self._dm_person, person_pos, 0.0, 1.0, rl.Color(person_color.r, person_color.g, person_color.b, int(person_alpha)))
-    rl.draw_texture_ex(self._dm_person_highlight, person_pos, 0.0, 1.0, rl.Color(255, 255, 255, int(person_alpha * warning)))
+    if (highlight := int(person_alpha * warning)) > 0:  # drawing nothing costs as much as drawing it
+      rl.draw_texture_ex(self._dm_person_highlight, person_pos, 0.0, 1.0, rl.Color(255, 255, 255, highlight))
 
     green_amount = self._color_fade_filter.update(0.0 if self._awareness_unfull or self._warning else 1.0)
     if self.effective_active and self._dimmed < 1:

@@ -132,6 +132,7 @@ class ClusterUI:
     self._uploading = False
     self._rec = ""  # "REC" while the blind-spot camera records, "SD" with it, "" with nothing to show
     self._rec_to_card = False
+    self._pasted = False  # the side panels came from ready pictures this frame (still_panels.py)
     self.panels_shown = False  # the side panels (and so the FOLLOW DISTANCE tiles) on screen last frame
     self._follow_flash = (-1, 0.0)  # (tile, time.monotonic()) of the last tap
     self._follow_values = [FOLLOW_MIN] * 3
@@ -220,11 +221,15 @@ class ClusterUI:
         rl.draw_rectangle_rounded(rl.Rectangle(x, y, fw, h), 1.0, 8, color)
 
   # ---------- render ----------
-  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool, camera: bool = False) -> None:
+  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool, camera: bool = False, still=None) -> None:
     """`camera`: a side / rear camera's picture fills the view (a blinker, the high-beam stalk or a swipe): only the
-    bottom bar and the blind-spot glow are drawn, so the picture isn't hidden under the panels."""
+    bottom bar and the blind-spot glow are drawn, so the picture isn't hidden under the panels. `still`: ready pictures of
+    the side panels (still_panels.py), to paste instead of drawing them."""
     sm = ui_state.sm
     self._check_files()
+    self._pasted = still is not None and not camera
+    if self._pasted:
+      still.paste()
     self._draw_blindspots(r, sm)
     if camera:
       mx, mw = self.middle(r)
@@ -265,7 +270,8 @@ class ClusterUI:
 
   # ---------- left: speed cluster ----------
   def _draw_left(self, p: rl.Rectangle, hud, sm) -> None:
-    glass(p)
+    if not self._pasted:
+      glass(p)
     x0, y0, inner = p.x + PAD, p.y, p.width - 2 * PAD
     k = speed_lock_level()
     locked = k > 0.02
@@ -401,7 +407,8 @@ class ClusterUI:
 
   # ---------- right: driver, lead, steering, device ----------
   def _draw_right(self, p: rl.Rectangle, sm, dm_warning: bool, dm_active: bool) -> None:
-    glass(p)
+    if not self._pasted:
+      glass(p)
     x0, y0, inner = p.x + PAD, p.y, p.width - 2 * PAD
     col2 = x0 + inner / 2 + 10
 

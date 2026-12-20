@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
+from openpilot.selfdrive.ui.onroad.still_panels import StillPanels
 from openpilot.selfdrive.ui.onroad.tap_bar import TapBar, TAP_MAX_MOVE
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -67,6 +68,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._side_views = None  # (right camera, left or only camera) views, made on first use
     self._four_icons = None  # the comma four's driving screen icons (four_icons.py), made on first use
     self._four_icons_failed = False  # set if they ever error: the screen goes on without them
+    self._still = StillPanels()  # ready pictures of its side panels over Sunset Drive
     self._cluster = None  # the car dashboard screen (cluster_ui.py), made on first use
     self._cluster_failed = False  # set if it ever errors: the regular screen comes back
     self._tap_bar = TapBar()  # the camera offset / steer ratio / speaker volume bar, a tap opens it (tap_bar.py)
@@ -139,6 +141,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         cloudlog.exception("top view failed, falling back to camera view")
         self._top_view_failed = True
         top_view = False
+    self._still.skip()
     if sunset and not camera:
       sunset = self._draw_sunset()
     if not top_view and not sunset and not camera:
@@ -148,7 +151,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       # Draw all UI overlays
       self.model_renderer.render(self._content_rect)
     if not camera:
-      AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
+      self._fade_alpha_filter.update(ui_state.status != UIStatus.DISENGAGED)
+      self.draw_bottom_fade(self._content_rect, self._still.holes)
       self._draw_no_side_picture()
     self._hud_renderer.render(self._content_rect)
     # the car dashboard screen (cluster_ui.py); while a side / rear camera shows, its panels step aside for the picture
@@ -184,13 +188,30 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
   def _draw_sunset(self) -> bool:
     try:
-      self._sunset.draw(self._content_rect)
+      self._still_panels()
+      self._sunset.draw(self._content_rect, self._still.holes)
       return True
     except Exception:
       return self._fail_sunset()
 
+  def _still_panels(self) -> None:
+    """The dashboard's side panels over Sunset Drive as ready pictures (still_panels.py), when both are on."""
+    if not ui_state.cluster_ui or self._cluster_failed:
+      return
+    from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI, glass
+    r = self._content_rect
+    self._sunset.aim(r)
+
+    def behind():
+      self._sunset.draw_backdrop(r)
+      self.draw_bottom_fade(r)
+
+    key = (r.x, r.y, r.width, r.height, self._sunset.backdrop_key(), self.bottom_fade_alphas())
+    self._still.begin(key, [ClusterUI.left_rect(r), ClusterUI.right_rect(r)], behind, glass)
+
   def _fail_sunset(self) -> bool:
     cloudlog.exception("Sunset Drive failed, falling back to camera view")
+    self._still.skip()
     self._sunset_failed = True
     return False
 
@@ -304,7 +325,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
         self._cluster = ClusterUI()
       warning, active = self._dm_state()
-      self._cluster.render(self._content_rect, self._hud_renderer, warning, active, camera=camera)
+      self._cluster.render(self._content_rect, self._hud_renderer, warning, active, camera=camera,
+                           still=self._still if self._still.holes else None)
       return True
     except Exception:
       cloudlog.exception("the car dashboard screen failed, back to the regular screen")

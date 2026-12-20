@@ -18,6 +18,7 @@ import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.onroad import top_view as tv
+from openpilot.selfdrive.ui.onroad.still_panels import gradient
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
 
@@ -143,6 +144,9 @@ class SteadyRoad:
     return edges, [line(s.x) for s in self._lanes], line((self._shift.x or 0.0) * t * t * (3 - 2 * t))
 
 
+LINE_STEPS = np.linspace(0.0, 1.0, 30)
+
+
 def closing_glow(d_rel: float, v_rel: float, v_ego: float) -> float:
   """0 to 1: how strongly the car ahead glows amber, from how fast we close in and how small the gap is."""
   closing = np.interp(-v_rel, (0.5, 6.0), (0.0, 1.0))
@@ -172,6 +176,13 @@ def _draw_list(pts: np.ndarray, colors: np.ndarray):
   if len(pts):
     rl.cpu.target_raylib()
     rl.cpu.triangles(np.ascontiguousarray(pts, dtype=np.float32), np.ascontiguousarray(colors, dtype=np.uint32), rl.cpu.TRIANGLE_LIST)
+
+
+@functools.lru_cache(maxsize=256)
+def _strip_pieces(n: int, dashed: bool) -> np.ndarray:
+  """The corners of a strip's pieces (two triangles each) among its n left points and then its n right points."""
+  i = np.arange(0, n - 1, 2 if dashed else 1)
+  return np.column_stack((i, i + 1, n + i, n + i, i + 1, n + i + 1))
 
 
 def pack_shapes(shapes) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -352,6 +363,7 @@ class SunsetDrive(tv.TopView):
     self._roll, self._lift = FirstOrderFilter(0.0, 0.35, dt), FirstOrderFilter(0.0, 0.25, dt)
     self._brake, self._glow = FirstOrderFilter(0.0, 0.08, dt), FirstOrderFilter(0.0, 0.3, dt)
     self._horizon = 0.0
+    self._aimed = None
 
   def _new_look(self) -> tuple:
     return self._rng.choice(PAINTS), super()._new_look()[1]
@@ -379,13 +391,27 @@ class SunsetDrive(tv.TopView):
     lead = sm['radarState'].leadOne if sm.valid['radarState'] else None
     self._glow.update(closing_glow(lead.dRel, lead.vRel, v_ego) if lead is not None and lead.present else 0.0)
 
-  def draw(self, rect: rl.Rectangle):
+  def aim(self, rect: rl.Rectangle):
+    """Places the camera (it stays where it is until the layout changes)."""
+    place = (rect.x, rect.y, rect.width, rect.height, ui_state.cluster_ui)
+    if place == self._aimed:
+      return
     pitch = math.radians(CAM_PITCH)
     way = np.array([0.0, -math.sin(pitch), -math.cos(pitch)])
     eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK, 0.0, CAM_HEIGHT)
     self._cam = tv._Camera(eye, eye + way, CAM_FOVY, rect, CENTER_Y if ui_state.cluster_ui else CENTER_Y_PLAIN)
     self._horizon = self._cam.cy - self._cam.focal * math.tan(pitch)
-    self._draw_backdrop(rect)
+    self._aimed = place
+
+  def backdrop_key(self) -> tuple:
+    """All that the still part of the picture is made of: the same key, the same pixels (left and right of the sun)."""
+    colors = tuple(self._c(p) for p in (SKY_TOP, SKY_MID, HAZE, HILLS_FAR, HILLS_NEAR, GROUND_FAR, GROUND_NEAR))
+    return colors, round(self._horizon, 2), self._cam.cx
+
+  def draw(self, rect: rl.Rectangle, holes=()):
+    """`holes`: parts covered by the dashboard's panels later, where sky and ground needn't be drawn (still_panels.py)."""
+    self.aim(rect)
+    self.draw_backdrop(rect, holes)
     self._draw_scene()
     self._draw_stop_sign_badge(rect)
 
@@ -393,15 +419,14 @@ class SunsetDrive(tv.TopView):
     return self._road.lines()
 
   # --- scenery
-  def _draw_backdrop(self, rect: rl.Rectangle):
+  def draw_backdrop(self, rect: rl.Rectangle, holes=()):
     x0, x1, hor = rect.x, rect.x + rect.width, round(self._horizon)
     top, mid, haze = _rgba(self._c(SKY_TOP)), _rgba(self._c(SKY_MID)), _rgba(self._c(HAZE))
     knee = round(rect.y + (hor - rect.y) * 0.62)
     far, near = _rgba(self._c(GROUND_FAR)), _rgba(self._c(GROUND_NEAR))
-    rl.cpu.target_raylib()
     low = round(hor + (rect.y + rect.height - hor) * 0.45)
     for y0, y1, a, b in ((rect.y, knee, top, mid), (knee, hor, mid, haze)):
-      rl.cpu.rect(x0, y0, x1, y1, a, a, b, b)
+      gradient(x0, y0, x1, y1, a, b, holes)
     night, focal = self._night.x, self._cam.focal
     # the sun ahead of us, sinking, cut by bands of haze; at night a small pale moon higher up
     sx, r = self._cam.cx, rect.height * (0.135 - 0.095 * night)
@@ -421,9 +446,9 @@ class SunsetDrive(tv.TopView):
       up = sum(np.sin(k * ang + p) / (i + 1.4) for i, (k, p) in enumerate(waves))
       ys = hor - rect.height * tall * np.clip(0.55 + 0.4 * up, 0.08, 1.3)
       tv._strip2d(np.column_stack((xs, ys)), np.column_stack((xs, np.full(xs.size, hor + 1.0))), _rgba(self._c(pair)))
-    rl.cpu.target_raylib()  # the ground last, over the part of the sun that has set
+    # the ground last, over the part of the sun that has set
     for y0, y1, a, b in ((hor, low, far, near), (low, rect.y + rect.height, near, near)):
-      rl.cpu.rect(x0, y0, x1, y1, a, a, b, b)
+      gradient(x0, y0, x1, y1, a, b, holes)
 
   def _draw_roadside(self, edges: list[np.ndarray]):
     """Palms and reflector posts beside the road, standing still. All in one draw, far to near."""
@@ -485,30 +510,41 @@ class SunsetDrive(tv.TopView):
       xs = np.clip(np.column_stack((starts, starts + on)).reshape(-1), x0, x1)
     else:
       d0 = x0 - 2.5  # closer together near the camera, where a line bends most on the screen
-      xs = d0 + 2.5 * (max(x1 - d0, 3.0) / 2.5) ** np.linspace(0.0, 1.0, 30)
+      xs = d0 + 2.5 * (max(x1 - d0, 3.0) / 2.5) ** LINE_STEPS
     ys = np.interp(xs, line[:, 0], line[:, 1])
     return xs, ys - half, ys + half, rgb, a, dash
 
   def _strips(self, strips: list[tuple]):
-    """Ground strips (xs, y left, y right, color or one per piece, alpha, dash), in this order, all in one draw."""
-    world, pieces, rgbs, alphas, at = [], [], [], [], 0
+    """Ground strips (xs, y left, y right, color, alpha, dash), in this order, all in one draw."""
+    ahead, across, pieces, rgbs, alphas, at = [], [], [], [], [], 0
     for xs, yl, yr, rgb, a, dash in strips:
       n = len(xs)
       if n < 2 or a <= 0.01:
         continue
-      world.append(np.column_stack((np.concatenate((yl, yr)), np.zeros(2 * n), -np.concatenate((xs, xs)))))
-      i = np.arange(0, n - 1, 1 if dash is None else 2)
-      pieces.append(at + np.column_stack((i, i + 1, n + i, n + i, i + 1, n + i + 1)))
-      rgbs.append(np.broadcast_to(np.asarray(rgb, dtype=np.float32), (n - 1, 3))[i])
-      alphas.append(np.full(len(i), int(255 * min(1.0, a)), dtype=np.uint32))
+      ahead += (xs, xs)
+      across += (yl, yr)
+      p = _strip_pieces(n, dash is not None)
+      pieces.append(p + at)
+      rgbs += [rgb] * len(p)
+      alphas += [int(255 * min(1.0, a))] * len(p)
       at += 2 * n
-    if not world:
+    if not pieces:
       return
-    scr, z = self._cam.project(np.concatenate(world))
-    pieces, rgb, alpha = np.concatenate(pieces), np.concatenate(rgbs), np.concatenate(alphas)
-    ok = z[pieces].min(axis=1) >= tv.NEAR
-    pieces, rgb, alpha = pieces[ok], rgb[ok], alpha[ok]
-    fog = np.clip((z[pieces].mean(axis=1) - tv.FOG_NEAR) / (tv.FOG_FAR - tv.FOG_NEAR), 0.0, 1.0)[:, None]
+    # tv._Camera.project for points on the ground, (y, 0, -x) in the world
+    cam = self._cam
+    eye, f, r, u = cam.eye, cam.f, cam.r, cam.u
+    dx, dy, dz = np.concatenate(across) - eye[0], -eye[1], -np.concatenate(ahead) - eye[2]
+    z = dx * f[0] + dy * f[1] + dz * f[2]
+    k = cam.focal / np.maximum(z, 1e-6)
+    scr = np.empty((len(z), 2), dtype=np.float32)
+    scr[:, 0] = cam.cx + (dx * r[0] + dy * r[1] + dz * r[2]) * k
+    scr[:, 1] = cam.cy - (dx * u[0] + dy * u[1] + dz * u[2]) * k
+    pieces, rgb, alpha = np.concatenate(pieces), np.array(rgbs, dtype=np.float32), np.array(alphas, dtype=np.uint32)
+    depth = z[pieces]
+    ok = depth.min(axis=1) >= tv.NEAR
+    if not ok.all():
+      pieces, rgb, alpha, depth = pieces[ok], rgb[ok], alpha[ok], depth[ok]
+    fog = np.clip((depth.mean(axis=1) - tv.FOG_NEAR) / (tv.FOG_FAR - tv.FOG_NEAR), 0.0, 1.0)[:, None]
     colors = (_packed(rgb * (1 - fog) + np.array(self._c(GROUND_FAR)) * fog) & np.uint32(0xFFFFFF)) | alpha << np.uint32(24)
     _draw_list(scr[pieces.reshape(-1)], np.repeat(colors, 6))
 
