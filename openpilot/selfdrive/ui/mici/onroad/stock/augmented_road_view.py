@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import REAR_PREVIEW_PATH, RIGHT_PREVIEW_PATH, BlindspotIndicator
+from openpilot.selfdrive.ui.mici.onroad.side_peek import SidePeek
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
 from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
@@ -212,6 +213,7 @@ class AugmentedRoadView(CameraView):
     self._blindspot_indicator = BlindspotIndicator()  # side camera view, as on the car view
     self._right_view = BlindspotIndicator(RIGHT_PREVIEW_PATH)  # the right side camera, while signalling right
     self._rear_view = BlindspotIndicator(REAR_PREVIEW_PATH)  # the rear camera, after pushing the high-beam stalk
+    self._side_peek = SidePeek(self._right_view, self._blindspot_indicator)  # a right swipe while engaged
     self._model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self._long_indicator = LongIndicator()
@@ -239,15 +241,16 @@ class AugmentedRoadView(CameraView):
     self._control_press: tuple[float, float] | None = None
     self._offset_controls_until = 0.0
     self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
-    self._bar_page = 0  # which of the bar's screens: camera offset, damping, centering (bar_pages.py)
+    self._bar_page = 0  # which of the bar's screens: camera offset, speaker volume (bar_pages.py)
     self._bookmark_icon.blocked = self._bar_open
 
   def _bar_open(self) -> bool:
     return ui_state.started and rl.get_time() < self._offset_controls_until
 
   def is_swiping_left(self) -> bool:
-    """Check if currently swiping left (for scroller to disable). While the tap bar is open, its screens get the swipes."""
-    return self._bookmark_icon.is_swiping_left() or self._bar_open()
+    """Check if currently swiping left (for scroller to disable). While the tap bar is open, its screens get the swipes;
+    while engaged a right swipe is the side camera's (side_peek.py)."""
+    return self._bookmark_icon.is_swiping_left() or self._bar_open() or self._side_peek.takes_swipe()
 
   def _update_state(self):
     super()._update_state()
@@ -271,6 +274,12 @@ class AugmentedRoadView(CameraView):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     start, self._control_press = self._control_press, None
+    # a right swipe while engaged: the side camera; a tap closes it
+    if start is not None and not self._bar_open():
+      dx, dy = mouse_pos.x - start[0], mouse_pos.y - start[1]
+      if self._side_peek.swipe(dx, dy) or (abs(dx) <= 30 and abs(dy) <= 30 and self._side_peek.close()):
+        self._bookmark_icon.interacting()  # clears it
+        return
     # Don't trigger click callback if bookmark was triggered
     if self._bookmark_icon.interacting():
       return
@@ -295,8 +304,8 @@ class AugmentedRoadView(CameraView):
     if ui_state.started and start is not None and abs(mouse_pos.x - start[0]) <= 30 and abs(mouse_pos.y - start[1]) <= 30:
       now = rl.get_time()
       up = mouse_pos.x >= self.rect.x + self.rect.width / 2
-      if now < self._offset_controls_until and self._bar_page:  # damping or centering: the left half down, the right half up
-        bar_pages.step_trim(ui_state.params, self._bar_page, up)
+      if now < self._offset_controls_until and self._bar_page:  # speaker volume: the left half down, the right half up
+        bar_pages.step_volume(ui_state.params, up)
       elif now < self._offset_controls_until:  # the left half -0.01, the right half +0.01
         step = -0.01 if mouse_pos.x < self.rect.x + self.rect.width / 2 else 0.01
         value = float(ui_state.params.get("CameraOffset", return_default=True))
@@ -417,6 +426,8 @@ class AugmentedRoadView(CameraView):
     # the rear camera, for a few seconds after pushing the high-beam stalk (the recorder writes it only then)
     cs = ui_state.sm['carState']
     self._rear_view.render_view(self._content_rect, view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker), full=True)
+    # a right swipe while engaged: the side camera for a while (side_peek.py)
+    self._side_peek.render(self._content_rect, view in (1, 2) and (cs.leftBlinker or cs.rightBlinker))
     self._pothole_sign.hidden = alert_to_render is not None
     self._pothole_sign.render(self._content_rect)
     self._temp_badge.render(self._content_rect)
@@ -454,14 +465,13 @@ class AugmentedRoadView(CameraView):
 
   def _draw_offset_controls(self) -> None:
     """The camera offset bar, as on the top view: the value, - and + on either side, CAMERA OFFSET under it. Swiped to
-    damping or centering, that screen instead (bar_pages.py)."""
+    the speaker volume, that screen instead (bar_pages.py)."""
     now = rl.get_time()
     if now >= self._offset_controls_until:
       self._offset_controls_until = 0.0
       return
     if self._bar_page:
-      bar_pages.draw_trim(ui_state.params, self.rect, gui_app.font(FontWeight.DISPLAY), self._bar_page,
-                          ui_state.params.get_bool("PlantedSteering"), measure_text_cached)
+      bar_pages.draw_volume(ui_state.params, self.rect, gui_app.font(FontWeight.DISPLAY), measure_text_cached)
       return
     rect = self.rect
     height = min(rect.height * 0.80, max(160.0, rect.height * 0.40))

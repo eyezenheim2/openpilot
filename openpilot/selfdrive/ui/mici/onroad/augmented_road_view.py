@@ -14,7 +14,6 @@ from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad import bar_pages
 from openpilot.selfdrive.ui.mici.onroad.brake_bar import BrakeBar
-from openpilot.selfdrive.ui.mici.onroad.dash import BADGE_RIGHT, TOP_VIEW_CAMERA, Dash
 from openpilot.selfdrive.ui.mici.onroad.learning_bar import LearningRing
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
@@ -28,6 +27,7 @@ from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import REAR_PREVIEW_PATH, RIGHT_PREVIEW_PATH, BlindspotIndicator
+from openpilot.selfdrive.ui.mici.onroad.side_peek import SidePeek
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.top_view import TopView
 from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
@@ -81,7 +81,6 @@ NARRATION_VOLUME_STEP = 10  # %
 NARRATION_VOLUME_RANGE = (10, 100)  # %, same as the sunnylink setting
 
 CAM_Y_OFFSET = 20
-TOP_VIEW_LANE_SPREAD = 1.6  # the top view's lanes drawn this much wider than they are, clear of our car
 
 
 class BookmarkIcon(Widget):
@@ -233,22 +232,19 @@ class AugmentedRoadView(CameraView):
     self._bookmark_icon = BookmarkIcon(bookmark_callback)
     self._brake_bar = BrakeBar()  # along the bottom edge: how hard the car is braking (brake_bar.py)
     self._learning_ring = LearningRing()  # left of the black box: the model's stops collected for a review (learning_bar.py)
-    self._bar_page = 0  # which of the tap bar's screens: camera offset, damping, centering (bar_pages.py)
+    self._bar_page = 0  # which of the tap bar's screens: camera offset, speaker volume (bar_pages.py)
     self._bookmark_icon.blocked = self._bar_open
 
     self._navigation = NavigationPanel()
     self._model_renderer = ModelRenderer()
-    self._top_view = TopView(lane_spread=TOP_VIEW_LANE_SPREAD)
+    self._top_view = TopView()
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
-    self._sunset = None  # Sunset Drive (OnroadStyle 3), made on first use
-    self._dash = Dash()  # the car dashboard screen (the ClusterUI setting, dash.py), over the top view and Sunset Drive
-    self._dash_on = False
-    self._dash_failed = False  # set if it ever errors; the usual screen comes back
     self._hud_renderer = HudRenderer()
     self._long_indicator = LongIndicator()
     self._blindspot_indicator = BlindspotIndicator()
     self._right_view = BlindspotIndicator(RIGHT_PREVIEW_PATH)  # the right side camera, while signalling right
     self._rear_view = BlindspotIndicator(REAR_PREVIEW_PATH)  # the rear camera, after pushing the high-beam stalk
+    self._side_peek = SidePeek(self._right_view, self._blindspot_indicator)  # a right swipe while engaged
     self._alert_renderer = AlertRenderer()
     self._speed_lock_border = SpeedLockBorder()  # the purple edge while a speed lock is on, as in the normal view
     self._drive_narrator = DriveNarrator()
@@ -276,14 +272,15 @@ class AugmentedRoadView(CameraView):
     self._drive_narrator.update_voice_only()
 
   def _bar_open(self) -> bool:
-    """The camera offset tap bar (or its damping / centering screen) is showing, no other bar over it."""
+    """The camera offset tap bar (or its speaker volume screen) is showing, no other bar over it."""
     now = rl.get_time()
     return (ui_state.started and now < self._offset_controls_until and now >= self._steer_ratio_controls_until and
             now >= self._planted_controls_until and now >= self._volume_controls_until)
 
   def is_swiping_left(self) -> bool:
-    """Check if currently swiping left (for scroller to disable). While the tap bar is open, its screens get the swipes."""
-    return self._bookmark_icon.is_swiping_left() or self._bar_open()
+    """Check if currently swiping left (for scroller to disable). While the tap bar is open, its screens get the swipes;
+    while engaged a right swipe is the side camera's (side_peek.py)."""
+    return self._bookmark_icon.is_swiping_left() or self._bar_open() or self._side_peek.takes_swipe()
 
   def _update_state(self):
     super()._update_state()
@@ -306,6 +303,17 @@ class AugmentedRoadView(CameraView):
     self._control_press = (rl.get_time(), mouse_pos.x, mouse_pos.y)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
+    # a right swipe while engaged: the side camera; a tap closes it. Before the bookmark: a right swipe that starts with
+    # a twitch to the left isn't one
+    press = self._control_press
+    if press is not None and not self._bar_open():
+      dx, dy = mouse_pos.x - press[1], mouse_pos.y - press[2]
+      if self._side_peek.swipe(dx, dy) or (abs(dx) <= 30 and abs(dy) <= 30 and self._side_peek.close()):
+        self._bookmark_icon.interacting()  # clears it
+        self._control_press = None
+        self._steer_ratio_controls_until = self._planted_controls_until = self._volume_controls_until = 0.0
+        return
+
     # The bookmark swipe has priority over HUD gestures. A left swipe also opens the narration volume bar;
     # the bookmark still saves as before (only past its threshold), and its icon draws over the bar.
     if self._bookmark_icon.interacting():
@@ -396,8 +404,8 @@ class AugmentedRoadView(CameraView):
       self._steer_ratio_controls_until = now + 5.0
       return
 
-    if now < self._offset_controls_until and self._bar_page:  # damping or centering: the left half down, the right half up
-      bar_pages.step_trim(ui_state.params, self._bar_page, mouse_pos.x >= self.rect.x + self.rect.width / 2)
+    if now < self._offset_controls_until and self._bar_page:  # speaker volume: the left half down, the right half up
+      self._drive_narrator.preview(bar_pages.step_volume(ui_state.params, mouse_pos.x >= self.rect.x + self.rect.width / 2))
       self._offset_controls_until = now + 5.0
       return
 
@@ -419,13 +427,9 @@ class AugmentedRoadView(CameraView):
 
     # A tap on the top right corner (the temperature and the battery's spot) shows the car battery icon;
     # the next tap there hides it again
-    zone = None if self._dash_on else self._battery_badge.tap_rect
+    zone = self._battery_badge.tap_rect
     if zone is not None and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), zone):
       self._battery_badge.toggle()
-      return
-
-    # the dashboard screen: a tap on the right panel turns its page
-    if self._dash_on and self._dash.tap(self._content_rect, mouse_pos.x):
       return
 
     # Any other tap opens the camera-offset control bar.
@@ -461,20 +465,12 @@ class AugmentedRoadView(CameraView):
       self.rect.width - (PANEL_WIDTH if show_navigation else SIDE_PANEL_WIDTH),
       self.rect.height,
     )
-    # the car dashboard screen takes the whole width (not beside navigation, which needs it)
-    self._dash_on = (ui_state.cluster_ui and ui_state.onroad_style in (2, 3) and not self._top_view_failed and
-                     not self._dash_failed and not show_navigation)
-    if self._dash_on:
-      self._content_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width, self.rect.height)
-    scene_rect = self._dash.scene_rect(self._content_rect) if self._dash_on else self._content_rect
 
     # Top view renders its 3D scene offscreen first: render textures don't mix with an active scissor
-    top_view = ui_state.onroad_style in (2, 3) and not self._top_view_failed
+    top_view = ui_state.onroad_style == 2 and not self._top_view_failed
     if top_view:
       try:
-        scene = self._scene()
-        scene.badge_right = BADGE_RIGHT if self._dash_on else TopView.BADGE_RIGHT
-        scene.prepare(scene_rect)
+        self._top_view.prepare(self._content_rect)
       except Exception:
         cloudlog.exception("top view failed, falling back to camera view")
         self._top_view_failed = True
@@ -492,7 +488,7 @@ class AugmentedRoadView(CameraView):
     if top_view:
       # bird's-eye scene built from the model (road, lanes, path, camera-detected lead)
       try:
-        scene.draw(scene_rect)
+        self._top_view.draw(self._content_rect)
       except Exception:
         cloudlog.exception("top view failed, falling back to camera view")
         self._top_view_failed = True
@@ -507,21 +503,6 @@ class AugmentedRoadView(CameraView):
 
       # Draw all UI overlays
       self._model_renderer.render(self._content_rect)
-
-    if self._dash_on and top_view:
-      try:
-        self._render_dash(alert_to_render)
-        self._alert_renderer.render(self._content_rect)
-        self._open_voice_panel()
-        self._draw_camera_and_steer_controls()
-        self._draw_screenshot_status()
-        rl.end_scissor_mode()
-        self._bookmark_icon.render(self.rect)
-        return
-      except Exception:
-        cloudlog.exception("dashboard screen failed, back to the usual one")
-        self._dash_failed = True
-        self._dash_on = False
 
     # Fade out bottom of overlays for looks
     rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
@@ -560,6 +541,8 @@ class AugmentedRoadView(CameraView):
     # the rear camera, for a few seconds after pushing the high-beam stalk (the recorder writes it only then)
     cs = ui_state.sm['carState']
     self._rear_view.render_view(self._content_rect, view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker), full=True)
+    # a right swipe while engaged: the side camera for a while (side_peek.py)
+    self._side_peek.render(self._content_rect, view in (1, 2) and (cs.leftBlinker or cs.rightBlinker))
     self._drive_narrator.render(self._content_rect)
     # a known pothole coming up: yellow road-sign diamond (out of the way of openpilot's own alerts)
     self._pothole_sign.hidden = alert_to_render is not None
@@ -600,48 +583,6 @@ class AugmentedRoadView(CameraView):
     if ui_state.started:
       self._brake_bar.render(self.rect, ui_state.sm)
     self._bookmark_icon.render(self.rect)
-
-  def _scene(self) -> TopView:
-    if ui_state.onroad_style != 3:
-      self._top_view.set_camera(*(TOP_VIEW_CAMERA if self._dash_on else ()))  # the usual screen's gear letters need the room
-      return self._top_view
-    if self._sunset is None:
-      from openpilot.selfdrive.ui.onroad.sunset_drive import CENTER_Y, SunsetDrive
-      self._sunset = SunsetDrive(center_y=CENTER_Y)
-    return self._sunset
-
-  def _render_dash(self, alert) -> None:
-    """The dashboard screen over the scene, with what the usual screen shows of the rest of the fork."""
-    rect, middle = self._content_rect, self._dash.middle(self._content_rect)
-    hud = self._hud_renderer
-    hud.voice_muted = self._drive_narrator.voice_muted
-    hud.speaker_tap_rect = self._dash.speed_rect(rect)
-    hud._update_state()
-    if (blind_spots := getattr(hud, 'blind_spot_indicators', None)) is not None:
-      blind_spots.render(middle)
-    # the side cameras, right of the speed panel, as on the usual screen: left or right on the blinker, the rear one
-    # after the high-beam stalk
-    cs, camera = ui_state.sm['carState'], self._dash.camera_rect(rect)
-    view = self._blindspot_indicator.view_mode(ui_state.params)
-    side = None
-    if view == 1 and cs.leftBlinker and self._blindspot_indicator.render_view(camera, True, full=True):
-      side = 'LEFT'
-    elif view == 2:
-      self._blindspot_indicator.render_view(middle, True)
-    if view in (1, 2) and cs.rightBlinker and self._right_view.render_view(camera, True, full=True):
-      side = 'RIGHT'
-    if view in (1, 2) and not (cs.leftBlinker or cs.rightBlinker) and self._rear_view.render_view(camera, True, full=True):
-      side = 'REAR'
-    self._dash.render(rect, hud, side, alert is not None)
-    self._brake_bar.render(rect, ui_state.sm)
-    self._dash.render_brake_percent(rect, self._brake_bar.shown)
-    # the recorder's icon stays off this screen (it's left of the view, clipped); its warnings show
-    self._blindspot_indicator.render(rl.Vector2(rect.x - 400, rect.y), middle)
-    self._blindspot_indicator.render_save(middle)
-    self._drive_narrator.render(middle)
-    self._pothole_sign.hidden = alert is not None
-    self._pothole_sign.render(middle)
-    self._voice.render(rect)
 
   def _request_screenshot(self) -> None:
     self._control_press = None
@@ -966,9 +907,8 @@ class AugmentedRoadView(CameraView):
       return
 
     ratio_mode = self._steer_ratio_controls_until > now
-    if not ratio_mode and self._bar_page:  # swiped to damping or centering (bar_pages.py)
-      bar_pages.draw_trim(ui_state.params, rect, font, self._bar_page, ui_state.params.get_bool(PLANTED_STEERING_PARAM),
-                          measure_text_cached)
+    if not ratio_mode and self._bar_page:  # swiped to the speaker volume (bar_pages.py)
+      bar_pages.draw_volume(ui_state.params, rect, font, measure_text_cached)
       return
     if ratio_mode:
       value = f"{self._hud_renderer.steer_ratio_value():.1f}"

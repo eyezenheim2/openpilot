@@ -1,6 +1,6 @@
 """The comma four's tap bar on the comma 3X: a tap on the driving screen opens it (the sidebar still opens or closes
 too, and the bar is drawn over it) for BAR_S seconds. Its three screens (PAGES): CAMERA OFFSET, then STEER RATIO, then
-SPEAKER VOLUME (the four's DAMPING and CENTERING screens aren't on the 3X: Dec 17, the driver). While it's open a tap on
+SPEAKER VOLUME (the four has the first and the last). While it's open a tap on
 the left half steps the value down and the right half up, a left swipe goes to the next screen and a right swipe back
 (from CAMERA OFFSET it closes the bar); each touch keeps it open BAR_S more. It is drawn with the four's sizes, SCALE
 times bigger, like four_icons.py (the four's layout: mici/onroad/bar_pages.py)."""
@@ -165,6 +165,6 @@ class TapBar:
       m = measure_text_cached(font, label, 22, 0)
       rl.draw_text_ex(font, label, rl.Vector2(four.x + (four.width - m.x) / 2, top + height * 0.72), 22, 0,
                       rl.WHITE if active else bar_pages.GREY)
-      bar_pages.draw_dots(four, self.page)
+      bar_pages.draw_dots(four, self.page, len(PAGES))
     finally:
       rl.rl_pop_matrix()

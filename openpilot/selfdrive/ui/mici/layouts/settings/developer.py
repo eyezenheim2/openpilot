@@ -11,7 +11,7 @@ from openpilot.selfdrive.ui.layouts.settings.common import (LANE_CENTER_OFFSET_L
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
 
-ONROAD_STYLE_LABELS = ("normal", "gta", "top view", "sunset drive")  # OnroadStyle param: 0 to 3
+ONROAD_STYLE_LABELS = ("normal", "gta", "top view")  # OnroadStyle param: 0, 1, 2
 PARKED_CHARACTERS_LABELS = ("ghosts", "road crew", "pocket critters", "mix of all")  # ParkedCharacters param: 0 to 3
 CAM_FOLLOW_LABELS = ("off", "blinker", "steering", "both")  # BlindspotCamFollow param: 0, 1, 2, 3
 
@@ -184,15 +184,10 @@ class DeveloperLayoutMici(NavScroller):
     self._onroad_style_toggle = BigMultiParamToggle("onroad view", "OnroadStyle", list(ONROAD_STYLE_LABELS),
                                                     description="normal: stock sunnypilot onroad screen, none of our changes (narrator voice still on).\n" +
                                                                 "gta: GTA VI-style color grade with your car, the lead and a blue path.\n" +
-                                                                "top view: bird's-eye 3D scene built from what the camera sees.\n" +
-                                                                "sunset drive: a drawn sunset road, night when it's dark out.")
-    self._dash_toggle = BigParamControl("dashboard screen", "ClusterUI",
-                                        description="Two big panels like the comma 3X's over the top view and sunset drive: " +
-                                                    "speed, max, gear and limit on the left, the car ahead and the follow " +
-                                                    "distance on the right. Tap the right panel for more.")
+                                                                "top view: bird's-eye 3D scene built from what the camera sees.")
     self._parked_characters_toggle = BigMultiParamToggle("parked car characters", "ParkedCharacters", list(PARKED_CHARACTERS_LABELS),
                                                          description="Who floats over the cars around you while you're in " +
-                                                                     "park, in the top view and sunset drive.")
+                                                                     "park, in the top view.")
     self._speed_lock_toggle = BigParamControl("speed lock", "GasHoldSetSpeed",
                                               description="At 25 mph or more, hold the gas (3 s) and let go: the set speed " +
                                                           "goes up to that speed (never down, never over 80), and openpilot " +
@@ -325,7 +320,6 @@ class DeveloperLayoutMici(NavScroller):
       self._debug_mode_toggle,
       self._navigation_toggle,
       self._onroad_style_toggle,
-      self._dash_toggle,
       self._parked_characters_toggle,
       self._battery_badge_toggle,
       self._planted_steering_toggle,
@@ -373,7 +367,6 @@ class DeveloperLayoutMici(NavScroller):
       ("LaneCentering", self._lane_centering_toggle),
       ("PlantedSteering", self._planted_steering_toggle),
       ("ShowBatteryBadge", self._battery_badge_toggle),
-      ("ClusterUI", self._dash_toggle),
       ("DriveNarration", self._drive_narration_toggle),
       ("DriveNarrationVoice", self._narration_voice_toggle),
       ("DriveNarrationGreetName", self._greet_name_toggle),

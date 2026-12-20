@@ -1,4 +1,4 @@
-"""The tap bar's three screens: camera offset, damping, centering; a left swipe to the next, a right swipe back."""
+"""The tap bar's two screens: camera offset, speaker volume; a left swipe to the next, a right swipe back."""
 import importlib.util
 import sys
 import types
@@ -33,10 +33,9 @@ class _Params(dict):
 
 def test_left_swipes_go_forward_right_swipes_back():
   bp = _pages()
-  assert bp.swipe(0, -120, 10) == 1  # camera offset -> damping
-  assert bp.swipe(1, -120, 10) == 2  # damping -> centering
-  assert bp.swipe(2, -120, 10) == 2  # centering is the last
-  assert bp.swipe(2, 120, 10) == 1
+  assert bp.PAGES == ("CAMERA OFFSET", "SPEAKER VOLUME")
+  assert bp.swipe(0, -120, 10) == 1  # camera offset -> speaker volume
+  assert bp.swipe(1, -120, 10) == 1  # the last
   assert bp.swipe(1, 120, 10) == 0
   assert bp.swipe(0, 120, 10) == -1  # back past camera offset: close the bar
 
@@ -48,19 +47,16 @@ def test_taps_and_up_down_swipes_are_not_page_swipes():
   assert bp.swipe(1, 100, -120) is None
 
 
-def test_trims_step_within_their_range():
+def test_volume_steps_within_its_range():
   bp = _pages()
   p = _Params()
-  assert bp.trim_index(p, 1) == bp.TRIM_DEFAULT  # unset: 100%
-  bp.step_trim(p, 1, up=True)
-  assert p['PlantedDamping'] == 3
+  assert bp.volume_now(p) == bp.VOLUME_DEFAULT  # unset
+  assert bp.step_volume(p, up=True) == 90 and p['DriveNarrationVolume'] == 90
   for _ in range(5):
-    bp.step_trim(p, 1, up=True)
-  assert p['PlantedDamping'] == len(bp.TRIMS) - 1
-  bp.step_trim(p, 2, up=False)
-  assert p['PlantedCentering'] == 1 and 'PlantedCentering' in p
-  for _ in range(5):
-    bp.step_trim(p, 2, up=False)
-  assert p['PlantedCentering'] == 0
-  p['PlantedDamping'] = 'junk'
-  assert bp.trim_index(p, 1) == bp.TRIM_DEFAULT
+    bp.step_volume(p, up=True)
+  assert p['DriveNarrationVolume'] == 100
+  for _ in range(15):
+    bp.step_volume(p, up=False)
+  assert p['DriveNarrationVolume'] == 10  # never silent: a tap on the speed mutes her
+  p['DriveNarrationVolume'] = 'junk'
+  assert bp.volume_now(p) == bp.VOLUME_DEFAULT

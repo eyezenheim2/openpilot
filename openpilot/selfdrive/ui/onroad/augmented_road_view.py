@@ -171,7 +171,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._tap_bar.draw(self._content_rect, ui_state.params, self._learned_ratio())
 
   def _prepare_sunset(self) -> bool:
-    if ui_state.onroad_style not in (1, 3) or self._sunset_failed:  # 3: the comma four's number for it
+    if ui_state.onroad_style != 1 or self._sunset_failed:
       return False
     try:
       if self._sunset is None:
