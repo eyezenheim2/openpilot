@@ -17,7 +17,8 @@ The planner's side (PlannerHold, lift): in Experimental Mode the driving model i
 it often holds back below the traffic. While a hold is on, the model's mild holding back is lifted to the cruise
 accel toward the held speed, but never while a car ahead is seen (LEAD_KEEP_S; radar or camera, any distance: the
 model slows for it as it likes, the hold stays on and picks back up once it's gone), unless that car is well ahead
-(not close) and pulling away (PULL_AWAY_*). Everything else still slows the car: a lead car (radar, the MPC),
+(not close) and pulling away (PULL_AWAY_*), or leaves room: speeding up away from us, or well ahead and not
+slowing (ROOM_*). Everything else still slows the car: a lead car (radar, the MPC),
 the model braking firmly (MODEL_FIRM_A) or planning a real slowdown in the next PLAN_S seconds (PLAN_SLACK below the
 speed now: a curve, a turn, an exit), curve speed and stop-line assist. It blends in over a band (no step).
 - The held speed is never passed: a faster car ahead is let go.
@@ -122,11 +123,33 @@ LEAD_KEEP_S = 2.0  # s: a car ahead seen (radar or camera, any distance) this re
 PULL_AWAY_S = 3.0  # s
 PULL_AWAY_M = 2.0  # m
 PULL_AWAY_AVG_S = 0.5  # s
+# Room behind the car ahead. Dec 22 2026 drive, Chronos: with the lead 2+ mph faster and the car 3+ mph under the lock
+# (154 s), the model asked for ~0 for 110 s and FOLLOW_A_MAX / HOLD_A_MAX held it to ~0.3 for the other 44 s, while the
+# car-following plan (the MPC, always one of the planner's min()) had room for ~0.8. The driver: "a faster pickup once
+# the lead car starts to accelerate". So the model's holding back is lifted behind a car that leaves room:
+# - opening: it's ROOM_FASTER faster than us, not slowing, not nearer than ROOM_GAP_S, for ROOM_ON_S; or
+# - far (not close) and going at least about our speed, not slowing.
+# Both only while its speed is believable: the camera's speed for it is checked against how the measured gap really
+# changes (our speed + the gap's rate). 9:29:26 above: judged at 65-70 mph, but the gap shrank like a 50 mph car's.
+ROOM_FASTER, ROOM_STILL = 0.9, 0.2  # m/s (2 mph, 0.5 mph): faster than us by this to start, by this to stay
+ROOM_FAR_SLOWER = 0.7  # m/s: a far car may be this much slower than us (we close in gently, the MPC takes over)
+ROOM_GAP_S, ROOM_GAP_M = 0.8, 4.0  # not nearer than this (time gap at our speed + m)
+ROOM_LEAD_A, ROOM_LEAD_A_OFF = -0.2, -0.4  # m/s2: the car ahead slowing more than this: not started, ended at once
+ROOM_TRUST = 4.5  # m/s: the camera's speed for it may be this much over what the gap says. The camera's distance wobbles
+# (Dec 22: under 4-6 m/s off nine times in ten); the misjudged car of 9:29:26 was 7-9 off
+ROOM_SHRINK = 3.0  # m/s: the gap shrinking this fast: never room, whatever the camera says
+ROOM_LOOK_S = 1.5  # s of the gap looked at
+ROOM_ON_S = 0.5  # s it has to hold
+ROOM_UP_S, ROOM_DOWN_S = 1.0, 0.5  # s to blend the lift in, and out when it only stops being faster
+OPEN_A_MAX = 0.7  # m/s2: the most speeding up behind a car that's opening the gap ...
+OPEN_JERK = 0.5  # m/s3: ... rising this fast
+
 FOLLOW_A_MAX = 0.3  # m/s2: the most speeding up in hold while a car is close ahead (no chasing) ...
-HOLD_A_MAX = 0.4  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
+HOLD_A_MAX = 0.6  # m/s2: ... and with no car close ahead. It caps everything (the model too). Dec 13 drive, 6:38:04:
                   # a car ahead moved over, the old 0.8 cap asked for 0.8 at once and the Accord overshot to 1.58
                   # m/s2 (about double what was asked); the driver took over. Then 0.3 (0.25 following): 50 to 65 mph
                   # took ~22 s. Dec 14, the driver: "a tad bit faster" when a car moves away: 0.4 (0.3), ~17 s
+                  # Dec 22: still too slow: 0.6, ~11 s, built up gradually (HOLD_JERK), not the step that overshot
 LAUNCH_FREE_MPH = 20.0  # under this (pulling away from a stop, town speeds) the hold doesn't hold back the speeding up:
                         # Dec 15 2026 drive, 7:06, 7:14 and 7:16: a lock kept on through a stop behind a car held the
                         # pickup to FOLLOW_A_MAX (4 mph in 3.5 s while the car ahead was at 8 mph, the gap 4 -> 10 m);
@@ -135,7 +158,7 @@ LAUNCH_FREE_MPH = 20.0  # under this (pulling away from a stop, town speeds) the
                         # the cap is the driver's own pickup (pickup_a(): 1.8 m/s2, rising at PICKUP_JERK), car close or not
 LAUNCH_EASE_JERK = 0.5  # m/s3: past LAUNCH_FREE_MPH the speeding up eases down to the hold's cap at most this fast
                         # (1.5 to 0.3 in ~2.4 s), not in one step
-HOLD_JERK = 0.2  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.4 in 2 s), not
+HOLD_JERK = 0.35  # m/s3: and the speeding up in hold rises to that cap at most this fast (0 to 0.6 in 1.7 s), not
                  # in one step (6:38:04 and 6:51:52 went from -0.15 to 0.8 at once; the car overshot to 1.3-1.6).
                  # The smoothest pickup of the drive (6:51:35, behind a car) built up like this: 0 to 0.36 in ~2.4 s,
                  # and the car followed it without overshooting
@@ -394,6 +417,11 @@ class PlannerHold:
     self.prev_d: float | None = None  # last cycle's car-ahead distance (cut-ins)
     self.gaps: list[float] = []  # the car ahead's distance, every cycle for the last PULL_AWAY_S (pulling_away)
     self.pulling_away = False  # the car ahead is well ahead and the gap is growing: it doesn't stop the lift
+    self.track: list[tuple[float, float]] = []  # (distance, our speed) of the same car ahead over the last ROOM_LOOK_S
+    self.opening = False  # the car ahead is speeding up away from us (ROOM_*)
+    self.open_s = 0.0  # s that has looked so
+    self.room = 0.0  # 0 to 1: how much of the lift goes through behind a car
+    self.open_ease = False  # was opening: easing down to the hold's cap (a_max())
     self.cutin_age = 1e9  # s since a car last cut in close ahead (a_max())
     self.v_ego = 0.0
     self.slow_s = 0.0  # s the model has been slowing SUSTAIN_A or more without a break (at SUSTAIN_MPH or more)
@@ -406,6 +434,7 @@ class PlannerHold:
 
   def reset(self) -> None:
     self.close = self.below = False
+    self._no_room()
     self._finish(self.reader.why or 'disengaged')
 
   def _read_settings(self) -> None:
@@ -470,7 +499,9 @@ class PlannerHold:
     return True
 
   def update(self, v_ego: float, gas: bool, lead_present: bool, d_rel: float, plan_min_v: float | None = None,
-             plan_stops: bool = False, speed_limit: float | None = None) -> float | None:
+             plan_stops: bool = False, speed_limit: float | None = None, v_lead: float | None = None,
+             a_lead: float = 0.0) -> float | None:
+    """v_lead, a_lead: the car ahead's speed and accel (m/s, m/s2); without a speed there's never room (ROOM_*)."""
     gap_s = KEEP_GAP_S if self.close else FOLLOW_GAP_S
     self.close = bool(lead_present) and d_rel <= gap_s * max(v_ego, 0.0) + FOLLOW_GAP_M
     self.lead_age = 0.0 if lead_present else self.lead_age + self.dt
@@ -480,6 +511,7 @@ class PlannerHold:
        (self.prev_d is None or self.prev_d - d_rel > CUTIN_JUMP_M):
       self.cutin_age = 0.0  # a car appeared close ahead (a cut-in): no speeding up for CUTIN_S
     self._track_gap(lead_present, d_rel, v_ego)
+    self._track_room(lead_present, d_rel, v_ego, v_lead, a_lead)
     self.prev_d = d_rel if lead_present else None
     h = self.reader.hold()
     self.over_limit = h is not None and speed_limit is not None and speed_limit > 0 and h[0] > speed_limit + LIMIT_MARGIN
@@ -537,6 +569,39 @@ class PlannerHold:
     self.pulling_away = far and len(self.gaps) >= n and \
       sum(self.gaps[-k:]) / k - sum(self.gaps[:k]) / k >= PULL_AWAY_M
 
+  def _no_room(self) -> None:
+    self.opening, self.open_s, self.room, self.track = False, 0.0, 0.0, []
+
+  def _track_room(self, lead_present: bool, d_rel: float, v_ego: float, v_lead: float | None, a_lead: float) -> None:
+    """room, opening: the car ahead leaves room to speed up (ROOM_*). Gone at once when it slows, cuts in, changes or its
+    speed isn't believable; blended out when it only stops being faster."""
+    if not lead_present or v_lead is None or a_lead < ROOM_LEAD_A_OFF or \
+       (self.prev_d is not None and abs(self.prev_d - d_rel) > CUTIN_JUMP_M):
+      self._no_room()
+      return
+    self.track.append((d_rel, v_ego))
+    n = int(round(ROOM_LOOK_S / self.dt)) + 1
+    del self.track[:-n]
+    if len(self.track) < n:
+      return  # not seen long enough
+    if self.cut_in:
+      self.opening, self.open_s, self.room = False, 0.0, 0.0
+      return
+    k = max(1, n // 4)
+    gap_rate = (sum(d for d, _ in self.track[-k:]) - sum(d for d, _ in self.track[:k])) / k / ((n - k) * self.dt)
+    if gap_rate < -ROOM_SHRINK:
+      self.opening, self.open_s, self.room = False, 0.0, 0.0
+      return
+    trust = v_lead - (sum(v for _, v in self.track) / n + gap_rate) <= ROOM_TRUST  # else the gap says it's slower
+    faster = v_lead - v_ego
+    enough = d_rel >= ROOM_GAP_S * v_ego + ROOM_GAP_M
+    ok = enough and trust and (faster >= ROOM_STILL if self.opening else faster >= ROOM_FASTER and a_lead >= ROOM_LEAD_A)
+    self.open_s = self.open_s + self.dt if ok else 0.0
+    self.opening = ok and (self.opening or self.open_s >= ROOM_ON_S)
+    far = trust and not self.close and faster >= -ROOM_FAR_SLOWER and a_lead >= ROOM_LEAD_A
+    step = self.dt / ROOM_UP_S if self.opening or far else -self.dt / ROOM_DOWN_S
+    self.room = _clip01(self.room + step)
+
   @property
   def lead_seen(self) -> bool:
     """A car ahead (radar or camera) now or in the last LEAD_KEEP_S: the model's braking is its own (lift())."""
@@ -549,6 +614,9 @@ class PlannerHold:
     past it, the speeding up eases down to the cap at LAUNCH_EASE_JERK."""
     cap = FOLLOW_A_MAX if self.close else HOLD_A_MAX
     jerk = HOLD_JERK
+    if self.opening:  # the car ahead is speeding up away from us
+      cap, jerk = max(cap, OPEN_A_MAX), OPEN_JERK
+      self.open_ease = True
     launch = self.v_ego * MS_TO_MPH < LAUNCH_FREE_MPH
     if (self.pickup and not self.close) or launch:  # back on after a light, or pulling away: the driver's pickup
       cap, jerk = max(cap, pickup_a(self.v_ego, self.v_hold)), PICKUP_JERK
@@ -562,6 +630,10 @@ class PlannerHold:
       if a_prev > out:
         return max(out, a_prev - LAUNCH_EASE_JERK * self.dt)
       self.launch_ease = False  # down to the cap: the hold's usual limits from here
+    if self.open_ease and not self.opening and not launch:  # it stopped opening the gap: no step down to the cap either
+      if a_prev > out and not self.cut_in:
+        return max(out, a_prev - LAUNCH_EASE_JERK * self.dt)
+      self.open_ease = False
     return out
 
   @property
@@ -585,10 +657,13 @@ class PlannerHold:
       lead = self.prev_d is not None and self.prev_d <= PICKUP_LEAD_S * self.v_ego + PICKUP_LEAD_M
     own = lead or sustained or self.over_limit  # the model's slowing is its own: not lifted
     v_ref = min(v_hold, self.v_ego)  # a real slowdown is one under the speed now (PLAN_SLACK)
-    out = a_model if own else lift(a_model, a_cruise, plan_min_v, v_ref, plan_stops, self.v_ego)
+    w = 0.0 if sustained or self.over_limit else self.room if lead else 1.0  # behind a car: as far as it leaves room
+    out = a_model + w * (lift(a_model, a_cruise, plan_min_v, v_ref, plan_stops, self.v_ego) - a_model)
     st = self.stats
     if st and a_cruise > a_model:  # the model was holding back: lifted, or why not
-      if own:
+      if lead and w > 0.5:
+        st['room_s'] = round(st.get('room_s', 0.0) + self.dt, 2)  # lifted behind a car that left room
+      elif own:
         why = 'lead_s' if lead else 'sustain_s' if sustained else 'limit_s'
         st[why] = round(st.get(why, 0.0) + self.dt, 2)  # a car ahead, slowing for a while, over the limit: as it liked
       elif plan_stops:

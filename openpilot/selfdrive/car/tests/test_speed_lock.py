@@ -363,8 +363,8 @@ def test_back_up_to_the_locked_speed_gently_and_gradually():
   # Dec 13, 6:38:04: a car ahead moved over, the old cap (0.8) was asked for at once and the car overshot to 1.58 m/s2
   p = _ph()
   p.update(48 * MPH, False, False, 0.0)
-  assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= 0.4  # Dec 14: a tad faster than 0.3, still far from the 0.8 that overshot
-  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 15.0  # 50 to 65 mph: 15 s or more
+  assert gh.FOLLOW_A_MAX <= gh.HOLD_A_MAX <= gh.OPEN_A_MAX <= 0.7  # Dec 22: faster (was 0.4), still under the 0.8 that overshot
+  assert (65 - 50) * MPH / gh.HOLD_A_MAX >= 11.0  # 50 to 65 mph: 11 s or more
   # the planner caps a_cruise with a_max(its last output); a_cruise is one of its min() candidates, so it caps all
   a, steps = -0.15, []
   for _ in range(100):
@@ -749,3 +749,90 @@ def test_a_cut_in_still_stops_the_pickup_from_a_stop():
   p.update(40 * MPH, False, False, 0.0)
   p.update(5 * MPH, False, True, 3.0)  # a car appears 3 m ahead while creeping
   assert p.cut_in and p.a_max(0.5) == 0.0
+
+
+def _follow(p, v, d0, v_lead, seconds, said=None, a_lead=0.0):
+  """Behind a car really going v_lead, that the camera says goes `said`. Returns the gap at the end."""
+  d = d0
+  for _ in range(int(seconds / p.dt)):
+    p.update(v, False, True, d, v_lead=v_lead if said is None else said, a_lead=a_lead)
+    d += (v_lead - v) * p.dt
+  return d
+
+
+def test_a_close_car_speeding_up_is_followed_up_to_the_lock():
+  """Dec 22 2026 drive: the lead 2+ mph faster, Chronos asked for ~0 (110 s of 154) and the cap was 0.3 (44 s)."""
+  p = _ph(60)
+  v = 50 * MPH
+  d = _follow(p, v, 45.0, v, 5.0)  # behind a car keeping pace: the model's own, the gentle cap
+  assert p.close and not p.opening and p.lift(-0.05, 0.3, v, 60 * MPH) == -0.05 and p.a_max() == gh.FOLLOW_A_MAX
+  _follow(p, v, d, 54 * MPH, 3.0)  # it speeds up
+  assert p.close and p.opening
+  assert p.a_max() == gh.OPEN_A_MAX and p.lift(-0.05, 0.7, v, 60 * MPH) == pytest.approx(0.7)
+  a, steps = 0.0, []
+  for _ in range(60):
+    a = p.a_max(a)
+    steps.append(a)
+  assert all(y - x <= gh.OPEN_JERK * p.dt + 1e-9 for x, y in zip([0.0] + steps, steps)) and steps[-1] == gh.OPEN_A_MAX
+  # firm braking, a planned stop and a planned real slowdown are still the model's
+  assert p.lift(-1.2, 0.7, v, 60 * MPH) == -1.2
+  assert p.lift(-0.2, 0.7, v, 60 * MPH, plan_stops=True) == -0.2
+  assert p.lift(-0.2, 0.7, v - 6.0, 60 * MPH) == -0.2
+
+
+def test_a_far_car_not_slowing_doesnt_hold_you_under_the_lock():
+  p = _ph(60)
+  v = 55 * MPH
+  _follow(p, v, 100.0, v, 4.0)
+  assert not p.close and not p.opening and p.lift(-0.05, 0.5, v, 60 * MPH) == pytest.approx(0.5)
+  p = _ph(60)
+  _follow(p, v, 100.0, 50 * MPH, 4.0)  # a slower one: the model slows for it
+  assert p.lift(-0.05, 0.5, v, 60 * MPH) == -0.05
+
+
+@pytest.mark.parametrize('said_mph', (65, 70, 75))
+def test_a_slower_car_the_camera_thinks_is_fast_is_never_room(said_mph):
+  """Dec 14 9:29:26: we do 70, a ~50 mph car 117 m ahead, judged at 65-70: the gap shrinks like a 50 mph car's."""
+  p = _ph(70)
+  v, d = 70 * MPH, 117.0
+  while d > 30.0:
+    p.update(v, False, True, d, v_lead=said_mph * MPH)
+    assert p.room == 0.0 and not p.opening
+    assert p.lift(-0.14, 0.4, v, v) == -0.14
+    d += (50 - 70) * MPH * p.dt
+
+
+@pytest.mark.parametrize('what', ('brakes', 'cut-in', 'gone', 'too near', 'no speed'))
+def test_room_ends(what):
+  p = _ph(60)
+  v = 50 * MPH
+  d = _follow(p, v, 45.0, 55 * MPH, 6.0)
+  assert p.opening and p.room == 1.0
+  if what == 'brakes':
+    p.update(v, False, True, d, v_lead=55 * MPH, a_lead=-1.0)
+  elif what == 'cut-in':
+    p.update(v, False, True, 20.0, v_lead=55 * MPH)
+    assert p.cut_in
+  elif what == 'gone':
+    p.update(v, False, False, 0.0)
+  elif what == 'no speed':
+    p.update(v, False, True, d)
+  else:
+    p = _ph(60)
+    _follow(p, v, 15.0, 53 * MPH, 4.0)
+  assert not p.opening and p.room == 0.0 and p.lift(-0.3, 0.5, v, 60 * MPH) == -0.3
+
+
+def test_it_eases_off_when_the_car_ahead_stops_pulling_away():
+  p = _ph(60)
+  v = 50 * MPH
+  d = _follow(p, v, 45.0, 55 * MPH, 6.0)
+  a, out = gh.OPEN_A_MAX, []
+  a = p.a_max(a)
+  for _ in range(60):  # now it only keeps pace
+    p.update(v, False, True, d, v_lead=v)
+    a = p.a_max(a)
+    out.append((a, p.lift(0.0, a, v, 60 * MPH)))
+  assert not p.opening and out[-1] == (gh.FOLLOW_A_MAX, 0.0)
+  assert all(x[0] - y[0] <= gh.LAUNCH_EASE_JERK * p.dt + 1e-9 for x, y in zip(out, out[1:]))
+  assert all(x[1] - y[1] <= 0.1 for x, y in zip(out, out[1:]))  # no jerk
