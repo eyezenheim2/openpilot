@@ -209,3 +209,29 @@ def test_the_lead_shows_when_the_model_is_unsure_and_for_a_moment_after():
   for _ in range(round(sd.LEAD_HOLD_S / d.dt) + 2):
     gone = d.lead(0.0)
   assert gone is None and d.lead(0.9, x=170.0)[0] == sd.LEAD_FAR
+
+
+def test_the_road_makes_room_for_a_car_beyond_its_edge():
+  d, car = Drive(), {}
+  narrow = lambda: d.view._road.lines()[0]
+  d.step([], 1.0)
+  d.view._road._edges[0].x, d.view._road._probs[0].x = -2.4, 0.0  # the model sees no road left of our lane, but a car is there
+  with patch.object(sd.SteadyRoad, 'update', lambda *a: None):
+    d.step([], 5.0)
+    before = narrow()[0][0, 1]
+    d.step([(30.0, -3.6, False, car)], 3.0)
+    mid, width = d.view._road.lane()
+    assert before > -2.8 and narrow()[0][0, 1] < mid - 1.45 * width
+    d.step([], 1.0)
+    assert narrow()[0][0, 1] < mid - 1.4 * width  # it doesn't jump back at once
+    d.step([], 8.0)
+    assert abs(narrow()[0][0, 1] - before) < 0.1
+
+
+def test_without_lane_lines_our_lane_is_around_us():
+  road = sd.SteadyRoad(0.05)
+  feed(road, offs=(-3.4, 0.2, 3.8, 7.4), n=40)
+  assert road.lane()[0] > 1.5 and road.lane_sure() == 1.0
+  for p in road._probs:
+    p.x = 0.05
+  assert road.lane() == (0.0, sd.LANE_W) and road.lane_sure() == 0.0

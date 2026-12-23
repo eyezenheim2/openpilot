@@ -57,6 +57,7 @@ LEAD_FAR, LEAD_DRAWN_FAR = 120.0, 36.0  # m: counted no further than this, drawn
 LANE_LEAVE, LANE_LEAVE_S = 0.65, 0.6  # lanes away from the middle of its lane, this long: it changed lanes
 LANE_SLIDE_S = 0.9  # s it takes to slide over
 LANE_OFF = (2.8, 2.4)  # lanes from ours: further is off our road, not drawn (until it's back under the second)
+ROOM_HOLD_S = 4.0  # s the road stays widened after a car was drawn beyond its edge
 SAME_CAR = 6.0  # m: two cars this close in one lane are one car seen twice
 PALM_EVERY, POST_EVERY, SCENERY_FAR = 26.0, 13.0, 150.0  # m
 NIGHT_LIGHT = (12.0, 30.0)  # ui_state.light_sensor (0 dark to 100 bright): night below the first, sunset above the second
@@ -97,6 +98,7 @@ class SteadyRoad:
     self._shift = Steady(0.5, 0.4, dt)
     self._width = Steady(1.0, 0.1, dt)  # our lane's
     self.probs = np.zeros(4, dtype=np.float32)
+    self.room = [0.0, 0.0]  # m as drawn, left and right: the road reaches at least this far, for the cars drawn on it
     self.moved = 0  # lanes we've moved to the right (_relabel())
 
   @property
@@ -105,15 +107,25 @@ class SteadyRoad:
     return self._width.x or 3.6
 
   def lane(self) -> tuple[float, float]:
-    """(middle, width) of our lane as drawn, m to the right of us."""
+    """(middle, width) of our lane as drawn, m to the right of us. Without lane lines to go by it's around us."""
     left, right = self._lanes[1].x, self._lanes[2].x
     if left is None or right is None or not 2.0 < right - left < 6.0:
       return 0.0, LANE_W
     k = LANE_W / self.width
-    return (left + right) / 2 * k, (right - left) * k
+    sure = self.lane_sure()
+    return (left + right) / 2 * k * sure, LANE_W + ((right - left) * k - LANE_W) * sure
+
+  def lane_sure(self) -> float:
+    """0 to 1: how sure the model is of the lines on both sides of us."""
+    return float(np.interp(min(self._probs[1].x or 0.0, self._probs[2].x or 0.0), (0.1, 0.4), (0.0, 1.0)))
 
   def bend(self, x: float) -> float:
     return (self._curve.x or 0.0) * x * x
+
+  def edge(self, side: int) -> float:
+    """How far to that side the road reaches as drawn, by what the model sees; 0 if unknown."""
+    e = self._edges[(side + 1) // 2].x
+    return 0.0 if e is None else side * e * LANE_W / self.width
 
   def lanes_beside(self) -> tuple[int, int]:
     """How many lanes there's road for to the left and right of ours, at least 1 and at most 2 (2 if unknown)."""
@@ -181,8 +193,8 @@ class SteadyRoad:
     line = lambda y: np.column_stack((ROAD_X, bend + y * k)).astype(np.float32) if y is not None else np.zeros((0, 2), dtype=np.float32)
     shown = [s.x for s, p in zip(self._lanes, self._probs, strict=True) if s.x is not None and (p.x or 0.0) > 0.2]
     edges = []
-    for side, e in zip((-1, 1), self._edges, strict=True):  # the road is at least as wide as the lines on it
-      edges.append(line(None if e.x is None else side * max([side * e.x, 2.0] + [side * y + 0.3 for y in shown])))
+    for side, e, room in zip((-1, 1), self._edges, self.room, strict=True):  # the road is at least as wide as the lines on it
+      edges.append(line(None if e.x is None else side * max([side * e.x, 2.0] + [side * y + 0.3 for y in shown] + [room / k])))
     t = np.clip(ROAD_X / PATH_SHIFT_X, 0.0, 1.0)
     return edges, [line(s.x) for s in self._lanes], line((self._shift.x or 0.0) * t * t * (3 - 2 * t))
 
@@ -407,6 +419,8 @@ class SunsetDrive(tv.TopView):
     self._lead_last: tuple | None = None
     self._lead_seen = -1e9
     self._moved = 0
+    self._room = [FirstOrderFilter(0.0, 0.5, dt) for _ in range(2)]
+    self._room_want, self._room_until = [0.0, 0.0], [-1e9, -1e9]
     self._dt = dt
     self._path_end = FirstOrderFilter(0.0, 0.5, dt, initialized=False)
     self._roll, self._lift = FirstOrderFilter(0.0, 0.35, dt), FirstOrderFilter(0.0, 0.25, dt)
@@ -532,7 +546,21 @@ class SunsetDrive(tv.TopView):
       shown = car['show'].update(0.0 if hide else 1.0)
       if shown > 0.02:
         out.append((x, y, look, a * shown, is_lead, born, car))
+    self._make_room([lane for _, lane, _ in taken], now)
     return out
+
+  def _make_room(self, lanes: list[int], now: float):
+    """Widens the road where a car is in a lane the model sees no road for, so it isn't drawn on the edge."""
+    mid, width = self._road.lane()
+    for i, side in enumerate((-1, 1)):
+      most = max([side * lane for lane in lanes] + [0])
+      need = side * mid + (most + 0.5) * width + 0.3 if most else 0.0
+      if need >= self._room_want[i] - 0.5 and most:
+        self._room_want[i], self._room_until[i] = need, now + ROOM_HOLD_S
+      elif now > self._room_until[i]:
+        self._room_want[i] = need
+      edge = self._road.edge(side)
+      self._road.room[i] = self._room[i].update(max(self._room_want[i], edge)) if edge else 0.0
 
   def _place_car(self, x: float, y: float, car: dict, is_lead: bool, to_display) -> tuple[float, float]:
     x_d, y_d = to_display(x, y)
@@ -621,7 +649,7 @@ class SunsetDrive(tv.TopView):
     if all(ln.shape[0] >= 2 for ln in ours):
       xs, *_ = self._line(ours[0], 0.0, LANE_START, 120.0, None, 1.0)
       yl, yr = (np.interp(xs, ln[:, 0], ln[:, 1]) for ln in ours)
-      lines.append((xs, yl, yr, self._c(LANE_LIGHTER), 0.85, None))
+      lines.append((xs, yl, yr, self._c(LANE_LIGHTER), 0.85 * self._road.lane_sure(), None))
     for edge in edges:
       e = self._extend_back(edge)
       if e.shape[0]:
