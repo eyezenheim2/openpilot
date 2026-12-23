@@ -3,9 +3,9 @@
 The road, the lane lines, the path and the other cars come from what the model and the car's sensors see, as in the top
 view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery. The world stands still and
 only the cars move: the camera is fixed, nothing scrolls by, and the road is the model's made steady (SteadyRoad), so it
-bends and shifts smoothly and only for a real change. Our lane is always drawn equally wide, about twice our car, and
-every other car in the middle of the lane it's in, sliding over only when it really changes lanes. No camera
-picture is drawn. It's sunset while it's light out and night when it's dark.
+bends and shifts smoothly and only for a real change. Our lane is always drawn equally wide, and every
+other car in the middle of the lane it's in, sliding over only when it really changes lanes. No camera picture is drawn.
+It's sunset while it's light out and night when it's dark.
 
 Our car is the Comet, an original low coupe: deep teal, an off-center copper stripe, a louvred rear window and one
 full-width tail light that's thin in the middle and flares toward the corners. It leans in turns, lifts its tail under
@@ -40,16 +40,13 @@ ROAD, SHOULDER = ((69, 60, 79), (30, 32, 46)), ((108, 78, 90), (38, 38, 58))
 SUN, LANE, EDGE = ((255, 232, 164), (214, 220, 240)), ((255, 228, 190), (255, 222, 178)), ((255, 170, 120), (255, 140, 104))
 
 # chase camera: behind our car and a little above it, looking slightly down
-CAM_HEIGHT, CAM_BACK = 4.5, 9.2  # m
-CAM_PITCH, CAM_FOVY = 10.0, 54.0  # deg
-CENTER_Y, CENTER_Y_PLAIN = 0.445, 0.37  # higher without the dashboard screen, clear of the gear letters
+CAM_HEIGHT, CAM_BACK = 3.1, 8.2  # m
+CAM_PITCH, CAM_FOVY = 8.2, 54.0  # deg
+CENTER_Y, CENTER_Y_PLAIN = 0.5, 0.41  # higher without the dashboard screen, clear of the gear letters
 CAR_WIDTH = 1.85  # m
-PATH_HALF = 0.62  # m
-LANE_W = 3.3  # m: our lane as drawn, whatever its real width: as on the Honda's own display
-LANE_LIGHTER = ((92, 82, 102), (44, 47, 64))  # our lane's surface
+PATH_HALF = 0.72  # m
+LANE_W = 3.7  # m: our lane as drawn, whatever its real width
 REAR = tv.EGO_CENTER_X - tv.EGO_LEN / 2  # m: our tail
-LANE_START = REAR + 1.3  # m: our lane's lines begin beside the car, not in front of the camera
-LINE_HALF = (0.035, 0.07)  # m: half a lane line's width, from no confidence to 100 %
 # the car ahead: shown even when the model is unsure of it, and a little while after it's lost
 LEAD_PROB, LEAD_PROB_KEEP, LEAD_HOLD_S = 0.2, 0.1, 1.5
 LEAD_FAR, LEAD_DRAWN_FAR = 120.0, 36.0  # m: counted no further than this, drawn no further than this
@@ -571,9 +568,6 @@ class SunsetDrive(tv.TopView):
     mid, width = self._road.lane()
     return x_d, self._road.bend(max(0.0, x_d)) + mid + car['at'] * width
 
-  def _line_half(self, prob: float) -> float:
-    return LINE_HALF[0] + (LINE_HALF[1] - LINE_HALF[0]) * min(1.0, max(0.0, prob))
-
   def _drawn_road(self) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
     return self._road.lines()
 
@@ -588,7 +582,7 @@ class SunsetDrive(tv.TopView):
       gradient(x0, y0, x1, y1, a, b, holes)
     night, focal = self._night.x, self._cam.focal
     # the sun ahead of us, sinking, cut by bands of haze; at night a small pale moon higher up
-    sx, r = self._cam.cx, rect.height * (0.11 - 0.07 * night)
+    sx, r = self._cam.cx, rect.height * (0.135 - 0.095 * night)
     sy = hor - r * (0.62 + 3.0 * night)
     tv._fan2d(_oval(sx, sy, r * 1.3, r * 1.3, 32), _rgba(self._c(SUN), 0.16))
     tv._fan2d(_oval(sx, sy, r, r, 40), _rgba(self._c(SUN)))
@@ -645,11 +639,6 @@ class SunsetDrive(tv.TopView):
       self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, self._c(ROAD), 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
     self._draw_roadside(edges)
     lines = []
-    ours = [self._extend_back(ln) for ln in lanes[1:3]]
-    if all(ln.shape[0] >= 2 for ln in ours):
-      xs, *_ = self._line(ours[0], 0.0, LANE_START, 120.0, None, 1.0)
-      yl, yr = (np.interp(xs, ln[:, 0], ln[:, 1]) for ln in ours)
-      lines.append((xs, yl, yr, self._c(LANE_LIGHTER), 0.85 * self._road.lane_sure(), None))
     for edge in edges:
       e = self._extend_back(edge)
       if e.shape[0]:
@@ -660,8 +649,9 @@ class SunsetDrive(tv.TopView):
       if ln.shape[0] == 0 or prob < 0.05:
         continue
       ours = i in (1, 2)
-      lines.append(self._line(ln, self._line_half(prob), LANE_START if ours else -tv.BEHIND, 120.0, self._c(LANE),
-                              0.95 * min(1.0, prob * 1.4), None if ours else (12.0, 3.0)))
+      if ours:
+        lines.append(self._line(ln, 0.08 + 0.16 * prob, -tv.BEHIND, 60.0, self._c(LANE), 0.22 * prob))
+      lines.append(self._line(ln, self._line_half(prob), -tv.BEHIND, 120.0, self._c(LANE), 0.95 * min(1.0, prob * 1.4), None if ours else (12.0, 3.0)))
     self._strips(lines)
 
   def _line(self, line: np.ndarray, half: float, x0: float, x1: float, rgb, a: float, dash: tuple | None = None) -> tuple:
@@ -672,7 +662,7 @@ class SunsetDrive(tv.TopView):
       starts = np.arange(math.floor(x0 / every), math.ceil(x1 / every)) * every
       xs = np.clip(np.column_stack((starts, starts + on)).reshape(-1), x0, x1)
     else:
-      d0 = x0 if x0 == LANE_START else x0 - 2.5  # closer together near the camera, where a line bends most on the screen
+      d0 = x0 - 2.5  # closer together near the camera, where a line bends most on the screen
       xs = d0 + 2.5 * (max(x1 - d0, 3.0) / 2.5) ** LINE_STEPS
     ys = np.interp(xs, line[:, 0], line[:, 1])
     return xs, ys - half, ys + half, rgb, a, dash
