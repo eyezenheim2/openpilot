@@ -1,11 +1,12 @@
 """Sunset Drive: the comma 3X's stylized driving view (OnroadStyle 1), a drawn world seen from behind and above our car.
 
 The road, the lane lines, the path and the other cars come from what the model and the car's sensors see, as in the top
-view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery. The world stands still and
-only the cars move: the camera is fixed, nothing scrolls by, and the road is the model's made steady (SteadyRoad), so it
-bends and shifts smoothly and only for a real change. Our lane is always drawn equally wide, and every
-other car in the middle of the lane it's in, sliding over only when it really changes lanes. No camera picture is drawn.
-It's sunset while it's light out and night when it's dark.
+view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery: the palms, the posts,
+the road's stripes and the dashes go by at our speed, and the camera and the hills turn with us, but they show nothing
+real. Nothing shakes: the road is the model's made steady (SteadyRoad), so it bends and shifts smoothly and only for a
+real change, and the camera and the hills go by that too. Our lane is always drawn equally wide, and every other car in
+the middle of the lane it's in, sliding over only when it really changes lanes. No camera picture is drawn. It's sunset
+while it's light out and night when it's dark.
 
 Our car is the Comet, an original low coupe: deep teal, an off-center copper stripe, a louvred rear window and one
 full-width tail light that's thin in the middle and flares toward the corners. It leans in turns, lifts its tail under
@@ -36,13 +37,16 @@ PATH_ON = ((0, 196, 178), (150, 255, 236))
 SKY_TOP, SKY_MID, HAZE = ((62, 40, 104), (6, 8, 26)), ((222, 96, 112), (26, 24, 66)), ((255, 190, 128), (74, 58, 116))
 GROUND_FAR, GROUND_NEAR = ((206, 128, 108), (44, 38, 76)), ((84, 54, 78), (14, 16, 30))
 HILLS_FAR, HILLS_NEAR, PALM = ((176, 84, 112), (40, 34, 78)), ((112, 58, 96), (24, 22, 50)), ((44, 28, 56), (8, 10, 22))
-ROAD, SHOULDER = ((69, 60, 79), (30, 32, 46)), ((108, 78, 90), (38, 38, 58))
+ROAD, ROAD_BAND, SHOULDER = ((66, 58, 76), (28, 30, 44)), ((72, 63, 82), (32, 34, 49)), ((108, 78, 90), (38, 38, 58))
 SUN, LANE, EDGE = ((255, 232, 164), (214, 220, 240)), ((255, 228, 190), (255, 222, 178)), ((255, 170, 120), (255, 140, 104))
 
 # chase camera: behind our car and a little above it, looking slightly down
 CAM_HEIGHT, CAM_BACK = 3.1, 8.2  # m
 CAM_PITCH, CAM_FOVY = 8.2, 54.0  # deg
 CENTER_Y, CENTER_Y_PLAIN = 0.5, 0.41  # higher without the dashboard screen, clear of the gear letters
+CAM_SWING = 0.09  # rad: how far it swings into a turn
+STRAIGHT = 0.0004  # 1/m: steering less than this is only keeping the lane, the hills don't turn for it
+ROAD_STEP = 4.5  # m
 CAR_WIDTH = 1.85  # m
 PATH_HALF = 0.72  # m
 LANE_W = 3.7  # m: our lane as drawn, whatever its real width
@@ -57,6 +61,8 @@ LANE_OFF = (2.8, 2.4)  # lanes from ours: further is off our road, not drawn (un
 ROOM_HOLD_S = 4.0  # s the road stays widened after a car was drawn beyond its edge
 SAME_CAR = 6.0  # m: two cars this close in one lane are one car seen twice
 PALM_EVERY, POST_EVERY, SCENERY_FAR = 26.0, 13.0, 150.0  # m
+SCENERY_FADE = 30.0  # m: over this far they fade in at the end of the road
+PALM_SPREAD = 9.0  # m: a palm stands up to this much past its even place
 NIGHT_LIGHT = (12.0, 30.0)  # ui_state.light_sensor (0 dark to 100 bright): night below the first, sunset above the second
 # the steady road. FIT_X: where along the model's lines it's measured; ROAD_X: where it's drawn (m ahead)
 FIT_X, ROAD_X = np.arange(0.0, 73.0, 6.0), np.linspace(0.0, 190.0, 96)
@@ -390,6 +396,16 @@ def car_template(length: float, width: float, height: float, body: str) -> tuple
   return np.array(tris), normals, keys, shade
 
 
+def roadside(every: float, spread: float, driven: float) -> tuple[np.ndarray, ...]:
+  """What stands beside the road now that we've driven that many m, far to near, left and right in turn: each one's number
+  (it keeps it as we pass), side (-1, 1), own random 0 to 1, and m ahead of us."""
+  first, last = math.floor((driven - spread - tv.BEHIND) / every), math.floor((driven + SCENERY_FAR) / every)
+  n = np.repeat(np.arange(last, first - 1, -1), 2)
+  side = np.tile((-1.0, 1.0), len(n) // 2)
+  own = (np.sin((n % 9973) * 12.9898 + side * 4.1) * 43758.5453) % 1.0
+  return n, side, own, n * every + own * spread - driven
+
+
 PALM_SHAPE = _palm()
 POST_SHAPE = np.array([(-0.06, 0), (0.06, 0), (0.06, 0.95), (-0.06, 0), (0.06, 0.95), (-0.06, 0.95),
                        (-0.06, 0.68), (0.06, 0.68), (0.06, 0.88), (-0.06, 0.68), (0.06, 0.88), (-0.06, 0.88)], dtype=np.float32)
@@ -422,8 +438,10 @@ class SunsetDrive(tv.TopView):
     self._path_end = FirstOrderFilter(0.0, 0.5, dt, initialized=False)
     self._roll, self._lift = FirstOrderFilter(0.0, 0.35, dt), FirstOrderFilter(0.0, 0.25, dt)
     self._brake, self._glow = FirstOrderFilter(0.0, 0.08, dt), FirstOrderFilter(0.0, 0.3, dt)
+    self._swing, self._turn = FirstOrderFilter(0.0, 0.5, dt), FirstOrderFilter(0.0, 0.4, dt)
+    self._heading = 0.0
+    self._drawn_at: float | None = None
     self._horizon = 0.0
-    self._aimed = None
 
   def _new_look(self) -> tuple:
     return self._rng.choice(PAINTS), super()._new_look()[1]
@@ -436,15 +454,23 @@ class SunsetDrive(tv.TopView):
     return _rgba(_mix(rgb, self._c(GROUND_FAR), t), a)
 
   def prepare(self, rect: rl.Rectangle):
+    driven = self._odometer
     super().prepare(rect)
+    now = rl.get_time()  # by the clock, not by counting pictures: some take longer, and the scenery would stutter
+    dt = min(0.2, max(0.0, now - self._drawn_at)) if self._drawn_at is not None else 0.0
+    self._drawn_at = now
     sm = ui_state.sm
     cs, cc = sm['carState'], sm['carControl']
     v_ego, curvature = max(0.0, cs.vEgo), sm['controlsState'].curvature  # positive: to the right
+    self._odometer = driven + v_ego * dt
     if ui_state.light_sensor >= 0:
       self._is_night = night_amount(ui_state.light_sensor, self._is_night)
     self._night.update(self._is_night)
     if self._path.shape[0] >= 2:
       self._road.update(self._path, self._lanes, self._lane_probs, self._edges, self._edge_stds)
+    self._swing.update(min(CAM_SWING, max(-CAM_SWING, self._road.bend(22.0) / 22.0 * 0.5)))
+    turn = self._turn.update(math.copysign(max(0.0, abs(curvature) - STRAIGHT), curvature))
+    self._heading = (self._heading + v_ego * turn * dt) % (2 * math.pi)
     self._roll.update(float(np.clip(-v_ego ** 2 * curvature * 0.016, -0.055, 0.055)))  # the body leans out of a turn
     self._lift.update(float(np.clip(-cs.aEgo * 0.006, -0.012, 0.022)))
     self._brake.update(1.0 if cs.brakePressed or (cc.longActive and cc.actuators.accel < -0.5) else 0.0)
@@ -452,16 +478,12 @@ class SunsetDrive(tv.TopView):
     self._glow.update(closing_glow(lead.dRel, lead.vRel, v_ego) if lead is not None and lead.present else 0.0)
 
   def aim(self, rect: rl.Rectangle):
-    """Places the camera (it stays where it is until the layout changes)."""
-    place = (rect.x, rect.y, rect.width, rect.height, ui_state.cluster_ui)
-    if place == self._aimed:
-      return
-    pitch = math.radians(CAM_PITCH)
-    way = np.array([0.0, -math.sin(pitch), -math.cos(pitch)])
-    eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK, 0.0, CAM_HEIGHT)
+    """Places the camera: behind our car, swinging a little into turns."""
+    yaw, pitch = self._swing.x, math.radians(CAM_PITCH)
+    way = np.array([math.sin(yaw) * math.cos(pitch), -math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
+    eye = tv._wp(tv.EGO_CENTER_X - CAM_BACK * math.cos(yaw), -CAM_BACK * math.sin(yaw), CAM_HEIGHT)
     self._cam = tv._Camera(eye, eye + way, CAM_FOVY, rect, CENTER_Y if ui_state.cluster_ui else CENTER_Y_PLAIN)
     self._horizon = self._cam.cy - self._cam.focal * math.tan(pitch)
-    self._aimed = place
 
   def backdrop_key(self) -> tuple:
     """All that the still part of the picture is made of: the same key, the same pixels (left and right of the sun)."""
@@ -471,7 +493,7 @@ class SunsetDrive(tv.TopView):
   def draw(self, rect: rl.Rectangle, holes=()):
     """`holes`: parts covered by the dashboard's panels later, where sky and ground needn't be drawn (still_panels.py)."""
     self.aim(rect)
-    self.draw_backdrop(rect, holes)
+    self.draw_backdrop(rect, holes, self._swing.x, self._heading)
     self._draw_scene()
     self._draw_stop_sign_badge(rect)
 
@@ -572,7 +594,9 @@ class SunsetDrive(tv.TopView):
     return self._road.lines()
 
   # --- scenery
-  def draw_backdrop(self, rect: rl.Rectangle, holes=()):
+  def draw_backdrop(self, rect: rl.Rectangle, holes=(), swing: float = 0.0, heading: float = 0.0):
+    """Sky, sun, hills and ground. The hills turn with us, but behind the dashboard's dark panels, kept as ready pictures
+    (still_panels.py), they're drawn once, without swing and heading, and stand still."""
     x0, x1, hor = rect.x, rect.x + rect.width, round(self._horizon)
     top, mid, haze = _rgba(self._c(SKY_TOP)), _rgba(self._c(SKY_MID)), _rgba(self._c(HAZE))
     knee = round(rect.y + (hor - rect.y) * 0.62)
@@ -582,7 +606,7 @@ class SunsetDrive(tv.TopView):
       gradient(x0, y0, x1, y1, a, b, holes)
     night, focal = self._night.x, self._cam.focal
     # the sun ahead of us, sinking, cut by bands of haze; at night a small pale moon higher up
-    sx, r = self._cam.cx, rect.height * (0.135 - 0.095 * night)
+    sx, r = self._cam.cx - focal * math.tan(swing), rect.height * (0.135 - 0.095 * night)
     sy = hor - r * (0.62 + 3.0 * night)
     tv._fan2d(_oval(sx, sy, r * 1.3, r * 1.3, 32), _rgba(self._c(SUN), 0.16))
     tv._fan2d(_oval(sx, sy, r, r, 40), _rgba(self._c(SUN)))
@@ -592,9 +616,9 @@ class SunsetDrive(tv.TopView):
         half, h = math.sqrt(max(0.0, 1 - ((y - sy) / r) ** 2)) * r + 2, r * (0.03 + 0.015 * k)
         c = _mix(self._c(SKY_MID), self._c(HAZE), min(1.0, max(0.0, (y - knee) / max(1, hor - knee))))
         rl.draw_rectangle_rec(rl.Rectangle(sx - half, y, 2 * half, h), _rgba(c, 1.0 - night))
-    # two rows of hills
+    # two rows of hills that turn with us
     xs = np.linspace(x0, x1, 49)
-    ang = np.arctan((xs - self._cam.cx) / focal)
+    ang = np.arctan((xs - self._cam.cx) / focal) + swing + heading
     for pair, tall, waves in ((HILLS_FAR, 0.085, ((5, 0.3), (11, 2.1), (23, 4.0))), (HILLS_NEAR, 0.045, ((7, 1.2), (17, 0.4), (31, 3.0)))):
       up = sum(np.sin(k * ang + p) / (i + 1.4) for i, (k, p) in enumerate(waves))
       ys = hor - rect.height * tall * np.clip(0.55 + 0.4 * up, 0.08, 1.3)
@@ -604,22 +628,18 @@ class SunsetDrive(tv.TopView):
       gradient(x0, y0, x1, y1, a, b, holes)
 
   def _draw_roadside(self, edges: list[np.ndarray]):
-    """Palms and reflector posts beside the road, standing still. All in one draw, far to near."""
+    """Palms and reflector posts beside the road, going by as we drive. All in one draw, far to near."""
     if any(e.shape[0] < 2 for e in edges):
       return
-    for shape, every, off in ((POST_SHAPE, POST_EVERY, 1.6), (PALM_SHAPE, PALM_EVERY, 5.0)):
+    for shape, every, spread, off in ((POST_SHAPE, POST_EVERY, 0.0, 1.6), (PALM_SHAPE, PALM_EVERY, PALM_SPREAD, 5.0)):
       palm = shape is PALM_SHAPE
-      first = 1 if palm else 0  # the nearest palms would be cut off by the sides of the screen
-      n = np.repeat(np.arange(int(SCENERY_FAR / every), first - 1, -1), 2)  # far to near
-      side = np.tile((-1.0, 1.0), len(n) // 2)
-      own = (np.sin(n * 12.9898 + side * 4.1) * 43758.5453) % 1.0  # each has its own size and place
-      xs = n * every + (own * 9.0 if palm else 0.0)
+      n, side, own, xs = roadside(every, spread, self._odometer)
       left, right = (np.interp(xs, e[:, 0], e[:, 1]) for e in edges)
       ys = np.where(side < 0, left, right) + side * (off + (own * 5.0 if palm else 0.0))
       scr, z = self._cam.project(np.column_stack((ys, np.zeros(xs.size), -xs)))
       px = self._cam.focal / np.maximum(z, 0.1)
       show = (z > 3.0) & (np.abs(scr[:, 0] - self._cam.cx) < self._cam.cx + 3 * px)
-      scr, z, px, n, side, own = scr[show], z[show], px[show], n[show], side[show], own[show]
+      scr, z, px, n, side, own, xs = scr[show], z[show], px[show], n[show], side[show], own[show], xs[show]
       k = px * ((0.8 + 0.5 * own) if palm else 1.0)
       scale = np.column_stack((k * np.where(n % 3 > 0, side, -side), -k))
       pts = (scr[:, None, :] + shape[None] * scale[:, None, :]).reshape(-1, 2)
@@ -628,15 +648,19 @@ class SunsetDrive(tv.TopView):
       colors = np.repeat(_packed(np.array(self._c(PALM)) * (1 - fog) + haze * fog), len(shape)).reshape(len(z), len(shape))
       if not palm:
         colors[:, 6:] = _packed(np.array(AMBER) * (1 - fog) + haze * fog)[:, None]
-      _draw_list(pts, colors.reshape(-1))
+      seen = (255 * np.clip((SCENERY_FAR - xs) / SCENERY_FADE, 0.0, 1.0)).astype(np.uint32)[:, None]
+      _draw_list(pts, ((colors & np.uint32(0xFFFFFF)) | seen << np.uint32(24)).reshape(-1))
 
   # --- the road
   def _draw_road(self, edges: list[np.ndarray], lanes: list[np.ndarray]):
     left, right = self._extend_back(edges[0]), self._extend_back(edges[1])
     if left.shape[0] >= 2 and right.shape[0] >= 2:
-      xs = np.append(np.arange(-tv.BEHIND, 190.0, 5.0), 190.0)  # shoulder, road, shoulder side by side
+      # shoulder, road, shoulder side by side, each stretch a little lighter or darker than the next so our speed shows
+      n = np.arange(math.floor((self._odometer - tv.BEHIND) / ROAD_STEP), math.ceil((self._odometer + 190.0) / ROAD_STEP) + 1)
+      xs = np.clip(n * ROAD_STEP - self._odometer, -tv.BEHIND, 190.0)
+      road = [self._c(ROAD if k else ROAD_BAND) for k in n[:-1] // 2 % 2]
       yl, yr = np.interp(xs, left[:, 0], left[:, 1]), np.interp(xs, right[:, 0], right[:, 1])
-      self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, self._c(ROAD), 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
+      self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, road, 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
     self._draw_roadside(edges)
     lines = []
     for edge in edges:
@@ -655,11 +679,11 @@ class SunsetDrive(tv.TopView):
     self._strips(lines)
 
   def _line(self, line: np.ndarray, half: float, x0: float, x1: float, rgb, a: float, dash: tuple | None = None) -> tuple:
-    """A strip half m to each side of line, for _strips. dash: (every, on) m."""
+    """A strip half m to each side of line, for _strips. dash: (every, on) m, going by as we drive."""
     x1 = min(x1, float(line[-1, 0]))
     if dash is not None:
       every, on = dash
-      starts = np.arange(math.floor(x0 / every), math.ceil(x1 / every)) * every
+      starts = np.arange(math.floor((self._odometer + x0) / every), math.ceil((self._odometer + x1) / every)) * every - self._odometer
       xs = np.clip(np.column_stack((starts, starts + on)).reshape(-1), x0, x1)
     else:
       d0 = x0 - 2.5  # closer together near the camera, where a line bends most on the screen
@@ -668,7 +692,7 @@ class SunsetDrive(tv.TopView):
     return xs, ys - half, ys + half, rgb, a, dash
 
   def _strips(self, strips: list[tuple]):
-    """Ground strips (xs, y left, y right, color, alpha, dash), in this order, all in one draw."""
+    """Ground strips (xs, y left, y right, color or a list of one per piece, alpha, dash), in this order, all in one draw."""
     ahead, across, pieces, rgbs, alphas, at = [], [], [], [], [], 0
     for xs, yl, yr, rgb, a, dash in strips:
       n = len(xs)
@@ -678,7 +702,7 @@ class SunsetDrive(tv.TopView):
       across += (yl, yr)
       p = _strip_pieces(n, dash is not None)
       pieces.append(p + at)
-      rgbs += [rgb] * len(p)
+      rgbs += rgb if isinstance(rgb, list) else [rgb] * len(p)
       alphas += [int(255 * min(1.0, a))] * len(p)
       at += 2 * n
     if not pieces:

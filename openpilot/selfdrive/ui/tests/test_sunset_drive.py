@@ -235,3 +235,27 @@ def test_without_lane_lines_our_lane_is_around_us():
   for p in road._probs:
     p.x = 0.05
   assert road.lane() == (0.0, sd.LANE_W) and road.lane_sure() == 0.0
+
+
+def test_the_roadside_goes_by_as_we_drive_and_stands_when_we_stop():
+  for every, spread in ((sd.POST_EVERY, 0.0), (sd.PALM_EVERY, sd.PALM_SPREAD)):
+    at = lambda driven: {(int(n), s): (x, o) for n, s, o, x in zip(*sd.roadside(every, spread, driven), strict=True)}
+    for driven in (0.0, 1234.5, 80000.0):
+      a, b = at(driven), at(driven + 1.5)
+      both = a.keys() & b.keys()
+      assert at(driven) == a and len(both) >= len(a) - 2
+      assert all(abs(a[k][0] - b[k][0] - 1.5) < 1e-6 and a[k][1] == b[k][1] for k in both)  # each comes nearer by just that
+      assert all(b[k][0] > sd.SCENERY_FAR - 2 for k in b.keys() - a.keys())  # new ones only at the far end, faded out
+      assert all(b_x < -sd.tv.BEHIND + 2 for b_x in (a[k][0] for k in a.keys() - b.keys()))  # gone only once behind us
+      assert (np.diff(sd.roadside(every, spread, driven)[0]) <= 0).all()
+
+
+def test_the_camera_and_hills_hold_still_on_a_straight_road():
+  road, rng = sd.SteadyRoad(0.05), np.random.default_rng(1)
+  xs = np.linspace(0.0, 100.0, 33)
+  bends = []
+  for _ in range(200):  # the model's lines shake, each its own way
+    line = lambda y: np.column_stack((xs, y + rng.normal(0, 0.05) + rng.normal(0, 2e-5) * xs ** 2)).astype(np.float32)
+    road.update(line(0.0), [line(y) for y in (-5.4, -1.8, 1.8, 5.4)], (0.9,) * 4, [line(-8.0), line(8.0)], (0.2, 0.2))
+    bends.append(road.bend(22.0) / 22.0 * 0.5)
+  assert np.ptp(bends[40:]) < 2e-4  # rad: under a quarter of a pixel
