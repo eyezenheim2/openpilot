@@ -1,3 +1,6 @@
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
 import numpy as np
 
 from openpilot.selfdrive.ui.onroad import sunset_drive as sd
@@ -90,7 +93,7 @@ def test_lines_do_not_jump_in_a_lane_change():
     last = inner
   assert max(seen) < 0.12, max(seen)
   feed(road, n=60)
-  assert np.allclose([ln[0, 1] for ln in road.lines()[1][1:3]], (-1.8, 1.8), atol=0.2)
+  assert np.allclose([ln[0, 1] for ln in road.lines()[1][1:3]], (-sd.LANE_W / 2, sd.LANE_W / 2), atol=0.2)
 
 
 def test_the_path_shows_a_lane_change():
@@ -106,7 +109,8 @@ def test_the_road_holds_its_lines_and_copes_with_nothing():
   edges, lanes, path = road.lines()
   assert all(len(x) == 0 for x in edges + lanes) and np.isfinite(path).all()
   feed(road, offs=(-9.0, -1.8, 1.8, 9.0), n=40)  # an edge inside the outer lane line: the line counts
-  assert road.lines()[0][0][0, 1] <= -9.3 and road.lines()[0][1][0, 1] >= 9.3
+  k = sd.LANE_W / 3.6
+  assert road.lines()[0][0][0, 1] <= -9.3 * k + 0.05 and road.lines()[0][1][0, 1] >= 9.3 * k - 0.05
 
 
 def test_the_other_cars_are_whole_and_the_right_size():
@@ -116,3 +120,92 @@ def test_the_other_cars_are_whole_and_the_right_size():
     span = np.ptp(tris.reshape(-1, 3), axis=0)
     assert np.allclose(span, (size[1], size[2], size[0]), atol=0.06)
     assert {'paint', 'brake', sd.GLASS, sd.TIRE} <= set(keys)
+
+
+def test_our_lane_is_always_drawn_equally_wide():
+  for wide in (2.9, 3.6, 4.2):
+    road = sd.SteadyRoad(0.05)
+    feed(road, offs=(-1.5 * wide, -0.5 * wide, 0.5 * wide, 1.5 * wide), n=80)
+    left, right = (ln[0, 1] for ln in road.lines()[1][1:3])
+    assert abs(right - left - sd.LANE_W) < 0.2, wide
+
+
+class Drive:
+  """A SunsetDrive fed cars by hand: the clock and the messages are made up."""
+  def __init__(self):
+    self.view, self.t = sd.SunsetDrive(), 100.0
+    self.dt = self.view._dt
+    self.sm = NS(valid={'radarState': True}, msgs={'carState': NS(gearShifter='drive'), 'modelV2': NS(leadsV3=[]),
+                                                   'radarState': NS(leadOne=NS(present=False))})
+    self.offs = (-5.4, -1.8, 1.8, 5.4)
+
+  def step(self, cars, seconds=None):
+    """cars: (x, y, is_lead, dict). Returns how far to the side each is drawn, in lanes from ours, or None."""
+    for _ in range(max(1, round((seconds or 0) / self.dt))):
+      self.t += self.dt
+      feed(self.view._road, offs=self.offs)
+      self.view._lanes = [np.array([(0, y), (190, y)], np.float32) for y in self.offs]
+      self.view._path, self.view._lane_probs = np.array([(0, 0), (190, 0)], np.float32), np.array([0.6, 0.95, 0.95, 0.6])
+      self.view._objects = {i: c[3] for i, c in enumerate(cars)}
+      with patch.object(sd, 'ui_state', NS(sm=self)), patch.object(sd.rl, 'get_time', lambda: self.t):
+        out = self.view._pick_cars([(x, y, None, 1.0, lead, 0.0, car) for x, y, lead, car in cars])
+        mid, width = self.view._road.lane()
+        ys = {id(c[6]): (self.view._place_car(c[0], c[1], c[6], c[4], lambda x, y: (x, y))[1] - mid) / width for c in out}
+    return [ys.get(id(c[3])) for c in cars]
+
+  valid = {'radarState': True}
+
+  def __getitem__(self, name):
+    return self.sm.msgs[name]
+
+  def lead(self, prob=0.0, x=40.0, radar=False):
+    self.t += self.dt
+    self.sm.msgs['modelV2'].leadsV3 = [NS(prob=prob, x=[x], y=[0.3], a=[0.0])]
+    self.sm.msgs['radarState'].leadOne = NS(present=radar, dRel=x, yRel=0.0, aLeadK=0.0)
+    with patch.object(sd, 'ui_state', NS(sm=self)), patch.object(sd.rl, 'get_time', lambda: self.t):
+      return self.view._camera_lead()
+
+
+def test_a_wobbling_car_stays_in_the_middle_of_its_lane():
+  d, car = Drive(), {}
+  d.step([(40.0, 3.6, False, car)], 1.0)
+  seen = [d.step([(40.0, 3.6 + 1.6 * np.sin(n * 0.35), False, car)])[0] for n in range(200)]
+  assert np.ptp(seen) < 1e-6 and abs(seen[0] - 1.0) < 1e-6
+
+
+def test_a_real_lane_change_slides_over_once():
+  d, car = Drive(), {}
+  d.step([(40.0, -3.6, False, car)], 1.0)
+  seen = [d.step([(40.0, 0.0, False, car)])[0] for _ in range(round(2.5 / d.dt))]
+  assert abs(seen[-1]) < 1e-6 and all(0 <= b - a <= d.dt / sd.LANE_SLIDE_S + 1e-6 for a, b in zip(seen, seen[1:]))
+
+
+def test_the_others_stay_put_when_we_change_lanes():
+  d, car = Drive(), {}
+  d.step([(40.0, 3.6, False, car)], 2.0)
+  last = d.step([(40.0, 3.6, False, car)])[0]
+  worst, was = 0.0, None
+  for t in np.linspace(0, 1, 80):  # one lane to the right, into the lane it's in
+    shift = -3.6 * t
+    d.offs = tuple(np.array((-5.4, -1.8, 1.8, 5.4)) + shift + (3.6 if t > 0.5 else 0.0))
+    d.step([(40.0, 3.6 + shift, False, car)])
+    mid, width = d.view._road.lane()
+    y = mid + car['at'] * width
+    worst, was = max(worst, 0.0 if was is None else abs(y - was)), y
+  assert worst < 0.2 and abs(last - 1.0) < 1e-6 and abs(car['at']) < 1e-6, (worst, car)
+
+
+def test_one_car_seen_twice_is_drawn_once_and_a_car_off_the_road_not_at_all():
+  d, lead, same, other, far = Drive(), {}, {}, {}, {}
+  got = d.step([(60.0, 0.4, True, lead), (72.0, 0.9, False, same), (60.0, 3.5, False, other), (50.0, -14.0, False, far)], 1.5)
+  assert got[0] == 0.0 and got[1] is None and abs(got[2] - 1.0) < 1e-6 and got[3] is None
+
+
+def test_the_lead_shows_when_the_model_is_unsure_and_for_a_moment_after():
+  d = Drive()
+  assert d.lead(0.05) is None and d.lead(0.3)[0] == 40.0 and d.lead(0.15)[0] == 40.0
+  assert d.lead(0.0, radar=True, x=50.0)[0] == 50.0  # what openpilot follows
+  assert d.lead(0.0)[0] == 50.0  # lost: a moment longer
+  for _ in range(round(sd.LEAD_HOLD_S / d.dt) + 2):
+    gone = d.lead(0.0)
+  assert gone is None and d.lead(0.9, x=170.0)[0] == sd.LEAD_FAR

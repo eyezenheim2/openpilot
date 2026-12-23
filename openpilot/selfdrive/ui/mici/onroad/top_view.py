@@ -173,6 +173,7 @@ def _regular_polygon(center: rl.Vector2, sides: int, radius: float, rotation_deg
 
 class TopView:
   DIST_SCALE, DIST_BLEND = DISPLAY_DIST_SCALE, DISPLAY_BLEND
+  LEAD_JUMP = 15.0  # m: a camera lead that jumps further than this is a different car
   PATH_WHEN_OFF = False  # draw the planned path when not engaged too
 
   def __init__(self, center_y: float = 0.5, cam_height: float = CAM_HEIGHT, cam_back: float = CAM_BACK, lane_spread: float = 1.0,
@@ -204,6 +205,7 @@ class TopView:
     self._lead_alpha = FirstOrderFilter(0.0, 0.15, dt)
     self._lead_look = self._new_look()  # (paint, body) of the camera lead, re-picked when it becomes a different car
     self._lead_born = 0.0
+    self._lead_slot: dict = {}  # as the tracked cars' own dicts: what sunset_drive.py remembers about where it's drawn
     self._lead_brake = FirstOrderFilter(0.0, 0.2, dt)
     self._camera_offset = 0.0
     self._counter = 0
@@ -241,21 +243,29 @@ class TopView:
       self._edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
 
     # lead from the vision model (camera), not radar
-    leads = sm['modelV2'].leadsV3
-    lead = leads[0] if len(leads) else None
-    visible = lead is not None and lead.prob > LEAD_MIN_PROB and len(lead.x) > 0 and 0.0 < lead.x[0] < 120.0
+    seen = self._camera_lead()
+    visible = seen is not None
     if visible:
-      x, y = float(lead.x[0]), float(lead.y[0]) + self._camera_offset
-      if not self._lead_x.initialized or self._lead_alpha.x < 0.02 or abs(y - self._lead_y.x) > 3.0 or abs(x - self._lead_x.x) > 15.0:
+      x, y = seen[:2]
+      if not self._lead_x.initialized or self._lead_alpha.x < 0.02 or abs(y - self._lead_y.x) > 3.0 or abs(x - self._lead_x.x) > self.LEAD_JUMP:
         self._lead_x.initialized = self._lead_y.initialized = False  # a different car: snap, don't slide
         self._lead_look = self._new_look()
         self._lead_born = rl.get_time()
+        self._lead_slot = {}
       self._lead_x.update(x)
       self._lead_y.update(y)
     self._lead_alpha.update(1.0 if visible else 0.0)
-    lead_accel = float(lead.a[0]) if visible and len(lead.a) else 0.0
+    lead_accel = seen[2] if visible else 0.0
     self._lead_brake.update(1.0 if lead_accel < LEAD_BRAKE_ACCEL else 0.0)
     self._update_objects()
+
+  def _camera_lead(self) -> tuple[float, float, float] | None:
+    """The car ahead as the model sees it: (m ahead, m to the right, accel), or None."""
+    leads = ui_state.sm['modelV2'].leadsV3
+    lead = leads[0] if len(leads) else None
+    if lead is None or lead.prob <= LEAD_MIN_PROB or len(lead.x) == 0 or not 0.0 < lead.x[0] < 120.0:
+      return None
+    return float(lead.x[0]), float(lead.y[0]) + self._camera_offset, float(lead.a[0]) if len(lead.a) else 0.0
 
   def _update_objects(self):
     """Tracked cars from the car's own sensors (Accord 11G), smoothed per track id."""
@@ -706,6 +716,14 @@ class TopView:
     """The road edges, lane lines and path to draw: here the model's own (sunset_drive.py steadies them)."""
     return [self._spread_line(e) for e in self._edges], [self._spread_line(ln) for ln in self._lanes], self._path
 
+  def _pick_cars(self, cars: list[tuple]) -> list[tuple]:
+    """Which cars to draw, as (x, y, look, alpha, is_lead, born, the car's own dict): here all of them."""
+    return cars
+
+  def _place_car(self, x: float, y: float, car: dict, is_lead: bool, to_display) -> tuple[float, float]:
+    """Where a car is drawn: here where it really is, closer (sunset_drive.py keeps it in its lane)."""
+    return to_display(x, y)
+
   def _draw_scene(self):
     status = ui_state.status
     sm = ui_state.sm
@@ -715,7 +733,7 @@ class TopView:
 
     # cars to draw: tracked cars from the car's sensors, plus the camera lead unless one of them is that car
     lead_a = self._lead_alpha.x if self._lead_x.initialized else 0.0
-    cars = []  # (x_rear, y, (paint, body), alpha, is_camera_lead)
+    cars = []  # (x_rear, y, (paint, body), alpha, is_camera_lead, born, its own dict)
     lead_matched = False
     for o in self._objects.values():
       x, y, a = o['x'].x, o['y'].x, o['alpha'].x
@@ -729,11 +747,12 @@ class TopView:
         else:
           o['look'] = self._lead_look
         lead_matched = True
-        cars.append((x, y, o['look'], a, True, o['born']))
+        cars.append((x, y, o['look'], a, True, o['born'], o))
       else:
-        cars.append((x, y, o['look'], a, False, o['born']))
+        cars.append((x, y, o['look'], a, False, o['born'], o))
     if lead_a > 0.02 and not lead_matched:
-      cars.append((self._lead_x.x, self._lead_y.x, self._lead_look, lead_a, True, self._lead_born))
+      cars.append((self._lead_x.x, self._lead_y.x, self._lead_look, lead_a, True, self._lead_born, self._lead_slot))
+    cars = self._pick_cars(cars)
 
     # draw other cars closer than they are (DISPLAY_DIST_SCALE of the real gap), keeping their lane:
     # their offset from our path is preserved, so on curves they stay on the road
@@ -752,7 +771,7 @@ class TopView:
         y += float(np.interp(x_d, drawn[:, 0], drawn[:, 1]) - np.interp(x, path[:, 0], path[:, 1]))
       return x_d, y
 
-    cars = [(*to_display(x, y), look, a, is_lead, born) for x, y, look, a, is_lead, born in cars]
+    cars = [(*self._place_car(x, y, car, is_lead, to_display), look, a, is_lead, born) for x, y, look, a, is_lead, born, car in cars]
     # the path stops at the nearest drawn car in our lane, whether the camera or the car's sensors reported it
     in_lane = [x for x, y, _, a, _, _ in cars if a > 0.5 and path.shape[0] >= 2 and abs(y - float(np.interp(x, drawn[:, 0], drawn[:, 1]))) < IN_LANE_Y]
     lead_disp_x = min(in_lane) if in_lane else None

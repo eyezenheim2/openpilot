@@ -3,8 +3,9 @@
 The road, the lane lines, the path and the other cars come from what the model and the car's sensors see, as in the top
 view (top_view.py), which this builds on. The sky, the hills and the roadside are only scenery. The world stands still and
 only the cars move: the camera is fixed, nothing scrolls by, and the road is the model's made steady (SteadyRoad), so it
-bends and shifts smoothly and only for a real change. No camera picture is drawn. It's sunset while it's light out and
-night when it's dark.
+bends and shifts smoothly and only for a real change. Our lane is always drawn equally wide, about twice our car, and
+every other car in the middle of the lane it's in, sliding over only when it really changes lanes. No camera
+picture is drawn. It's sunset while it's light out and night when it's dark.
 
 Our car is the Comet, an original low coupe: deep teal, an off-center copper stripe, a louvred rear window and one
 full-width tail light that's thin in the middle and flares toward the corners. It leans in turns, lifts its tail under
@@ -39,12 +40,24 @@ ROAD, SHOULDER = ((69, 60, 79), (30, 32, 46)), ((108, 78, 90), (38, 38, 58))
 SUN, LANE, EDGE = ((255, 232, 164), (214, 220, 240)), ((255, 228, 190), (255, 222, 178)), ((255, 170, 120), (255, 140, 104))
 
 # chase camera: behind our car and a little above it, looking slightly down
-CAM_HEIGHT, CAM_BACK = 3.1, 8.2  # m
-CAM_PITCH, CAM_FOVY = 8.2, 54.0  # deg
-CENTER_Y, CENTER_Y_PLAIN = 0.5, 0.41  # higher without the dashboard screen, clear of the gear letters
+CAM_HEIGHT, CAM_BACK = 4.5, 9.2  # m
+CAM_PITCH, CAM_FOVY = 10.0, 54.0  # deg
+CENTER_Y, CENTER_Y_PLAIN = 0.445, 0.37  # higher without the dashboard screen, clear of the gear letters
 CAR_WIDTH = 1.85  # m
-PATH_HALF = 0.72  # m
+PATH_HALF = 0.62  # m
+LANE_W = 3.3  # m: our lane as drawn, whatever its real width: as on the Honda's own display
+LANE_LIGHTER = ((92, 82, 102), (44, 47, 64))  # our lane's surface
 REAR = tv.EGO_CENTER_X - tv.EGO_LEN / 2  # m: our tail
+LANE_START = REAR + 1.3  # m: our lane's lines begin beside the car, not in front of the camera
+LINE_HALF = (0.035, 0.07)  # m: half a lane line's width, from no confidence to 100 %
+# the car ahead: shown even when the model is unsure of it, and a little while after it's lost
+LEAD_PROB, LEAD_PROB_KEEP, LEAD_HOLD_S = 0.2, 0.1, 1.5
+LEAD_FAR, LEAD_DRAWN_FAR = 120.0, 36.0  # m: counted no further than this, drawn no further than this
+# the other cars' lanes: 0 ours, -1 the one to the left ...
+LANE_LEAVE, LANE_LEAVE_S = 0.65, 0.6  # lanes away from the middle of its lane, this long: it changed lanes
+LANE_SLIDE_S = 0.9  # s it takes to slide over
+LANE_OFF = (2.8, 2.4)  # lanes from ours: further is off our road, not drawn (until it's back under the second)
+SAME_CAR = 6.0  # m: two cars this close in one lane are one car seen twice
 PALM_EVERY, POST_EVERY, SCENERY_FAR = 26.0, 13.0, 150.0  # m
 NIGHT_LIGHT = (12.0, 30.0)  # ui_state.light_sensor (0 dark to 100 bright): night below the first, sunset above the second
 # the steady road. FIT_X: where along the model's lines it's measured; ROAD_X: where it's drawn (m ahead)
@@ -82,7 +95,33 @@ class SteadyRoad:
     self._probs = [Steady(0.6, 0.08, dt) for _ in range(4)]
     self._edges = [Steady(1.2, 0.5, dt) for _ in range(2)]
     self._shift = Steady(0.5, 0.4, dt)
+    self._width = Steady(1.0, 0.1, dt)  # our lane's
     self.probs = np.zeros(4, dtype=np.float32)
+    self.moved = 0  # lanes we've moved to the right (_relabel())
+
+  @property
+  def width(self) -> float:
+    """Our lane's real width, m."""
+    return self._width.x or 3.6
+
+  def lane(self) -> tuple[float, float]:
+    """(middle, width) of our lane as drawn, m to the right of us."""
+    left, right = self._lanes[1].x, self._lanes[2].x
+    if left is None or right is None or not 2.0 < right - left < 6.0:
+      return 0.0, LANE_W
+    k = LANE_W / self.width
+    return (left + right) / 2 * k, (right - left) * k
+
+  def bend(self, x: float) -> float:
+    return (self._curve.x or 0.0) * x * x
+
+  def lanes_beside(self) -> tuple[int, int]:
+    """How many lanes there's road for to the left and right of ours, at least 1 and at most 2 (2 if unknown)."""
+    out, (mid, _) = [], self.lane()
+    mid *= self.width / LANE_W
+    for side, e in zip((-1, 1), self._edges, strict=True):
+      out.append(2 if e.x is None else min(2, max(1, round((side * (e.x - mid)) / self.width - 0.5))))
+    return out[0], out[1]
 
   def update(self, path: np.ndarray, lanes: list[np.ndarray], probs, edges: list[np.ndarray], stds):
     at = lambda ln: np.interp(FIT_X, ln[:, 0], ln[:, 1])
@@ -110,6 +149,8 @@ class SteadyRoad:
       if y is not None and (probs[i] > 0.2 or self._lanes[i].x is None):
         self._lanes[i].update(y)
       self._probs[i].update(probs[i])
+    if want[1] is not None and want[2] is not None and min(probs[1], probs[2]) > 0.3:
+      self._width.update(min(4.6, max(2.6, want[2] - want[1])))
     self.probs = np.array([p.x for p in self._probs], dtype=np.float32)
     for i, y in enumerate(edge_y):
       if y is not None and (self._edges[i].x is None or (i < len(stds) and stds[i] < 1.0)):
@@ -127,15 +168,17 @@ class SteadyRoad:
     k = min(cost, key=cost.get)
     if k == 0 or cost[k] > cost[0] - 1.5:
       return
+    self.moved += k
     probs = [s.x for s in self._probs]
     for i in range(4):
       self._lanes[i].x = now[i + k] if 0 <= i + k < 4 else want[i]
       self._probs[i].x = probs[i + k] if 0 <= i + k < 4 else 0.0
 
   def lines(self) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
-    """(road edges, lane lines, path) to draw, each (n, 2): x ahead, y to the right; empty if never seen."""
-    bend = (self._curve.x or 0.0) * ROAD_X ** 2
-    line = lambda y: np.column_stack((ROAD_X, bend + y)).astype(np.float32) if y is not None else np.zeros((0, 2), dtype=np.float32)
+    """(road edges, lane lines, path) to draw, each (n, 2): x ahead, y to the right; empty if never seen. All of it is
+    drawn so much narrower or wider that our lane is LANE_W."""
+    bend, k = self.bend(ROAD_X), LANE_W / self.width
+    line = lambda y: np.column_stack((ROAD_X, bend + y * k)).astype(np.float32) if y is not None else np.zeros((0, 2), dtype=np.float32)
     shown = [s.x for s, p in zip(self._lanes, self._probs, strict=True) if s.x is not None and (p.x or 0.0) > 0.2]
     edges = []
     for side, e in zip((-1, 1), self._edges, strict=True):  # the road is at least as wide as the lines on it
@@ -346,6 +389,7 @@ POST_SHAPE = np.array([(-0.06, 0), (0.06, 0), (0.06, 0.95), (-0.06, 0), (0.06, 0
 class SunsetDrive(tv.TopView):
   DIST_SCALE, DIST_BLEND = 0.36, 9.0  # the cars ahead closer than they are, so they're big enough to see from this low
   PATH_WHEN_OFF = True  # in grey
+  LEAD_JUMP = 30.0
 
   def __init__(self):
     super().__init__(comma_lines=True)
@@ -359,6 +403,11 @@ class SunsetDrive(tv.TopView):
     self._night = FirstOrderFilter(0.0, 1.5, dt, initialized=False)
     self._is_night = 0.0
     self._road = SteadyRoad(dt)
+    self._lead_x = FirstOrderFilter(0.0, 0.4, dt, initialized=False)  # calmer: an unsure lead's distance jumps about
+    self._lead_last: tuple | None = None
+    self._lead_seen = -1e9
+    self._moved = 0
+    self._dt = dt
     self._path_end = FirstOrderFilter(0.0, 0.5, dt, initialized=False)
     self._roll, self._lift = FirstOrderFilter(0.0, 0.35, dt), FirstOrderFilter(0.0, 0.25, dt)
     self._brake, self._glow = FirstOrderFilter(0.0, 0.08, dt), FirstOrderFilter(0.0, 0.3, dt)
@@ -415,6 +464,88 @@ class SunsetDrive(tv.TopView):
     self._draw_scene()
     self._draw_stop_sign_badge(rect)
 
+  # --- where the other cars are drawn
+  def _camera_lead(self) -> tuple[float, float, float] | None:
+    """The car ahead, also when the model is unsure of it: from the model, or what openpilot follows, or for a moment
+    where it was last."""
+    sm = ui_state.sm
+    if str(sm['carState'].gearShifter) == 'park':
+      return super()._camera_lead()
+    now, seen = rl.get_time(), None
+    leads = sm['modelV2'].leadsV3
+    lead = leads[0] if len(leads) else None
+    if lead is not None and len(lead.x) and lead.x[0] > 0.0 and lead.prob > (LEAD_PROB_KEEP if self._lead_last else LEAD_PROB):
+      seen = float(lead.x[0]), float(lead.y[0]) + self._camera_offset, float(lead.a[0]) if len(lead.a) else 0.0
+    elif sm.valid['radarState'] and sm['radarState'].leadOne.present:
+      one = sm['radarState'].leadOne
+      seen = float(one.dRel), -float(one.yRel), float(one.aLeadK)
+    if seen is not None:
+      self._lead_last, self._lead_seen = (min(seen[0], LEAD_FAR), *seen[1:]), now
+    elif now - self._lead_seen > LEAD_HOLD_S:
+      self._lead_last = None
+    return self._lead_last
+
+  def _lane_of(self, x: float, y: float) -> float:
+    """How many lanes to the right of the middle of ours a car is, by the model's own lines out there."""
+    at = lambda ln: float(np.interp(x, ln[:, 0], ln[:, 1]))
+    left, right, probs = self._lanes[1], self._lanes[2], self._lane_probs
+    if min(left.shape[0], right.shape[0]) >= 2 and len(probs) > 2 and min(probs[1], probs[2]) > 0.3:
+      mid = (at(left) + at(right)) / 2
+    else:
+      mid = at(self._path) if self._path.shape[0] >= 2 else 0.0
+    return (y - mid) / self._road.width
+
+  def _pick_cars(self, cars: list[tuple]) -> list[tuple]:
+    """Gives every car a lane, and leaves out those off our road and a car seen twice."""
+    moved, self._moved = self._road.moved - self._moved, self._road.moved
+    if moved:  # we're in another lane now: the others stay where they are on the road
+      for car in (*self._objects.values(), self._lead_slot):
+        if 'lane' in car:
+          car['lane'], car['at'] = car['lane'] - moved, car['at'] - moved
+    if str(ui_state.sm['carState'].gearShifter) == 'park':
+      return cars
+    left, right = self._road.lanes_beside()
+    now, taken, out = rl.get_time(), [], []
+    for x, y, look, a, is_lead, born, car in sorted(cars, key=lambda c: (not c[4], c[0])):  # the lead first, then near to far
+      lane = 0.0 if is_lead else self._lane_of(x, y)
+      if 'lane' not in car:
+        car['lane'] = round(lane)
+        car['at'], car['left'], car['off'], car['twice'] = float(car['lane']), None, False, False
+        car['show'] = FirstOrderFilter(1.0, 0.15, self._dt)
+      if is_lead:
+        car['lane'], car['left'] = 0, None
+      elif abs(lane - car['lane']) <= LANE_LEAVE:
+        car['left'] = None
+      elif car['left'] is None:
+        car['left'] = now
+      elif now - car['left'] >= LANE_LEAVE_S:
+        car['lane'], car['left'] = round(lane), None
+      car['off'] = abs(lane) > LANE_OFF[1 if car['off'] else 0]
+      drawn = min(right, max(-left, car['lane']))
+      step = self._dt / LANE_SLIDE_S
+      car['at'] += min(step, max(-step, drawn - car['at']))
+      near = SAME_CAR * (1.4 if car['twice'] else 1.0)
+      car['twice'] = any(lane2 == drawn and abs(x - x2) < max(near, 0.25 * x2 if lead2 else 0.0) for x2, lane2, lead2 in taken)
+      hide = car['off'] or car['twice']
+      if not hide:
+        taken.append((x, drawn, is_lead))
+      shown = car['show'].update(0.0 if hide else 1.0)
+      if shown > 0.02:
+        out.append((x, y, look, a * shown, is_lead, born, car))
+    return out
+
+  def _place_car(self, x: float, y: float, car: dict, is_lead: bool, to_display) -> tuple[float, float]:
+    x_d, y_d = to_display(x, y)
+    if str(ui_state.sm['carState'].gearShifter) == 'park' or 'at' not in car:
+      return x_d, y_d
+    if is_lead:
+      x_d = min(LEAD_DRAWN_FAR, max(x_d, tv.EGO_CENTER_X + tv.CAR_LEN / 2 + tv.MIN_DISPLAY_GAP))
+    mid, width = self._road.lane()
+    return x_d, self._road.bend(max(0.0, x_d)) + mid + car['at'] * width
+
+  def _line_half(self, prob: float) -> float:
+    return LINE_HALF[0] + (LINE_HALF[1] - LINE_HALF[0]) * min(1.0, max(0.0, prob))
+
   def _drawn_road(self) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
     return self._road.lines()
 
@@ -429,7 +560,7 @@ class SunsetDrive(tv.TopView):
       gradient(x0, y0, x1, y1, a, b, holes)
     night, focal = self._night.x, self._cam.focal
     # the sun ahead of us, sinking, cut by bands of haze; at night a small pale moon higher up
-    sx, r = self._cam.cx, rect.height * (0.135 - 0.095 * night)
+    sx, r = self._cam.cx, rect.height * (0.11 - 0.07 * night)
     sy = hor - r * (0.62 + 3.0 * night)
     tv._fan2d(_oval(sx, sy, r * 1.3, r * 1.3, 32), _rgba(self._c(SUN), 0.16))
     tv._fan2d(_oval(sx, sy, r, r, 40), _rgba(self._c(SUN)))
@@ -486,6 +617,11 @@ class SunsetDrive(tv.TopView):
       self._strips([(xs, yl - 1.2, yl, self._c(SHOULDER), 1.0, None), (xs, yl, yr, self._c(ROAD), 1.0, None), (xs, yr, yr + 1.2, self._c(SHOULDER), 1.0, None)])
     self._draw_roadside(edges)
     lines = []
+    ours = [self._extend_back(ln) for ln in lanes[1:3]]
+    if all(ln.shape[0] >= 2 for ln in ours):
+      xs, *_ = self._line(ours[0], 0.0, LANE_START, 120.0, None, 1.0)
+      yl, yr = (np.interp(xs, ln[:, 0], ln[:, 1]) for ln in ours)
+      lines.append((xs, yl, yr, self._c(LANE_LIGHTER), 0.85, None))
     for edge in edges:
       e = self._extend_back(edge)
       if e.shape[0]:
@@ -496,9 +632,8 @@ class SunsetDrive(tv.TopView):
       if ln.shape[0] == 0 or prob < 0.05:
         continue
       ours = i in (1, 2)
-      if ours:
-        lines.append(self._line(ln, 0.08 + 0.16 * prob, -tv.BEHIND, 60.0, self._c(LANE), 0.22 * prob))
-      lines.append(self._line(ln, self._line_half(prob), -tv.BEHIND, 120.0, self._c(LANE), 0.95 * min(1.0, prob * 1.4), None if ours else (12.0, 3.0)))
+      lines.append(self._line(ln, self._line_half(prob), LANE_START if ours else -tv.BEHIND, 120.0, self._c(LANE),
+                              0.95 * min(1.0, prob * 1.4), None if ours else (12.0, 3.0)))
     self._strips(lines)
 
   def _line(self, line: np.ndarray, half: float, x0: float, x1: float, rgb, a: float, dash: tuple | None = None) -> tuple:
@@ -509,7 +644,7 @@ class SunsetDrive(tv.TopView):
       starts = np.arange(math.floor(x0 / every), math.ceil(x1 / every)) * every
       xs = np.clip(np.column_stack((starts, starts + on)).reshape(-1), x0, x1)
     else:
-      d0 = x0 - 2.5  # closer together near the camera, where a line bends most on the screen
+      d0 = x0 if x0 == LANE_START else x0 - 2.5  # closer together near the camera, where a line bends most on the screen
       xs = d0 + 2.5 * (max(x1 - d0, 3.0) / 2.5) ** LINE_STEPS
     ys = np.interp(xs, line[:, 0], line[:, 1])
     return xs, ys - half, ys + half, rgb, a, dash
