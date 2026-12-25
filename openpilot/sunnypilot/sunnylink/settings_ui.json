@@ -1714,7 +1714,7 @@
               "key": "OnroadStyle",
               "widget": "multiple_button",
               "title": "Onroad View",
-              "description": "Normal: camera with lane lines and path. GTA: GTA VI-style color grade with your car, the lead car and a blue path; on the comma 3X it is Sunset Drive, a drawn road at sunset seen from behind your car. Top View: bird's-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Visual only; it does not affect driving in any way.",
+              "description": "Normal: camera with lane lines and path. GTA: GTA VI-style color grade with your car, the lead car and a blue path; on the comma 3X it is Sunset Drive, a drawn road at sunset seen from behind your car. Top View: bird's-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Dual Zoom (comma 3X only): the camera cropped in on the road, tap to switch between the narrow and the wide camera, swipe left for the menu. Visual only; it does not affect driving in any way.",
               "options": [
                 {
                   "value": 0,
@@ -1727,6 +1727,10 @@
                 {
                   "value": 2,
                   "label": "Top View"
+                },
+                {
+                  "value": 4,
+                  "label": "Dual Zoom"
                 }
               ]
             },

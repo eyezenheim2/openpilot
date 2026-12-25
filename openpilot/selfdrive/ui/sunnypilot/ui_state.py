@@ -65,7 +65,7 @@ class UIStateSP:
     self.onroad_brightness_timer: int = 0
     self.onroad_brightness_timer_param: int = 0
     self.rainbow_path: bool = False
-    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view
+    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view, 4 Dual Zoom (3X)
     self.parked_characters: int = 0  # 0 ghosts, 1 road crew, 2 pocket critters, 3 a mix (critters.py)
     self.road_name_toggle: bool = False
     self.rocket_fuel: bool = False
