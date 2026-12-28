@@ -3,12 +3,14 @@
 The camera and openpilot's path stay full screen; dark glass panels sit over it, like a car's instrument cluster:
   - left panel: MAX (the cruise set speed, purple with the locked speed while a speed lock is on), the speed limit sign,
     the speed (purple digits and the padlock while a speed lock is on, as before), the unit, acceleration, openpilot's
-    gas / brake request (the label lights while your foot is on that pedal), PRNDL, and four buttons: Blendful, Speed
+    gas / brake request (the label lights while your foot is on that pedal) and PRNDL, or in their place the left USB side
+    camera live while it has a picture, and four buttons: Blendful, Speed
     Lock, Accel Boost and Learn Boost (panel_buttons.py), green while on; a tap switches one
   - top bar: the road name, the time, Wi-Fi / cell with the upload arrow, and the blind-spot camera's REC / SD tag
   - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
-    the lead car (distance, its speed, how fast you're closing) with the follow distance (the Honda-style icon: the car ahead over 1-3 bars), steering (angle, desired,
-    lateral accel, torque), the comma's temperature and free space, and FOLLOW DISTANCE: three tiles (1 BAR, 2 BARS,
+    the lead car (distance, its speed, how fast you're closing) with the follow distance (the Honda-style icon: the car ahead over 1-3 bars), the right USB
+    side camera live (a tap on either side's shows it full screen for a while), or with no picture from it, steering (angle, desired, lateral
+    accel, torque), the comma's temperature and free space, and FOLLOW DISTANCE: three tiles (1 BAR, 2 BARS,
     3 BARS) with how close each bar follows (FollowCloser1Bar/2Bar/3Bar, as in sunnylink): 0% is stock, 100% the closest
     allowed (half the stock gap; never under 1.0 s at freeway speed). The bar you're on is lit green; a tap steps that
     bar 10% closer (0, 10 ... 100, then back to 0)
@@ -24,6 +26,7 @@ import raylib_nb as rl
 from zoneinfo import ZoneInfo
 
 from openpilot.common.constants import CV
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.gps_clock import gps_clock
 from openpilot.selfdrive.ui.onroad.hud_renderer import LOCK_PURPLE, LOCK_W, LOCK_TOP, LOCK_BOTTOM, _draw_padlock, \
   speed_lock_level, speed_lock_speed
@@ -64,6 +67,7 @@ NA = "--"
 FOLLOW_KEYS = ("FollowCloser1Bar", "FollowCloser2Bar", "FollowCloser3Bar")
 FOLLOW_MIN, FOLLOW_MAX, FOLLOW_STEP = 0, 100, 10  # 0: stock gap, 100: the closest allowed (half of stock)
 FOLLOW_Y, FOLLOW_H, FOLLOW_GAP = 806, 110, 14  # px down the right panel, tile height, gap between tiles
+SIDE_CAM_X, SIDE_CAM_Y, SIDE_CAM_SIZE = 20, 454, (400, 225)  # each side camera's place in its panel, level with the other
 FOLLOW_FLASH_S = 1.2  # a tapped tile glows this long
 
 
@@ -138,6 +142,9 @@ class ClusterUI:
     self._follow_values = [FOLLOW_MIN] * 3
     self._next_follow_read = 0.0
     self.buttons = PanelButtons()
+    self._side_cams = (None, None)  # the left and right cameras' views with a picture to show this frame, or None
+    self._side_cams_drawn: set[str] = set()  # "left", "right"
+    self._side_cam_failed = False  # set if drawing it ever errors: the usual numbers instead
 
   # ---------- layout ----------
   @staticmethod
@@ -179,6 +186,20 @@ class ClusterUI:
         self._follow_flash = (i, time.monotonic())
         return True
     return False
+
+  @classmethod
+  def side_cam_rect(cls, r: rl.Rectangle, side: str) -> rl.Rectangle:
+    p = cls.left_rect(r) if side == "left" else cls.right_rect(r)
+    return rl.Rectangle(p.x + SIDE_CAM_X, p.y + SIDE_CAM_Y, *SIDE_CAM_SIZE)
+
+  def side_cam_tap(self, r: rl.Rectangle, x: float, y: float) -> str:
+    """Which side camera's picture a tap was on ("left", "right"), "" for neither."""
+    if self.panels_shown:
+      for side in self._side_cams_drawn:
+        t = self.side_cam_rect(r, side)
+        if t.x <= x <= t.x + t.width and t.y <= y <= t.y + t.height:
+          return side
+    return ""
 
   def button_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
     """A tap on one of the speed panel's buttons switches its setting. True if the tap was on one."""
@@ -235,11 +256,14 @@ class ClusterUI:
         rl.draw_rectangle_rounded(rl.Rectangle(x, y, fw, h), 1.0, 8, color)
 
   # ---------- render ----------
-  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool, camera: bool = False, still=None) -> None:
+  def render(self, r: rl.Rectangle, hud, dm_warning: bool, dm_active: bool, camera: bool = False, still=None,
+             side_cams=(None, None)) -> None:
     """`camera`: a side / rear camera's picture fills the view (a blinker, the high-beam stalk or a swipe): only the
     bottom bar and the blind-spot glow are drawn, so the picture isn't hidden under the panels. `still`: ready pictures of
-    the side panels (still_panels.py), to paste instead of drawing them."""
+    the side panels (still_panels.py), to paste instead of drawing them. `side_cams`: the left and
+    right cameras' views (blindspot_indicator.py), each None without a picture, for the panel on its side."""
     sm = ui_state.sm
+    self._side_cams, self._side_cams_drawn = side_cams, set()
     self._check_files()
     self._pasted = still is not None and not camera
     if self._pasted:
@@ -342,6 +366,15 @@ class ClusterUI:
       _draw_padlock(x0 + sw + 22, lock_y0, rl.Color(*LOCK_PURPLE, round(255 * k)), rl.Color(0, 0, 0, round(140 * k)))
     self._label("KM/H" if ui_state.is_metric else "MPH", x0, sy + 240, 32, LABEL)
 
+    if not self._draw_side_cam(p, "left"):
+      self._draw_motion(x0, y0, inner, sm)
+
+    # the buttons: Blendful, Speed Lock and the two boosts (where fuel, the 12 V battery, altitude and heading were)
+    self._divider(p, y0 + 756)
+    self.buttons.render(time.monotonic(), p, PAD)
+
+  def _draw_motion(self, x0: float, y0: float, inner: float, sm) -> None:
+    """Acceleration, openpilot's gas / brake request and PRNDL."""
     # acceleration
     cs = sm['carState']
     y = y0 + 470
@@ -384,10 +417,6 @@ class ClusterUI:
       if on:
         rl.draw_circle_v(rl.Vector2(lx + lw / 2, y + 44), 34, GREEN_SOFT)
       self._text(self._bold, letter, lx, y + 20, 46, WHITE if on else DIM)
-
-    # the buttons: Blendful, Speed Lock and the two boosts (where fuel, the 12 V battery, altitude and heading were)
-    self._divider(p, y0 + 756)
-    self.buttons.render(time.monotonic(), p, PAD)
 
   # ---------- right: driver, lead, steering, device ----------
   def _draw_right(self, p: rl.Rectangle, sm, dm_warning: bool, dm_active: bool) -> None:
@@ -436,24 +465,9 @@ class ClusterUI:
     self._cell(x0, y, "LEAD SPEED", lead_speed, speed_unit)
     self._cell(col2, y, "CLOSING", closing, speed_unit, ccol)
 
-    # steering
     self._divider(p, y0 + 440)
-    y = y0 + 464
-    self._label("STEERING", x0, y, 22)
-    cs = sm['carState']
-    angle = f"{float(cs.steeringAngleDeg):.1f}"
-    desired, lat = self._steer_values(sm)
-    torque = NA
-    try:
-      if sm['carControl'].latActive:
-        torque = f"{round(abs(float(sm['carOutput'].actuatorsOutput.torque)) * 100)}"
-    except Exception:
-      pass
-    y += 44
-    self._cell(x0, y, "ANGLE", angle, "°")
-    self._cell(col2, y, "DESIRED", desired[0], desired[1])
-    self._cell(x0, y + 96, "LAT ACCEL", lat[0], lat[1])
-    self._cell(col2, y + 96, "TORQUE", torque, "%")
+    if not self._draw_side_cam(p, "right"):
+      self._draw_steering(x0, col2, y0, sm)
 
     # the comma itself
     self._divider(p, y0 + 686)
@@ -477,6 +491,38 @@ class ClusterUI:
     # (the blind-spot camera's REC / SD shows in the top bar)
 
     self._draw_follow(p, sm)
+
+  def _draw_side_cam(self, p: rl.Rectangle, side: str) -> bool:
+    """That side camera's picture in panel `p`. False if there's none to show."""
+    view = self._side_cams[0 if side == "left" else 1]
+    if view is None or self._side_cam_failed:
+      return False
+    try:
+      view.draw_inside(rl.Rectangle(p.x + SIDE_CAM_X, p.y + SIDE_CAM_Y, *SIDE_CAM_SIZE))
+    except Exception:
+      cloudlog.exception("the dashboard's side camera failed, the usual numbers instead")
+      self._side_cam_failed = True
+      return False
+    self._side_cams_drawn.add(side)
+    return True
+
+  def _draw_steering(self, x0: float, col2: float, y0: float, sm) -> None:
+    y = y0 + 464
+    self._label("STEERING", x0, y, 22)
+    cs = sm['carState']
+    angle = f"{float(cs.steeringAngleDeg):.1f}"
+    desired, lat = self._steer_values(sm)
+    torque = NA
+    try:
+      if sm['carControl'].latActive:
+        torque = f"{round(abs(float(sm['carOutput'].actuatorsOutput.torque)) * 100)}"
+    except Exception:
+      pass
+    y += 44
+    self._cell(x0, y, "ANGLE", angle, "°")
+    self._cell(col2, y, "DESIRED", desired[0], desired[1])
+    self._cell(x0, y + 96, "LAT ACCEL", lat[0], lat[1])
+    self._cell(col2, y + 96, "TORQUE", torque, "%")
 
   def _draw_follow(self, p: rl.Rectangle, sm) -> None:
     """FOLLOW DISTANCE: a tile per bar with its gap as a percent of stock; the bar you're on lit green."""

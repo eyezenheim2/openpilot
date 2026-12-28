@@ -1,5 +1,6 @@
 import io
 import struct
+from types import SimpleNamespace
 
 from PIL import Image
 
@@ -161,6 +162,39 @@ def test_peek_until_reads_the_screens_swipe(tmp_path):
   assert b.peek_until(str(p)) == 0.0
   p.write_text("garbage")
   assert b.peek_until(str(p)) == 0.0
+
+
+def test_dashboard_cameras_each_on_its_side():
+  assert b.dashboard_cameras({None: 'cam'}, True) == [('cam', True)]  # one camera, saved as the right one
+  assert b.dashboard_cameras({None: 'cam'}, False) == [('cam', False)]
+  assert b.dashboard_cameras({'left': 'L', 'right': 'R', 'rear': 'B'}, False) == [('L', False), ('R', True)]
+  assert b.dashboard_cameras({'rear': 'B'}, False) == []
+
+
+def test_dashboard_pictures_take_turns():
+  left, right = (SimpleNamespace(frame=b'x', last_frame_t=0.0, total=0) for _ in range(2))
+  cams, seen, served, made = [(left, False), (right, True)], {}, {}, {False: 0, True: 0}
+  for i in range(200):  # both cameras send frames faster than pictures are made
+    now = 1.0 + i / 16
+    for c in (left, right):
+      c.total, c.last_frame_t = i + 1, now
+    cam, side = b.next_picture(cams, seen, served, now)
+    seen[id(cam)] = cam.total
+    made[side] += 1
+  assert made == {False: 100, True: 100}
+  right.last_frame_t = 0.0  # the right one stops: the left one goes on
+  left.total += 1
+  assert b.next_picture(cams, seen, served, now + 0.1) == (left, False)
+  assert b.next_picture(cams, seen | {id(left): left.total}, served, now + 0.1) == (None, False)  # nothing new
+
+
+def test_peek_left(tmp_path):
+  p = tmp_path / 'peek'
+  assert not b.peek_left(str(p))
+  p.write_text("1234.500")
+  assert not b.peek_left(str(p)) and b.peek_until(str(p)) == 1234.5
+  p.write_text("1234.500 left")
+  assert b.peek_left(str(p)) and b.peek_until(str(p)) == 1234.5
 
 
 def test_peek_shows_the_side_camera_like_signalling_right():

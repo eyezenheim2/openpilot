@@ -335,13 +335,46 @@ def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_ri
   return slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front'), False
 
 
+def dashboard_cameras(slots: dict, lone_right: bool) -> list:
+  """The side cameras for the car dashboard's always-on pictures (cluster_ui.py), each in the panel on its own side:
+  [(slot, whether it's the right one)], up to one per side. An only camera is the side its port is saved as."""
+  only = slots.get(None)
+  left = slots.get('left') or (None if lone_right else only)
+  right = slots.get('right') or (only if lone_right else None)
+  return [(cam, side) for cam, side in ((left, False), (right, True)) if cam is not None]
+
+
+def has_new_frame(cam, seen: dict, now: float) -> bool:
+  """Whether the camera sent a frame in the last second that no preview was made of (seen: id(slot) -> frame total)."""
+  return cam is not None and cam.frame is not None and cam.last_frame_t is not None and now - cam.last_frame_t < 1.0 and \
+    seen.get(id(cam)) != cam.total
+
+
+def next_picture(cams: list, seen: dict, served: dict, now: float):
+  """Whose turn it is of dashboard_cameras(): the side served longest ago that has a new frame, so both get as many."""
+  for cam, right in sorted(cams, key=lambda c: served.get(c[1], 0.0)):
+    if has_new_frame(cam, seen, now):
+      served[right] = now
+      return cam, right
+  return None, False
+
+
 def peek_until(path: str = PEEK_PATH) -> float:
   """When the screen's side camera peek ends (time.monotonic(), shared by all processes), 0 if none."""
   try:
     with open(path) as f:
-      return float(f.read().strip() or 0)
+      return float((f.read().split() or [0])[0])
   except (OSError, ValueError):
     return 0.0
+
+
+def peek_left(path: str = PEEK_PATH) -> bool:
+  """Whether the peek is of the left camera (its picture on the dashboard was tapped: "<until> left")."""
+  try:
+    with open(path) as f:
+      return f.read().split()[1:] == ['left']
+  except OSError:
+    return False
 
 
 def stalk_pushed(frames) -> bool | None:
@@ -538,6 +571,7 @@ def main():
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
+  dashboard = params.get_bool("ClusterUI")  # its panels always show the side cameras
   fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
   rec_dir: Path | None = None
   recorded_s = 0.0  # seconds of video written (the longest camera's)
@@ -547,7 +581,8 @@ def main():
   previews = PreviewMaker()
   turns: dict[str, int] = {}  # cameras mounted on their side: their pictures turned (cameras.py turn)
   flips: set[str] = set()  # cameras shown as they film, not mirrored (cameras.py flip)
-  preview_src = (None, -1)  # (camera slot, its frame total) of the last preview: only new frames make one
+  preview_seen: dict[int, int] = {}  # id(camera slot) -> its frame total at its last preview: only new frames make one
+  preview_served: dict[bool, float] = {}  # when the dashboard's left (False) and right (True) pictures were last made
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
   pushed: bool | None = None  # HIGH_BEAM_HOLD in the last STALK_STATUS seen (None: none seen yet)
   rear_until = 0.0  # the rear camera fills the screen until then
@@ -582,7 +617,7 @@ def main():
   signal.signal(signal.SIGINT, on_stop)
   signal.signal(signal.SIGTERM, on_stop)
   next_status = next_rec = next_preview = next_params = 0.0
-  peek_end, next_peek = 0.0, 0.0  # the comma 3X's swipe right (PEEK_PATH), read a few times a second
+  peek_end, next_peek, peek_is_left = 0.0, 0.0, False  # the comma 3X's swipe right (PEEK_PATH), read a few times a second
   sharing, next_share_check = False, 0.0  # home sentry wants the frames for comma connect (usb_share.py)
   stop_signs, next_sign_frame = False, 0.0  # YoloStopSign: the front camera's newest frame for stopsignd.py
   side_pics = params.get_bool(side_rec.PARAM)  # SideCamRecord: the right camera's pictures for YOLO (side_rec.py)
@@ -621,6 +656,7 @@ def main():
       if now >= next_params:
         record = params.get_bool("BlindspotCamRecord") or sentry  # sentry records whatever Record says
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
+        dashboard = params.get_bool("ClusterUI")
         if params.get_bool(LONE_RIGHT_PARAM) != lone_right_param:
           lone_right_param, next_cams = not lone_right_param, 0.0  # switched in settings: re-check which side right away
         sentry = params.get_bool("BlindspotCamSentry")
@@ -951,23 +987,28 @@ def main():
       # its port is saved as, left unless it's the right one);
       # with no blinker, the rear camera for a while after a flash
       if now >= next_peek:
-        peek_end, next_peek = peek_until(), now + 0.2
+        peek_end, next_peek, peek_is_left = peek_until(), now + 0.2, peek_left()
       peek = now < peek_end  # the comma 3X's swipe right: the side camera, whatever BlindspotCamView says
       if (view or peek) and now >= next_preview and slots:
         blinker = (sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)) or peek
         stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
         rear = not blinker and now < rear_until and stalk_cam is not None
-        src, right = view_camera(slots, bool(sm.seen['carState'] and sm['carState'].rightBlinker) or peek, rear, stalk_cam, lone_right)
-        fresh = src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0
-        if fresh and preview_src != (id(src), src.total):
+        to_right = (not peek_is_left) if peek else bool(sm.seen['carState'] and sm['carState'].rightBlinker)
+        src, right = view_camera(slots, to_right, rear, stalk_cam, lone_right)
+        # the dashboard's pictures, left and right in turn: with nothing filling the screen, or when the side being
+        # signalled has no camera
+        both = dashboard_cameras(slots, lone_right) if dashboard and (src is None or not (blinker or rear)) else []
+        if both:
+          src, right = next_picture(both, preview_seen, preview_served, now)
+        if has_new_frame(src, preview_seen, now):
           side = src.role or ('right' if lone_right else 'left')  # a lone camera: the side it shows on
           mirror = (src.role != 'front') != (side in flips)
-          previews.submit(ensure_dht(src.frame), preview_size(src.size, PREVIEW_HD and bool(blinker or rear)), mirror, turns.get(side, 0),
+          previews.submit(ensure_dht(src.frame), preview_size(src.size, PREVIEW_HD and bool(blinker or rear) and not both), mirror, turns.get(side, 0),
                           RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
-          preview_src = (id(src), src.total)
+          preview_seen[id(src)] = src.total
           # 0.8 of the interval: a camera frame landing just early isn't held back a whole tick (the new-frame check
           # above keeps it from going over the camera's own rate)
-          next_preview = now + 0.8 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
+          next_preview = now + 0.8 / (PREVIEW_FPS * len(both) if both else PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
     outcome = 'reconnecting' if restart else 'done'
   except KeyboardInterrupt:
     outcome = 'done'

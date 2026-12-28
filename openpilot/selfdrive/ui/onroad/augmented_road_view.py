@@ -79,6 +79,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._sunset_failed = False  # set if it ever errors; we fall back to the camera view
     self._press_pos: tuple[float, float] | None = None
     self._side_from, self._side_until = 0.0, 0.0  # the side camera peek (a swipe right), time.monotonic()
+    self._peek_left = False  # the peek is of the left camera (its picture on the dashboard was tapped)
     self._side_views = None  # (right camera, left or only camera) views, made on first use
     self._four_icons = None  # the comma four's driving screen icons (four_icons.py), made on first use
     self._four_icons_failed = False  # set if they ever error: the screen goes on without them
@@ -319,6 +320,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       try:
         if self._cluster.follow_tap(self._content_rect, mouse_pos.x, mouse_pos.y, ui_state.params):
           return
+        if side := self._cluster.side_cam_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
+          self._tap_bar.close()
+          self._set_side_peek(now, now + SIDE_PEEK_S, left=side == "left")
+          return
         if self._cluster.button_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
           return
       except Exception:
@@ -376,14 +381,29 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     sm = ui_state.sm
     return float(sm['vehicleParameters'].steerRatio) if sm.valid['vehicleParameters'] else 0.0
 
-  def _set_side_peek(self, now: float, until: float) -> None:
+  def _set_side_peek(self, now: float, until: float, left: bool = False) -> None:
     from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PEEK_PATH
-    self._side_from, self._side_until = now, until
+    self._side_from, self._side_until, self._peek_left = now, until, left
     try:
       with open(PEEK_PATH, 'w') as f:
-        f.write(f"{until:.3f}")
+        f.write(f"{until:.3f}" + (" left" if left else ""))
     except OSError:
       pass
+
+  def _side_cameras(self):
+    if self._side_views is None:
+      from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator, PREVIEW_PATH, RIGHT_PREVIEW_PATH
+      self._side_views = (BlindspotIndicator(RIGHT_PREVIEW_PATH), BlindspotIndicator(PREVIEW_PATH))
+    return self._side_views
+
+  def _fresh_side_cameras(self) -> tuple:
+    """(left, right): the side cameras' views that have a picture now, None for one that hasn't."""
+    try:
+      right, left = self._side_cameras()
+      return left if left.fresh() else None, right if right.fresh() else None
+    except Exception:
+      cloudlog.exception("reading the side cameras' pictures failed")
+      return None, None
 
   def _draw_side_peek(self) -> bool:
     """The side camera full screen after a swipe right, under the speed and openpilot's alerts. True while its picture
@@ -391,11 +411,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     now = time.monotonic()
     if now >= self._side_until:
       return False
-    if self._side_views is None:
-      from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator, PREVIEW_PATH, RIGHT_PREVIEW_PATH
-      self._side_views = (BlindspotIndicator(RIGHT_PREVIEW_PATH), BlindspotIndicator(PREVIEW_PATH))
-    right, left = self._side_views
-    return right.render_view(self._content_rect, True, full=True) or left.render_view(self._content_rect, True, full=True)
+    right, left = self._side_cameras()
+    first, second = (left, right) if self._peek_left else (right, left)
+    return first.render_view(self._content_rect, True, full=True) or second.render_view(self._content_rect, True, full=True)
 
   def _draw_no_side_picture(self) -> None:
     """Over the road, after a swipe right that brought no picture."""
@@ -439,8 +457,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
         self._cluster = ClusterUI()
       warning, active = self._dm_state()
+      # the side cameras' newest pictures, each for the panel on its side (none while a camera fills the view)
+      side_cams = (None, None) if camera else self._fresh_side_cameras()
       self._cluster.render(self._content_rect, self._hud_renderer, warning, active, camera=camera,
-                           still=self._still if self._still.holes else None)
+                           still=self._still if self._still.holes else None, side_cams=side_cams)
+      if any(side_cams):
+        self._new_frame = True  # rl.cpu.nv12 keeps the last picture it drew: the side camera's, not the road's
       return True
     except Exception:
       cloudlog.exception("the car dashboard screen failed, back to the regular screen")

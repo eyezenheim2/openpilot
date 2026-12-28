@@ -260,6 +260,19 @@ class BlindspotIndicator:
     rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
     return True
 
+  def fresh(self) -> bool:
+    """Reads the newest picture. True if there is one to show."""
+    return self._update_preview()
+
+  def draw_inside(self, box: rl.Rectangle) -> None:
+    """The picture whole inside `box`, its shape kept, black beside it (after fresh())."""
+    tw, th = self._pic_size
+    scale = min(box.width / tw, box.height / th)
+    w, h = tw * scale, th * scale
+    rl.draw_rectangle_rec(box, rl.BLACK)
+    self._draw_picture(rl.Rectangle(box.x + (box.width - w) / 2, box.y + (box.height - h) / 2, w, h))
+    rl.draw_rectangle_lines_ex(box, 3, rl.Color(255, 176, 0, 230))
+
   def _render_full(self, content: rl.Rectangle) -> None:
     """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly. A tall picture
     (a camera mounted on its side, turned upright) is shown whole instead, full height with black at the sides:
