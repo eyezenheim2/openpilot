@@ -260,9 +260,21 @@ class BlindspotIndicator:
     rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
     return True
 
-  def fresh(self) -> bool:
-    """Reads the newest picture. True if there is one to show."""
-    return self._update_preview()
+  def fresh(self, stale_s: float = PREVIEW_STALE_S) -> bool:
+    """Reads the newest picture. True if there is one to show, no older than `stale_s`."""
+    return self._update_preview() and time.monotonic() - self._preview_new_at < stale_s
+
+  def draw_covering(self, box: rl.Rectangle, cut: float, cut_left: bool) -> None:
+    """The picture filling `box` without `cut` of its width at the left (or right) edge, its shape kept (after fresh()).
+    What's over the box's edges is up to the caller's scissor. A tall picture is shown whole."""
+    tw, th = self._pic_size
+    if th > tw:
+      self.draw_inside(box)
+      return
+    scale = max(box.width / (tw * (1 - cut)), box.height / th)
+    w, h = tw * scale, th * scale
+    x = box.x + box.width - w if cut_left else box.x
+    self._draw_picture(rl.Rectangle(x, box.y + (box.height - h) / 2, w, h))
 
   def draw_inside(self, box: rl.Rectangle) -> None:
     """The picture whole inside `box`, its shape kept, black beside it (after fresh())."""

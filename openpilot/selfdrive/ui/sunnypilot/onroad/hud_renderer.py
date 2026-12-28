@@ -38,6 +38,7 @@ class HudRendererSP(HudRenderer):
     self.speed_renderer = SpeedRenderer()
     self._torque_bar = TorqueBar(scale=3.0, always=True)
 
+    self.cam_view: bool = False  # set by augmented_road_view: Cam View (cam_view.py) has no room for the steering arc
     self.cluster_failed: bool = False  # set by augmented_road_view if the car dashboard screen ever errors
     self.pcm_cruise_speed: bool = True
     self.show_icbm_status: bool = False
@@ -154,6 +155,6 @@ class HudRendererSP(HudRenderer):
     its own panels; here only the steering arc (kept just above its bottom bar) and sunnypilot's round alerts (kept left
     of its right panel) are drawn."""
     from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI, MARGIN, PANEL_W
-    if ui_state.torque_bar:
+    if ui_state.torque_bar and not self.cam_view:
       self._torque_bar.render(rl.Rectangle(rect.x, rect.y, rect.width, rect.height - ClusterUI.arc_bottom_room()))
     self.circular_alerts_renderer.render(rl.Rectangle(rect.x, rect.y, rect.width - PANEL_W - MARGIN, rect.height))

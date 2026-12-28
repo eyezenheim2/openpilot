@@ -81,11 +81,13 @@ VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of on
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
 VIDEO_SYNC_EVERY = 2.0  # s: video is forced onto the storage this often, so a power cut loses at most ~2 s
                         # (Linux otherwise holds new data in memory for up to ~30 s). ~260 kB per sync.
+CAM_VIEW_STYLE = 5  # OnroadStyle: the driving screen with both side cameras large (cam_view.py), as they film, not mirrored
 PREVIEW_FPS = 8.0  # the small always-on view, and the blinker view's picture kept ready
 # while a blinker is on and the side camera fills the screen: every new camera frame, up to as often as the screen draws
 # (the comma 3X draws 20 times a second, the four 60; the cameras send up to 30). Was 15 on a timer: with the 3X
 # drawing 20, every 4th picture showed twice, and timer ticks between camera frames repeated or skipped some (Dec 17 2026)
 PREVIEW_FPS_BLINKER = 20.0 if HARDWARE.get_device_type() == 'tizi' else 30.0
+PREVIEW_FPS_DASHBOARD = PREVIEW_FPS_BLINKER  # each of the car dashboard's two small live pictures: also all the screen draws
 STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
 PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many commas lose power when the car turns off,
@@ -285,11 +287,12 @@ def preview_nv12(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE, mirror: bool
 class PreviewMaker:
   """Makes and writes the screen's pictures on its own thread, so saving the video to the card (which can block for a
   moment) doesn't hold them up: on Dec 17 2026 a 1080p camera's picture reached the screen ~17 times a second, some
-  ~0.25 s apart. Only the newest frame waits: one handed over while a picture is being made replaces any older one.
+  ~0.25 s apart. Only the newest frame of each picture (path) waits: one handed over while another is being made
+  replaces any older one of the same camera, not the other camera's.
   (Pillow lets other threads run while it decodes.)"""
   def __init__(self):
     self._cv = threading.Condition()
-    self._job = None
+    self._jobs: dict[str, tuple] = {}  # path -> the frame to make it of, the longest waiting first
     self._stop = False
     self.count = 0
     self._thread = threading.Thread(target=self._run, name='blindspot-preview', daemon=True)
@@ -297,7 +300,7 @@ class PreviewMaker:
 
   def submit(self, jpeg: bytes, size: tuple[int, int], mirror: bool, turn: int, path: str) -> None:
     with self._cv:
-      self._job = (jpeg, size, mirror, turn, path)
+      self._jobs[path] = (jpeg, size, mirror, turn)  # keeps its place in line
       self._cv.notify()
 
   def stop(self) -> None:
@@ -309,12 +312,12 @@ class PreviewMaker:
   def _run(self) -> None:
     while True:
       with self._cv:
-        while self._job is None and not self._stop:
+        while not self._jobs and not self._stop:
           self._cv.wait()
         if self._stop:
           return
-        jpeg, size, mirror, turn, path = self._job
-        self._job = None
+        path = next(iter(self._jobs))
+        jpeg, size, mirror, turn = self._jobs.pop(path)
       if (nv12 := preview_nv12(jpeg, size, mirror, turn)) is not None:
         self.count += 1
         write_preview(nv12, self.count, turned_size(size, turn), path)
@@ -335,6 +338,14 @@ def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_ri
   return slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front'), False
 
 
+def mirrored(role: str | None, side: str, flips: set[str], cam_view: bool) -> bool:
+  """Whether to mirror a camera's picture like a side mirror: all but the front one, unless set to be shown as it films
+  (cameras.py flip). Cam View shows both sides as they film, the full screen view too, so they always match."""
+  if cam_view and side in ('left', 'right') and role not in ('front', 'rear'):
+    return False
+  return (role != 'front') != (side in flips)
+
+
 def dashboard_cameras(slots: dict, lone_right: bool) -> list:
   """The side cameras for the car dashboard's always-on pictures (cluster_ui.py), each in the panel on its own side:
   [(slot, whether it's the right one)], up to one per side. An only camera is the side its port is saved as."""
@@ -350,11 +361,13 @@ def has_new_frame(cam, seen: dict, now: float) -> bool:
     seen.get(id(cam)) != cam.total
 
 
-def next_picture(cams: list, seen: dict, served: dict, now: float):
-  """Whose turn it is of dashboard_cameras(): the side served longest ago that has a new frame, so both get as many."""
-  for cam, right in sorted(cams, key=lambda c: served.get(c[1], 0.0)):
-    if has_new_frame(cam, seen, now):
-      served[right] = now
+def next_picture(cams: list, seen: dict, due: dict, now: float):
+  """Whose picture to make of dashboard_cameras(): the longest due of those with a new frame, each PREVIEW_FPS_DASHBOARD
+  times a second on average (`due`: right one or not -> when its next is). A camera sending 30 has 2 of 3 made: a plain
+  wait since the last one would make every other, 15 a second."""
+  for cam, right in sorted(cams, key=lambda c: due.get(c[1], 0.0)):
+    if now >= due.get(right, 0.0) and has_new_frame(cam, seen, now):
+      due[right] = max(due.get(right, 0.0) + 1.0 / PREVIEW_FPS_DASHBOARD, now)
       return cam, right
   return None, False
 
@@ -571,7 +584,8 @@ def main():
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
-  dashboard = params.get_bool("ClusterUI")  # its panels always show the side cameras
+  cam_view = int(params.get("OnroadStyle", return_default=True) or 0) == CAM_VIEW_STYLE
+  dashboard = params.get_bool("ClusterUI") or cam_view  # they always show the side cameras
   fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
   rec_dir: Path | None = None
   recorded_s = 0.0  # seconds of video written (the longest camera's)
@@ -582,7 +596,7 @@ def main():
   turns: dict[str, int] = {}  # cameras mounted on their side: their pictures turned (cameras.py turn)
   flips: set[str] = set()  # cameras shown as they film, not mirrored (cameras.py flip)
   preview_seen: dict[int, int] = {}  # id(camera slot) -> its frame total at its last preview: only new frames make one
-  preview_served: dict[bool, float] = {}  # when the dashboard's left (False) and right (True) pictures were last made
+  preview_due: dict[bool, float] = {}  # when the dashboard's next left (False) and right (True) pictures are due
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
   pushed: bool | None = None  # HIGH_BEAM_HOLD in the last STALK_STATUS seen (None: none seen yet)
   rear_until = 0.0  # the rear camera fills the screen until then
@@ -656,7 +670,8 @@ def main():
       if now >= next_params:
         record = params.get_bool("BlindspotCamRecord") or sentry  # sentry records whatever Record says
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
-        dashboard = params.get_bool("ClusterUI")
+        cam_view = int(params.get("OnroadStyle", return_default=True) or 0) == CAM_VIEW_STYLE
+        dashboard = params.get_bool("ClusterUI") or cam_view
         if params.get_bool(LONE_RIGHT_PARAM) != lone_right_param:
           lone_right_param, next_cams = not lone_right_param, 0.0  # switched in settings: re-check which side right away
         sentry = params.get_bool("BlindspotCamSentry")
@@ -999,16 +1014,17 @@ def main():
         # signalled has no camera
         both = dashboard_cameras(slots, lone_right) if dashboard and (src is None or not (blinker or rear)) else []
         if both:
-          src, right = next_picture(both, preview_seen, preview_served, now)
+          src, right = next_picture(both, preview_seen, preview_due, now)
         if has_new_frame(src, preview_seen, now):
           side = src.role or ('right' if lone_right else 'left')  # a lone camera: the side it shows on
-          mirror = (src.role != 'front') != (side in flips)
+          mirror = mirrored(src.role, side, flips, cam_view)
           previews.submit(ensure_dht(src.frame), preview_size(src.size, PREVIEW_HD and bool(blinker or rear) and not both), mirror, turns.get(side, 0),
                           RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
           preview_seen[id(src)] = src.total
           # 0.8 of the interval: a camera frame landing just early isn't held back a whole tick (the new-frame check
           # above keeps it from going over the camera's own rate)
-          next_preview = now + 0.8 / (PREVIEW_FPS * len(both) if both else PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
+          # (the dashboard's have their own times: next_picture())
+          next_preview = now if both else now + 0.8 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
     outcome = 'reconnecting' if restart else 'done'
   except KeyboardInterrupt:
     outcome = 'done'

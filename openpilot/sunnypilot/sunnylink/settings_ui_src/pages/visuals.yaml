@@ -115,7 +115,7 @@ sections:
     widget: multiple_button
     title: Onroad View
     description: 'Normal: camera with lane lines and path. GTA: GTA VI-style color grade with your car, the lead car and a
-      blue path; on the comma 3X it is Sunset Drive, a drawn road at sunset seen from behind your car. Top View: bird''s-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Dual Zoom (comma 3X only): the camera cropped in on the road, tap to switch between the narrow and the wide camera, swipe left for the menu. Visual only;
+      blue path; on the comma 3X it is Sunset Drive, a drawn road at sunset seen from behind your car. Top View: bird''s-eye 3D scene built from what the camera sees (road, lanes, path, lead car). Dual Zoom (comma 3X only): the camera cropped in on the road, tap to switch between the narrow and the wide camera, swipe left for the menu. Cam View (comma 3X only): your left and right USB side cameras large with the speed between them, the road and the buttons below; tap a camera to fill the screen. Visual only;
       it does not affect driving in any way.'
     options:
     - value: 0
@@ -126,6 +126,8 @@ sections:
       label: Top View
     - value: 4
       label: Dual Zoom
+    - value: 5
+      label: Cam View
   - key: ParkedCharacters
     widget: multiple_button
     title: Parked Car Characters

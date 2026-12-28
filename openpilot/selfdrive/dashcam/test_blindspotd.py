@@ -171,21 +171,39 @@ def test_dashboard_cameras_each_on_its_side():
   assert b.dashboard_cameras({'rear': 'B'}, False) == []
 
 
-def test_dashboard_pictures_take_turns():
-  left, right = (SimpleNamespace(frame=b'x', last_frame_t=0.0, total=0) for _ in range(2))
-  cams, seen, served, made = [(left, False), (right, True)], {}, {}, {False: 0, True: 0}
-  for i in range(200):  # both cameras send frames faster than pictures are made
-    now = 1.0 + i / 16
-    for c in (left, right):
-      c.total, c.last_frame_t = i + 1, now
-    cam, side = b.next_picture(cams, seen, served, now)
-    seen[id(cam)] = cam.total
-    made[side] += 1
-  assert made == {False: 100, True: 100}
-  right.last_frame_t = 0.0  # the right one stops: the left one goes on
-  left.total += 1
-  assert b.next_picture(cams, seen, served, now + 0.1) == (left, False)
-  assert b.next_picture(cams, seen | {id(left): left.total}, served, now + 0.1) == (None, False)  # nothing new
+def test_dashboard_pictures_as_often_as_the_screen_draws(monkeypatch):
+  monkeypatch.setattr(b, 'PREVIEW_FPS_DASHBOARD', 20.0)
+  for cam_fps, want in ((30, 20), (17, 17), (10, 10)):
+    left, right = (SimpleNamespace(frame=b'x', last_frame_t=0.0, total=0) for _ in range(2))
+    cams, seen, due, made = [(left, False), (right, True)], {}, {}, {False: [], True: []}
+    for i in range(1250):  # 10 s of the recorder's 8 ms loop
+      now = 100.0 + i * 0.008
+      for c, late in ((left, 0.0), (right, 0.004)):
+        if (n := int((now - 100.0 - late) * cam_fps) + 1) != c.total:
+          c.total, c.last_frame_t = n, now
+      cam, side = b.next_picture(cams, seen, due, now)
+      if cam is not None:
+        seen[id(cam)] = cam.total
+        made[side].append(now)
+    for t in made.values():
+      assert abs(len(t) / 10 - want) <= 0.5
+      assert max(y - x for x, y in zip(t, t[1:], strict=False)) <= max(1 / cam_fps, 0.067) + 0.017  # no long gaps
+
+
+def test_dashboard_picture_goes_on_when_the_other_camera_stops():
+  left, right = (SimpleNamespace(frame=b'x', last_frame_t=5.0, total=1) for _ in range(2))
+  cams, due = [(left, False), (right, True)], {}
+  right.last_frame_t = 3.0
+  assert b.next_picture(cams, {}, due, 5.0) == (left, False)
+  assert b.next_picture(cams, {id(left): 1}, due, 5.2) == (None, False)  # nothing new
+
+
+def test_preview_maker_keeps_both_cameras_waiting():
+  m = b.PreviewMaker()
+  m.stop()  # its thread ended: only what waits
+  for jpeg, path in ((b'l1', 'left'), (b'r1', 'right'), (b'l2', 'left')):
+    m.submit(jpeg, (640, 360), False, 0, path)
+  assert [(p, j[0]) for p, j in m._jobs.items()] == [('left', b'l2'), ('right', b'r1')]
 
 
 def test_peek_left(tmp_path):
@@ -276,3 +294,14 @@ def test_dark_watch_starts_over_with_a_new_count():
   w = b.DarkWatch()
   w.stuck(0.0, 5000, lambda: 0)
   assert not w.stuck(20.0, 10, lambda: 0) and w.start == (20.0, 10)
+
+
+def test_cam_view_preview_shows_both_sides_as_they_film():
+  # Cam View (OnroadStyle 5): never mirrored, whatever is saved; the other views as before
+  for role, side in (('left', 'left'), ('right', 'right'), (None, 'left')):
+    assert not b.mirrored(role, side, set(), cam_view=True)
+    assert not b.mirrored(role, side, {side}, cam_view=True)
+    assert b.mirrored(role, side, set(), cam_view=False)
+    assert not b.mirrored(role, side, {side}, cam_view=False)
+  assert not b.mirrored('front', 'left', set(), cam_view=True)
+  assert b.mirrored('rear', 'left', set(), cam_view=True)

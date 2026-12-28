@@ -40,7 +40,7 @@ SECTIONS = (
                "BlindspotCamSentry", "SentryConnectUpload", "GoLive", "GoLiveLayout")),
 )
 MAX_BUTTONS = 5  # more choices than this don't fit in a row: shown as a - / + control instead
-BUTTON_WIDTH, BUTTON_WIDTH_WIDE = 230, 310
+BUTTON_WIDTH, BUTTON_WIDTH_WIDE = 230, 290  # five wide ones just fit (1520 px)
 LABELS_HERE = {"OnroadStyle": {1: "Sunset Drive"}}  # what a choice is called on this screen, where it isn't the comma four's
 DROPDOWNS = ("ParkedCharacters",)  # shown as the current choice and a button that opens the list
 

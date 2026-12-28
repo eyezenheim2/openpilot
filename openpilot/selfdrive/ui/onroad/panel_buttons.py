@@ -125,10 +125,12 @@ class PanelButtons:
       self._failed = True
 
 
-def draw_button(r: rl.Rectangle, name: str, on: bool, state: str, why: str, scale: float = 1.0) -> None:
-  """One button; `scale` over 1 is a held one over the road: on a dark back, and easy to read even while it's dim."""
+def draw_button(r: rl.Rectangle, name: str, on: bool, state: str, why: str, scale: float = 1.0, big: bool | None = None) -> None:
+  """One button; `big` (unless given, a `scale` over 1) is a held one over the road: on a dark back, and easy to read even
+  while it's dim."""
   dim = bool(why)
-  big = scale > 1
+  if big is None:
+    big = scale > 1
   if big:
     rl.draw_rectangle_rounded(r, 0.4, 12, BIG_BACK)
   rl.draw_rectangle_rounded(r, 0.4, 12, GREEN_FILL if on else FILL)

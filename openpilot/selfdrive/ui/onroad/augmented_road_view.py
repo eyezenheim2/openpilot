@@ -65,6 +65,9 @@ DUAL_ZOOM_LABEL_S = 2.0  # the camera's name shows this long after a tap
 # holding a finger on a button (BLENDFUL, SPEED LOCK ...) shows it much bigger until the finger lifts, and doesn't switch it
 BUTTON_HOLD_S = 0.4
 BUTTON_HOLD_MAX_S = 10.0  # in case the lift is never seen (the screen slept)
+# Cam View (OnroadStyle 5, cam_view.py): the USB side cameras large, the road in a smaller picture under them
+CAM_VIEW_STYLE = 5
+ROAD_PEEK_S = 8.0  # a tap on its road: the car dashboard, the road full screen, for this long
 SIDE_NO_PICTURE_S = 1.5  # no picture this long after the swipe: say so instead of showing nothing
 
 
@@ -86,6 +89,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._still = StillPanels()  # ready pictures of its side panels over Sunset Drive
     self._cluster = None  # the car dashboard screen (cluster_ui.py), made on first use
     self._cluster_failed = False  # set if it ever errors: the regular screen comes back
+    self._cam_panel = None  # Cam View (cam_view.py), made on first use
+    self._cam_failed = False  # set if it ever errors: the car dashboard instead
+    self._cam_off_until = 0.0  # the car dashboard in place of Cam View until then, time.monotonic()
+    self._cam_on = False  # Cam View drawn this frame
+    self._road_rect = rl.Rectangle()  # where the road camera is drawn: the whole view, or its place in Cam View
     self._dual_zoom_cam = NARROW_ROAD_CAM  # Dual Zoom's camera, a tap switches it
     self._dual_zoom_label_until = 0.0  # time.monotonic()
     self._hold_key, self._hold_from = "", 0.0  # the button under the finger and since when, time.monotonic()
@@ -128,6 +136,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       rect.height - 2 * UI_BORDER_SIZE,
     )
 
+    self._cam_on = self._prepare_cam_view()
+    self._road_rect = self._cam_panel.road_rect(self._content_rect) if self._cam_on else self._content_rect
+    self._hud_renderer.cam_view = self._cam_on
+
     # Sunset Drive (OnroadStyle 1) or the comma four's top view (2): a drawn scene from the model instead of the camera
     sunset = self._prepare_sunset()
     top_view = ui_state.onroad_style == 2 and not self._top_view_failed
@@ -145,12 +157,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Enable scissor mode to clip all rendering within content rectangle boundaries
     # This creates a rendering viewport that prevents graphics from drawing outside the border
-    rl.begin_scissor_mode(
-      int(self._content_rect.x),
-      int(self._content_rect.y),
-      int(self._content_rect.width),
-      int(self._content_rect.height)
-    )
+    self._scissor(self._content_rect)
 
     # a side / rear camera (signalling, or a swipe right) fills the view, under the speed, the icons and the alerts: the
     # road isn't drawn behind it, which took most of the frame's time and made the side camera lag (Dec 18 2026)
@@ -166,12 +173,18 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if sunset and not camera:
       sunset = self._draw_sunset()
     if not top_view and not sunset and not camera:
+      if self._cam_on:
+        from openpilot.selfdrive.ui.onroad.cam_view import BACK
+        rl.draw_rectangle_rec(self._content_rect, BACK)
+        self._scissor(self._road_rect)
       # Render the base camera view
-      super()._render(self._content_rect)
+      super()._render(self._road_rect)
 
       # Draw all UI overlays
-      self.model_renderer.render(self._content_rect)
-    if not camera:
+      self.model_renderer.render(self._road_rect)
+      if self._cam_on:
+        self._scissor(self._content_rect)
+    if not camera and not self._cam_on:
       self._fade_alpha_filter.update(ui_state.status != UIStatus.DISENGAGED)
       self.draw_bottom_fade(self._content_rect, self._still.holes)
       self._draw_no_side_picture()
@@ -197,6 +210,32 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # the tap bar last, across the whole screen: over the sidebar too
     if self._tap_bar.is_open(time.monotonic()):
       self._tap_bar.draw(self._content_rect, ui_state.params, self._learned_ratio())
+
+  @staticmethod
+  def _scissor(r: rl.Rectangle) -> None:
+    rl.begin_scissor_mode(int(r.x), int(r.y), int(r.width), int(r.height))
+
+  def _prepare_cam_view(self) -> bool:
+    """True if Cam View is to be drawn: it's the view picked, and the dashboard isn't shown in its place."""
+    if ui_state.onroad_style != CAM_VIEW_STYLE or self._cam_failed:
+      return False
+    try:
+      if self._cam_panel is None:
+        from openpilot.selfdrive.ui.onroad.cam_view import CamView
+        self._cam_panel = CamView()
+      self._cam_panel.sample()
+    except Exception:
+      cloudlog.exception("Cam View failed, the car dashboard instead")
+      self._cam_failed = True
+      return False
+    return time.monotonic() >= self._cam_off_until
+
+  def _dash(self):
+    """What draws the panels and gets their taps: Cam View or the car dashboard (None before its first frame)."""
+    return self._cam_panel if self._cam_on else self._cluster
+
+  def _dash_failed(self) -> bool:
+    return self._cam_failed if self._cam_on else self._cluster_failed
 
   def _prepare_sunset(self) -> bool:
     if ui_state.onroad_style != 1 or self._sunset_failed:
@@ -264,8 +303,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         now = time.monotonic()
         under_bar = self._tap_bar.is_open(now) and self._tap_bar.covers(self._content_rect, y)
         return "Blendful" if not under_bar and self._blendful.hit(x, y, self._content_rect) else ""
-      if self._cluster is not None and not self._cluster_failed:
-        return self._cluster.button_hit(self._content_rect, x, y) or ""
+      if self._dash() is not None and not self._dash_failed():
+        return self._dash().button_hit(self._content_rect, x, y) or ""
     except Exception:
       cloudlog.exception("finding the held button failed")
     return ""
@@ -280,7 +319,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       return
     try:
       if cluster:
-        self._cluster.draw_big_button(self._content_rect, key)
+        self._dash().draw_big_button(self._content_rect, key)
       elif self._blendful_shown:
         self._blendful.draw_big(self._content_rect)
     except Exception:
@@ -316,15 +355,17 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if abs(dx) > TAP_MAX_MOVE or abs(dy) > TAP_MAX_MOVE:  # some other swipe: nothing
       return
     # the car dashboard's FOLLOW DISTANCE tiles (a tap steps that bar closer) and buttons (a tap switches one), nothing else
-    if ui_state.started and ui_state.cluster_ui and self._cluster is not None and not self._cluster_failed:
+    if ui_state.started and ui_state.cluster_ui and self._dash() is not None and not self._dash_failed():
       try:
-        if self._cluster.follow_tap(self._content_rect, mouse_pos.x, mouse_pos.y, ui_state.params):
+        if self._cam_view_tap(now, mouse_pos.x, mouse_pos.y):
           return
-        if side := self._cluster.side_cam_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
+        if self._dash().follow_tap(self._content_rect, mouse_pos.x, mouse_pos.y, ui_state.params):
+          return
+        if side := self._dash().side_cam_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
           self._tap_bar.close()
           self._set_side_peek(now, now + SIDE_PEEK_S, left=side == "left")
           return
-        if self._cluster.button_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
+        if self._dash().button_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
           return
       except Exception:
         cloudlog.exception("dashboard tap failed")
@@ -343,6 +384,20 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       return
     self._open_menu(now)
 
+  def _cam_view_tap(self, now: float, x: float, y: float) -> bool:
+    """Cam View's VIEW and road: the car dashboard until its CAMS is tapped, or for a while. True if the tap was on one."""
+    if self._cam_on:
+      what = self._cam_panel.view_tap(self._content_rect, x, y)
+      if what:
+        self._tap_bar.close()
+        self._cam_off_until = float('inf') if what == "view" else now + ROAD_PEEK_S
+      return bool(what)
+    if self._cluster is not None and self._cluster.cams_tap(self._content_rect, x, y):
+      self._tap_bar.close()
+      self._cam_off_until = 0.0
+      return True
+    return False
+
   def _open_menu(self, now: float) -> None:
     """Open or close the sidebar, and open the tap bar."""
     if self._click_callback is not None:
@@ -357,7 +412,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._blendful_shown = not cluster
     if self._blendful_shown:
       self._blendful.render(now, self._content_rect)
-    if message := (self._cluster.buttons if cluster else self._blendful).message(now):
+    if message := (self._dash().buttons if cluster else self._blendful).message(now):
       self._draw_side_message(message, rl.WHITE)
 
   @staticmethod
@@ -400,6 +455,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     """(left, right): the side cameras' views that have a picture now, None for one that hasn't."""
     try:
       right, left = self._side_cameras()
+      if self._cam_on:
+        from openpilot.selfdrive.ui.onroad.cam_view import STALE_S
+        return left if left.fresh(STALE_S) else None, right if right.fresh(STALE_S) else None
       return left if left.fresh() else None, right if right.fresh() else None
     except Exception:
       cloudlog.exception("reading the side cameras' pictures failed")
@@ -442,7 +500,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     r = self._content_rect
     if in_cluster:
       from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
-      dm.set_position(*ClusterUI.dm_position(r, DM_SIZE))
+      dash = self._dash() if self._dash().panels_shown else ClusterUI  # a camera filling the screen: at the top right
+      dm.set_position(*dash.dm_position(r, DM_SIZE))
     else:
       dm.set_position(r.x + r.width - DM_CENTER_FROM_TOP_RIGHT[0] - DM_SIZE / 2, r.y + DM_CENTER_FROM_TOP_RIGHT[1] - DM_SIZE / 2)
     dm.render()
@@ -450,21 +509,27 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
   def _draw_cluster(self, camera: bool = False) -> bool:
     """The car dashboard screen's panels (cluster_ui.py). False if it isn't drawn (an error turns it off for this
     drive, and the regular screen comes back)."""
-    if self._cluster_failed:
+    if self._dash_failed():
       return False
     try:
       if self._cluster is None:
         from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
         self._cluster = ClusterUI()
+      self._cluster.cams_button = ui_state.onroad_style == CAM_VIEW_STYLE and not self._cam_failed
       warning, active = self._dm_state()
       # the side cameras' newest pictures, each for the panel on its side (none while a camera fills the view)
       side_cams = (None, None) if camera else self._fresh_side_cameras()
-      self._cluster.render(self._content_rect, self._hud_renderer, warning, active, camera=camera,
+      self._dash().render(self._content_rect, self._hud_renderer, warning, active, camera=camera,
                            still=self._still if self._still.holes else None, side_cams=side_cams)
       if any(side_cams):
         self._new_frame = True  # rl.cpu.nv12 keeps the last picture it drew: the side camera's, not the road's
       return True
     except Exception:
+      if self._cam_on:
+        cloudlog.exception("Cam View failed, the car dashboard instead")
+        self._cam_failed = True  # from the next frame
+        self._scissor(self._content_rect)
+        return False
       cloudlog.exception("the car dashboard screen failed, back to the regular screen")
       self._cluster_failed = True
       self._hud_renderer.cluster_failed = True  # the HUD draws the regular speed again
@@ -552,8 +617,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # Check if we can use cached matrix
     cache_key = (
       ui_state.sm.recv_frame['extrinsicsCalibration'],
-      self._content_rect.width,
-      self._content_rect.height,
+      self._road_rect.width,
+      self._road_rect.height,
       self.stream_type,
       self._dual_zoom(),
     )
@@ -569,14 +634,17 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     horizon = 0.5  # how far down the view the vanishing point sits
     if self._dual_zoom():
       zoom, horizon = DUAL_ZOOM_CROPS[self.stream_type]
+    if self._cam_on:  # as wide a view as on the whole screen
+      from openpilot.selfdrive.ui.onroad.cam_view import ROAD_HORIZON
+      zoom, horizon = zoom * self._road_rect.width / self._content_rect.width, ROAD_HORIZON
 
     # Calculate transforms for vanishing point
     calib_transform = intrinsic @ calibration
     kep = calib_transform @ INF_POINT
 
     # Calculate center points and dimensions
-    x, y = self._content_rect.x, self._content_rect.y
-    w, h = self._content_rect.width, self._content_rect.height
+    x, y = self._road_rect.x, self._road_rect.y
+    w, h = self._road_rect.width, self._road_rect.height
     cx, cy = intrinsic[0, 2], intrinsic[1, 2]
 
     # Ensure zoom views the whole area

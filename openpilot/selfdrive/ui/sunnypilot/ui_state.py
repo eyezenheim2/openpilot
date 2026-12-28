@@ -65,7 +65,7 @@ class UIStateSP:
     self.onroad_brightness_timer: int = 0
     self.onroad_brightness_timer_param: int = 0
     self.rainbow_path: bool = False
-    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view, 4 Dual Zoom (3X)
+    self.onroad_style: int = 0  # 0 normal (stock sunnypilot UI, the default), 1 gta (the 3X: Sunset Drive), 2 top view, 4 Dual Zoom (3X), 5 Cam View (3X)
     self.parked_characters: int = 0  # 0 ghosts, 1 road crew, 2 pocket critters, 3 a mix (critters.py)
     self.road_name_toggle: bool = False
     self.rocket_fuel: bool = False
@@ -199,7 +199,7 @@ class UIStateSP:
     self.standstill_timer = self.params.get_bool("StandstillTimer")
     self.sunnylink_enabled = self.params.get_bool("SunnylinkEnabled")
     self.torque_bar = self.params.get_bool("TorqueBar")
-    self.cluster_ui = self.params.get_bool("ClusterUI")
+    self.cluster_ui = self.params.get_bool("ClusterUI") or self.onroad_style == 5  # Cam View shows the dashboard for a while
     self.enforce_torque_control = self.params.get_bool("EnforceTorqueControl")
     self.custom_torque_params = self.params.get_bool("CustomTorqueParams")
     self.torque_override_enabled = self.params.get_bool("TorqueParamsOverrideEnabled")

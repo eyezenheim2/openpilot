@@ -142,6 +142,7 @@ class ClusterUI:
     self._follow_values = [FOLLOW_MIN] * 3
     self._next_follow_read = 0.0
     self.buttons = PanelButtons()
+    self.cams_button = False  # CAMS in the top bar: back to Cam View (cam_view.py), which this shows in place of
     self._side_cams = (None, None)  # the left and right cameras' views with a picture to show this frame, or None
     self._side_cams_drawn: set[str] = set()  # "left", "right"
     self._side_cam_failed = False  # set if drawing it ever errors: the usual numbers instead
@@ -213,6 +214,15 @@ class ClusterUI:
     """A held button, much bigger, beside the speed panel and above the bottom bar."""
     if self.panels_shown:
       self.buttons.draw_big(key, self.left_rect(r), PAD, r.y + r.height - self.arc_bottom_room() - 10)
+
+  @classmethod
+  def cams_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
+    mx, _ = cls.middle(r)
+    return rl.Rectangle(mx + 14, r.y + MARGIN + 12, 150, TOP_H - 24)
+
+  def cams_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
+    t = self.cams_rect(r)
+    return self.panels_shown and self.cams_button and t.x - 14 <= x <= t.x + t.width + 10 and t.y - 12 <= y <= t.y + t.height + 12
 
   @staticmethod
   def arc_bottom_room() -> float:
@@ -314,41 +324,9 @@ class ClusterUI:
     k = speed_lock_level()
     locked = k > 0.02
 
-    # MAX chip (the set speed; the locked speed in purple while a speed lock is on)
-    chip = rl.Rectangle(x0, y0 + 40, 140, 112)
-    if locked and (ls := speed_lock_speed()) is not None:
-      max_text, accent = str(ls), PURPLE
-    elif hud.is_cruise_set:
-      max_text, accent = str(round(hud.set_speed)), GREEN if ui_state.status == UIStatus.ENGAGED else GREY
-    else:
-      max_text, accent = "–", GREY
-    rn = _roundness(chip.width, chip.height, 22)
-    rl.draw_rectangle_rounded(chip, rn, 12, fade(accent, 0.14))
-    rl.draw_rectangle_rounded_lines_ex(chip, rn, 12, 2, fade(accent, 0.6))
-    lw = self._width(self._bold, "MAX", 22, 3)
-    self._text(self._bold, "MAX", chip.x + (chip.width - lw) / 2, chip.y + 14, 22, accent, 3)
-    vw = self._width(self._bold, max_text, 56)
-    self._text(self._bold, max_text, chip.x + (chip.width - vw) / 2, chip.y + 42, 56, WHITE if max_text != "–" else DIM)
-
-    # the speed limit sign (US style), when there is one
-    sl = getattr(hud, 'speed_limit_renderer', None)
-    limit = 0.0
-    if sl is not None:
-      if sl.speed_limit_valid and sl.speed_limit > 0:
-        limit = sl.speed_limit
-      elif sl.speed_limit_last_valid and sl.speed_limit_last > 0:
-        limit = sl.speed_limit_last
-    if limit > 0:
-      sign = rl.Rectangle(p.x + p.width - PAD - 108, y0 + 36, 108, 136)
-      rl.draw_rectangle_rounded(sign, _roundness(108, 136, 16), 12, WHITE)
-      inner_sign = rl.Rectangle(sign.x + 7, sign.y + 7, sign.width - 14, sign.height - 14)
-      rl.draw_rectangle_rounded_lines_ex(inner_sign, _roundness(94, 122, 10), 12, 4, rl.BLACK)
-      for i, word in enumerate(("SPEED", "LIMIT")):
-        ww = self._width(self._bold, word, 19)
-        self._text(self._bold, word, sign.x + (sign.width - ww) / 2, sign.y + 16 + i * 20, 19, rl.BLACK)
-      t = str(round(limit))
-      tw = self._width(self._bold, t, 56)
-      self._text(self._bold, t, sign.x + (sign.width - tw) / 2, sign.y + 62, 56, rl.BLACK)
+    self._max_chip(x0, y0 + 40, hud)
+    if (limit := self._speed_limit(hud)) > 0:
+      self._limit_sign(p.x + p.width - PAD - 108, y0 + 36, limit)
 
     # the speed: purple digits and the padlock while a speed lock is on
     speed_text = str(round(hud.speed))
@@ -372,6 +350,47 @@ class ClusterUI:
     # the buttons: Blendful, Speed Lock and the two boosts (where fuel, the 12 V battery, altitude and heading were)
     self._divider(p, y0 + 756)
     self.buttons.render(time.monotonic(), p, PAD)
+
+  def _max_chip(self, x: float, y: float, hud) -> None:
+    """The set speed (140x112); the locked speed in purple while a speed lock is on."""
+    chip = rl.Rectangle(x, y, 140, 112)
+    if speed_lock_level() > 0.02 and (ls := speed_lock_speed()) is not None:
+      max_text, accent = str(ls), PURPLE
+    elif hud.is_cruise_set:
+      max_text, accent = str(round(hud.set_speed)), GREEN if ui_state.status == UIStatus.ENGAGED else GREY
+    else:
+      max_text, accent = "–", GREY
+    rn = _roundness(chip.width, chip.height, 22)
+    rl.draw_rectangle_rounded(chip, rn, 12, fade(accent, 0.14))
+    rl.draw_rectangle_rounded_lines_ex(chip, rn, 12, 2, fade(accent, 0.6))
+    lw = self._width(self._bold, "MAX", 22, 3)
+    self._text(self._bold, "MAX", chip.x + (chip.width - lw) / 2, chip.y + 14, 22, accent, 3)
+    vw = self._width(self._bold, max_text, 56)
+    self._text(self._bold, max_text, chip.x + (chip.width - vw) / 2, chip.y + 42, 56, WHITE if max_text != "–" else DIM)
+
+  @staticmethod
+  def _speed_limit(hud) -> float:
+    """The speed limit to show, 0 for none."""
+    sl = getattr(hud, 'speed_limit_renderer', None)
+    if sl is not None:
+      if sl.speed_limit_valid and sl.speed_limit > 0:
+        return sl.speed_limit
+      if sl.speed_limit_last_valid and sl.speed_limit_last > 0:
+        return sl.speed_limit_last
+    return 0.0
+
+  def _limit_sign(self, x: float, y: float, limit: float) -> None:
+    """The speed limit sign (US style, 108x136)."""
+    sign = rl.Rectangle(x, y, 108, 136)
+    rl.draw_rectangle_rounded(sign, _roundness(108, 136, 16), 12, WHITE)
+    inner_sign = rl.Rectangle(sign.x + 7, sign.y + 7, sign.width - 14, sign.height - 14)
+    rl.draw_rectangle_rounded_lines_ex(inner_sign, _roundness(94, 122, 10), 12, 4, rl.BLACK)
+    for i, word in enumerate(("SPEED", "LIMIT")):
+      ww = self._width(self._bold, word, 19)
+      self._text(self._bold, word, sign.x + (sign.width - ww) / 2, sign.y + 16 + i * 20, 19, rl.BLACK)
+    t = str(round(limit))
+    tw = self._width(self._bold, t, 56)
+    self._text(self._bold, t, sign.x + (sign.width - tw) / 2, sign.y + 62, 56, rl.BLACK)
 
   def _draw_motion(self, x0: float, y0: float, inner: float, sm) -> None:
     """Acceleration, openpilot's gas / brake request and PRNDL."""
@@ -472,25 +491,25 @@ class ClusterUI:
     # the comma itself
     self._divider(p, y0 + 686)
     y = y0 + 710
-    temp, free = NA, NA
-    try:
-      if sm.seen['deviceState']:
-        ds = sm['deviceState']
-        t = float(ds.maxTempC)
-        temp = f"{round(t if metric else t * 9 / 5 + 32)}"
-        free = f"{round(float(ds.freeSpacePercent))}"
-    except Exception:
-      pass
-    tcol = WHITE
-    if temp != NA and float(sm['deviceState'].maxTempC) >= 80:
-      tcol = RED
-    elif temp != NA and float(sm['deviceState'].maxTempC) >= 70:
-      tcol = ORANGE
+    temp, free, tcol = self._device(sm)
     self._cell(x0, y, "DEVICE", temp, "°C" if metric else "°F", tcol)
     self._cell(col2, y, "FREE SPACE", free, "%")
     # (the blind-spot camera's REC / SD shows in the top bar)
 
     self._draw_follow(p, sm)
+
+  @staticmethod
+  def _device(sm) -> tuple[str, str, rl.Color]:
+    """The comma's (temperature, free space %, the temperature's color)."""
+    try:
+      if sm.seen['deviceState']:
+        ds = sm['deviceState']
+        t = float(ds.maxTempC)
+        temp = f"{round(t if ui_state.is_metric else t * 9 / 5 + 32)}"
+        return temp, f"{round(float(ds.freeSpacePercent))}", RED if t >= 80 else ORANGE if t >= 70 else WHITE
+    except Exception:
+      pass
+    return NA, NA, WHITE
 
   def _draw_side_cam(self, p: rl.Rectangle, side: str) -> bool:
     """That side camera's picture in panel `p`. False if there's none to show."""
@@ -590,6 +609,13 @@ class ClusterUI:
     glass(b, b.height / 2)
     cy = b.y + b.height / 2
     x = b.x + 40
+    if self.cams_button:
+      t = rl.Rectangle(b.x + 14, b.y + 12, 150, b.height - 24)
+      rl.draw_rectangle_rounded(t, 1.0, 12, rl.Color(255, 255, 255, 14))
+      rl.draw_rectangle_rounded_lines_ex(t, 1.0, 12, 2, fade(WHITE, 0.35))
+      cw = self._width(self._bold, "CAMS", 32)
+      self._text(self._bold, "CAMS", t.x + (t.width - cw) / 2, cy - 20, 32, WHITE)
+      x = t.x + t.width + 26
     rn = getattr(hud, 'road_name_renderer', None)
     road = (rn.road_name if rn is not None else "") or ""
     right_x = b.x + b.width - 40
