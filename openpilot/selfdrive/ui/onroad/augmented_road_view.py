@@ -8,6 +8,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.onroad.blendful_button import BlendfulButton
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
@@ -61,6 +62,9 @@ DUAL_ZOOM_CROPS = {
 }
 DUAL_ZOOM_LABELS = {NARROW_ROAD_CAM: "NARROW", WIDE_CAM: "WIDE"}
 DUAL_ZOOM_LABEL_S = 2.0  # the camera's name shows this long after a tap
+# holding a finger on a button (BLENDFUL, SPEED LOCK ...) shows it much bigger until the finger lifts, and doesn't switch it
+BUTTON_HOLD_S = 0.4
+BUTTON_HOLD_MAX_S = 10.0  # in case the lift is never seen (the screen slept)
 SIDE_NO_PICTURE_S = 1.5  # no picture this long after the swipe: say so instead of showing nothing
 
 
@@ -83,7 +87,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._cluster_failed = False  # set if it ever errors: the regular screen comes back
     self._dual_zoom_cam = NARROW_ROAD_CAM  # Dual Zoom's camera, a tap switches it
     self._dual_zoom_label_until = 0.0  # time.monotonic()
+    self._hold_key, self._hold_from = "", 0.0  # the button under the finger and since when, time.monotonic()
+    self._hold_lifted = False  # the finger just lifted from a button that was shown big
     self._tap_bar = TapBar()  # the camera offset / steer ratio / speaker volume bar, a tap opens it (tap_bar.py)
+    self._blendful = BlendfulButton()  # beside the speed: a tap turns Blendful on or off (blendful_button.py)
+    self._blendful_shown = False  # drawn last frame: not with the car dashboard, which has its own (panel_buttons.py)
 
     self.device_camera: DeviceCameraConfig | None = None
     self.view_from_calib = view_frame_from_device_frame.copy()
@@ -171,6 +179,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # the car dashboard screen (cluster_ui.py); while a side / rear camera shows, its panels step aside for the picture
     cluster = ui_state.cluster_ui and self._draw_cluster(camera)
     self._draw_four_icons(overlays_only=cluster)
+    self._draw_buttons(cluster)
+    self._draw_big_button(cluster)
     self.alert_renderer.render(self._content_rect)
     self._draw_driver_state(in_cluster=cluster)
 
@@ -230,12 +240,60 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
   def _handle_mouse_press(self, mouse_pos):
     self._press_pos = (mouse_pos.x, mouse_pos.y)
+    self._hold_key, self._hold_from = self._button_at(mouse_pos.x, mouse_pos.y), time.monotonic()
+    self._hold_lifted = False
+
+  def _handle_mouse_event(self, mouse_event):
+    # comes before _handle_mouse_release, and also when the finger lifts or slides off the view
+    if not self._hold_key:
+      return
+    big = self._big_button(time.monotonic())
+    if mouse_event.left_released:
+      self._hold_lifted, self._hold_key = bool(big), ""
+    elif not big and self._press_pos is not None and max(abs(mouse_event.pos.x - self._press_pos[0]),
+                                                         abs(mouse_event.pos.y - self._press_pos[1])) > TAP_MAX_MOVE:
+      self._hold_key = ""  # a swipe that started on a button
+
+  def _button_at(self, x: float, y: float) -> str:
+    """The button at x, y ("" for none)."""
+    if not ui_state.started:
+      return ""
+    try:
+      if self._blendful_shown:
+        now = time.monotonic()
+        under_bar = self._tap_bar.is_open(now) and self._tap_bar.covers(self._content_rect, y)
+        return "Blendful" if not under_bar and self._blendful.hit(x, y, self._content_rect) else ""
+      if self._cluster is not None and not self._cluster_failed:
+        return self._cluster.button_hit(self._content_rect, x, y) or ""
+    except Exception:
+      cloudlog.exception("finding the held button failed")
+    return ""
+
+  def _big_button(self, now: float) -> str:
+    """The button to show big ("" for none): held long enough."""
+    return self._hold_key if BUTTON_HOLD_S <= now - self._hold_from < BUTTON_HOLD_MAX_S else ""
+
+  def _draw_big_button(self, cluster: bool) -> None:
+    key = self._big_button(time.monotonic())
+    if not key:
+      return
+    try:
+      if cluster:
+        self._cluster.draw_big_button(self._content_rect, key)
+      elif self._blendful_shown:
+        self._blendful.draw_big(self._content_rect)
+    except Exception:
+      cloudlog.exception("showing the held button failed")
+      self._hold_key = ""
 
   def _handle_mouse_release(self, mouse_pos):
     # the tap bar open: a sideways swipe changes its screen and a tap its value (tap_bar.py). Otherwise a swipe right
     # opens the side camera; a tap closes it, or else does what a tap always did (the sidebar) and opens the tap bar.
     # The tap acts when the finger lifts rather than when it lands, so a swipe doesn't also open the sidebar.
     start, self._press_pos = self._press_pos, None
+    if self._hold_lifted:  # it was held to read it, not tapped
+      self._hold_lifted = False
+      return
     now = time.monotonic()
     dx = dy = 0.0
     if start is not None:
@@ -256,13 +314,19 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       return
     if abs(dx) > TAP_MAX_MOVE or abs(dy) > TAP_MAX_MOVE:  # some other swipe: nothing
       return
-    # the car dashboard's FOLLOW DISTANCE tiles: a tap steps that bar closer (cluster_ui.py), nothing else
+    # the car dashboard's FOLLOW DISTANCE tiles (a tap steps that bar closer) and buttons (a tap switches one), nothing else
     if ui_state.started and ui_state.cluster_ui and self._cluster is not None and not self._cluster_failed:
       try:
         if self._cluster.follow_tap(self._content_rect, mouse_pos.x, mouse_pos.y, ui_state.params):
           return
+        if self._cluster.button_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
+          return
       except Exception:
-        cloudlog.exception("follow distance tap failed")
+        cloudlog.exception("dashboard tap failed")
+    under_bar = self._tap_bar.is_open(now) and self._tap_bar.covers(self._content_rect, mouse_pos.y)
+    if ui_state.started and self._blendful_shown and not under_bar and \
+       self._blendful.tap(now, mouse_pos.x, mouse_pos.y, self._content_rect):
+      return
     if self._tap_bar.is_open(now):
       offset = self._tap_bar.tap(now, mouse_pos.x, self._content_rect, ui_state.params, self._learned_ratio(),
                                  ui_state.sm['carState'].vEgo)
@@ -280,6 +344,16 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._click_callback()
     if ui_state.started:
       self._tap_bar.open(now)
+
+  def _draw_buttons(self, cluster: bool) -> None:
+    """The BLENDFUL button beside the speed (the car dashboard draws its own buttons), and why a tap on a button did
+    nothing, if it did."""
+    now = time.monotonic()
+    self._blendful_shown = not cluster
+    if self._blendful_shown:
+      self._blendful.render(now, self._content_rect)
+    if message := (self._cluster.buttons if cluster else self._blendful).message(now):
+      self._draw_side_message(message, rl.WHITE)
 
   @staticmethod
   def _dual_zoom() -> bool:

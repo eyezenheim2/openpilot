@@ -3,8 +3,8 @@
 The camera and openpilot's path stay full screen; dark glass panels sit over it, like a car's instrument cluster:
   - left panel: MAX (the cruise set speed, purple with the locked speed while a speed lock is on), the speed limit sign,
     the speed (purple digits and the padlock while a speed lock is on, as before), the unit, acceleration, openpilot's
-    gas / brake request (the label lights while your foot is on that pedal), PRNDL, fuel, the 12 V battery, altitude
-    and heading
+    gas / brake request (the label lights while your foot is on that pedal), PRNDL, and four buttons: Blendful, Speed
+    Lock, Accel Boost and Learn Boost (panel_buttons.py), green while on; a tap switches one
   - top bar: the road name, the time, Wi-Fi / cell with the upload arrow, and the blind-spot camera's REC / SD tag
   - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
     the lead car (distance, its speed, how fast you're closing) with the follow distance (the Honda-style icon: the car ahead over 1-3 bars), steering (angle, desired,
@@ -27,6 +27,7 @@ from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.gps_clock import gps_clock
 from openpilot.selfdrive.ui.onroad.hud_renderer import LOCK_PURPLE, LOCK_W, LOCK_TOP, LOCK_BOTTOM, _draw_padlock, \
   speed_lock_level, speed_lock_speed
+from openpilot.selfdrive.ui.onroad.panel_buttons import PanelButtons
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -58,7 +59,6 @@ PURPLE = rl.Color(*LOCK_PURPLE, 255)
 
 GEARS = (("P", "park"), ("R", "reverse"), ("N", "neutral"), ("D", "drive"), ("L", "low"))
 PERSONALITY = {0: "AGGRESSIVE", 1: "STANDARD", 2: "RELAXED"}
-COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 NA = "--"
 # FOLLOW DISTANCE tiles (the right panel's bottom row)
 FOLLOW_KEYS = ("FollowCloser1Bar", "FollowCloser2Bar", "FollowCloser3Bar")
@@ -137,6 +137,7 @@ class ClusterUI:
     self._follow_flash = (-1, 0.0)  # (tile, time.monotonic()) of the last tap
     self._follow_values = [FOLLOW_MIN] * 3
     self._next_follow_read = 0.0
+    self.buttons = PanelButtons()
 
   # ---------- layout ----------
   @staticmethod
@@ -178,6 +179,19 @@ class ClusterUI:
         self._follow_flash = (i, time.monotonic())
         return True
     return False
+
+  def button_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
+    """A tap on one of the speed panel's buttons switches its setting. True if the tap was on one."""
+    return self.panels_shown and self.buttons.tap(time.monotonic(), x, y, self.left_rect(r), PAD)
+
+  def button_hit(self, r: rl.Rectangle, x: float, y: float) -> str | None:
+    """The setting of the button at x, y."""
+    return self.buttons.hit(x, y, self.left_rect(r), PAD) if self.panels_shown else None
+
+  def draw_big_button(self, r: rl.Rectangle, key: str) -> None:
+    """A held button, much bigger, beside the speed panel and above the bottom bar."""
+    if self.panels_shown:
+      self.buttons.draw_big(key, self.left_rect(r), PAD, r.y + r.height - self.arc_bottom_room() - 10)
 
   @staticmethod
   def arc_bottom_room() -> float:
@@ -371,39 +385,9 @@ class ClusterUI:
         rl.draw_circle_v(rl.Vector2(lx + lw / 2, y + 44), 34, GREEN_SOFT)
       self._text(self._bold, letter, lx, y + 20, 46, WHITE if on else DIM)
 
-    # fuel, 12 V battery, altitude, heading
+    # the buttons: Blendful, Speed Lock and the two boosts (where fuel, the 12 V battery, altitude and heading were)
     self._divider(p, y0 + 756)
-    y = y0 + 780
-    col2 = x0 + inner / 2 + 10
-    fuel = float(getattr(cs, 'fuelGauge', 0.0))
-    self._cell(x0, y, "FUEL", f"{round(fuel * 100)}" if fuel > 0 else NA, "%",
-               RED if 0 < fuel < 0.12 else WHITE)
-    volts = NA
-    try:
-      if sm.seen['pandaStates'] and len(sm['pandaStates']) > 0 and sm['pandaStates'][0].voltage > 0:
-        volts = f"{sm['pandaStates'][0].voltage / 1000.0:.1f}"
-    except Exception:
-      pass
-    self._cell(col2, y, "12V BATT", volts, "V")
-    alt, head, head_deg = NA, NA, ""
-    gps = self._gps(sm)
-    if gps is not None:
-      a = float(gps.altitude)
-      alt = f"{round(a if ui_state.is_metric else a * 3.28084)}"
-      b = float(gps.bearingDeg) % 360
-      head, head_deg = COMPASS[int((b + 22.5) // 45) % 8], f"{round(b)}°"
-    self._cell(x0, y + 96, "ALTITUDE", alt, "m" if ui_state.is_metric else "ft")
-    self._cell(col2, y + 96, "HEADING", head, head_deg)
-
-  @staticmethod
-  def _gps(sm):
-    for name in ('gpsLocationExternal', 'gpsLocation'):
-      try:
-        if sm.valid[name] and sm[name].hasFix:
-          return sm[name]
-      except Exception:
-        continue
-    return None
+    self.buttons.render(time.monotonic(), p, PAD)
 
   # ---------- right: driver, lead, steering, device ----------
   def _draw_right(self, p: rl.Rectangle, sm, dm_warning: bool, dm_active: bool) -> None:

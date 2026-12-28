@@ -107,6 +107,12 @@ class TapBar:
   def close(self) -> None:
     self.until = 0.0
 
+  @staticmethod
+  def covers(content: rl.Rectangle, y: float) -> bool:
+    """Whether the open bar's black band is over this height of the screen."""
+    top, height = bar_pages.bar_box(rl.Rectangle(content.x / SCALE, 0, content.width / SCALE, gui_app.height / SCALE))
+    return top * SCALE <= y <= (top + height) * SCALE
+
   def swipe(self, now: float, dx: float, dy: float) -> bool:
     """A sideways swipe while open: to the next or the last screen, or closed. False if it isn't one."""
     dx, dy = dx / SWIPE_SCALE, dy / SWIPE_SCALE
