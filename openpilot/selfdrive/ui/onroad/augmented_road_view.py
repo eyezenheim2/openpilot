@@ -8,7 +8,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
-from openpilot.selfdrive.ui.onroad.blendful_button import BlendfulButton
+from openpilot.selfdrive.ui.onroad.blendful_button import BlendfulButton, ViewButton
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
@@ -57,6 +57,9 @@ BUTTON_HOLD_S = 0.4
 BUTTON_HOLD_MAX_S = 10.0  # in case the lift is never seen (the screen slept)
 # Cam View (OnroadStyle 5, cam_view.py): the USB side cameras large, the road in a smaller picture under them
 CAM_VIEW_STYLE = 5
+# the VIEW button, on every screen: each tap the next of these (OnroadStyle), kept like a choice in the settings
+VIEWS = (0, 1, 2, CAM_VIEW_STYLE)  # normal, Sunset Drive (gta), top view, Cam View
+VIEW_HOLD_S = 2.0  # a tapped view holds this long before the setting is read again (it's written in the background)
 ROAD_PEEK_S = 8.0  # a tap on its road: the car dashboard, the road full screen, for this long
 SIDE_NO_PICTURE_S = 1.5  # no picture this long after the swipe: say so instead of showing nothing
 
@@ -83,6 +86,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._cam_failed = False  # set if it ever errors: the car dashboard instead
     self._cam_off_until = 0.0  # the car dashboard in place of Cam View until then, time.monotonic()
     self._cam_on = False  # Cam View drawn this frame
+    self._view_pick: tuple[int, bool, float] | None = None  # VIEW was tapped: (OnroadStyle, with the dashboard, until)
     self._road_rect = rl.Rectangle()  # where the road camera is drawn: the whole view, or its place in Cam View
     self._hold_key, self._hold_from = "", 0.0  # the button under the finger and since when, time.monotonic()
     self._hold_lifted = False  # the finger just lifted from a button that was shown big
@@ -111,6 +115,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if not ui_state.started:
       return
 
+    self._hold_view()
     self._switch_stream_if_needed(ui_state.sm)
 
     # Update calibration before rendering
@@ -354,9 +359,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       except Exception:
         cloudlog.exception("dashboard tap failed")
     under_bar = self._tap_bar.is_open(now) and self._tap_bar.covers(self._content_rect, mouse_pos.y)
-    if ui_state.started and self._blendful_shown and not under_bar and \
-       self._blendful.tap(now, mouse_pos.x, mouse_pos.y, self._content_rect):
-      return
+    if ui_state.started and self._blendful_shown and not under_bar:
+      if self._blendful.tap(now, mouse_pos.x, mouse_pos.y, self._content_rect):
+        return
+      if ViewButton.hit(mouse_pos.x, mouse_pos.y, self._content_rect):
+        self._next_view(now)
+        return
     if self._tap_bar.is_open(now):
       offset = self._tap_bar.tap(now, mouse_pos.x, self._content_rect, ui_state.params, self._learned_ratio(),
                                  ui_state.sm['carState'].vEgo)
@@ -366,18 +374,49 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._open_menu(now)
 
   def _cam_view_tap(self, now: float, x: float, y: float) -> bool:
-    """Cam View's VIEW and road: the car dashboard until its CAMS is tapped, or for a while. True if the tap was on one."""
+    """VIEW: the next onroad view. Cam View's road: the car dashboard for a while, or until its CAMS is tapped. True if the
+    tap was on one."""
     if self._cam_on:
       what = self._cam_panel.view_tap(self._content_rect, x, y)
-      if what:
+      if what == "view":
+        self._next_view(now)
+      elif what:
         self._tap_bar.close()
-        self._cam_off_until = float('inf') if what == "view" else now + ROAD_PEEK_S
+        self._cam_off_until = now + ROAD_PEEK_S
       return bool(what)
-    if self._cluster is not None and self._cluster.cams_tap(self._content_rect, x, y):
-      self._tap_bar.close()
-      self._cam_off_until = 0.0
+    if self._cluster is not None and self._cluster.view_button_tap(self._content_rect, x, y):
+      if self._cam_peek():
+        self._tap_bar.close()
+        self._cam_off_until = 0.0
+      else:
+        self._next_view(now)
       return True
     return False
+
+  def _cam_peek(self) -> bool:
+    """The car dashboard shows in place of Cam View, for a while."""
+    return ui_state.onroad_style == CAM_VIEW_STYLE and not self._cam_failed
+
+  def _next_view(self, now: float) -> None:
+    """The VIEW button: the next onroad view, skipping one that failed on this drive."""
+    failed = {1: self._sunset_failed, 2: self._top_view_failed, CAM_VIEW_STYLE: self._cam_failed}
+    views = [v for v in VIEWS if not failed.get(v)]
+    style = next((v for v in views if v > ui_state.onroad_style), views[0])
+    self._tap_bar.close()
+    self._cam_off_until = 0.0
+    self._view_pick = (style, ui_state.params.get_bool("ClusterUI") or style == CAM_VIEW_STYLE, now + VIEW_HOLD_S)
+    self._hold_view()
+    ui_state.params.put("OnroadStyle", style)
+
+  def _hold_view(self) -> None:
+    """The view just picked with VIEW, until the setting read back has it."""
+    if self._view_pick is None:
+      return
+    style, cluster, until = self._view_pick
+    if time.monotonic() >= until:
+      self._view_pick = None
+      return
+    ui_state.onroad_style, ui_state.cluster_ui = style, cluster
 
   def _open_menu(self, now: float) -> None:
     """Open or close the sidebar, and open the tap bar."""
@@ -387,12 +426,13 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._tap_bar.open(now)
 
   def _draw_buttons(self, cluster: bool) -> None:
-    """The BLENDFUL button beside the speed (the car dashboard draws its own buttons), and why a tap on a button did
+    """The BLENDFUL and VIEW buttons beside the speed (the car dashboard draws its own), and why a tap on a button did
     nothing, if it did."""
     now = time.monotonic()
     self._blendful_shown = not cluster
     if self._blendful_shown:
       self._blendful.render(now, self._content_rect)
+      ViewButton.draw(self._content_rect)
     if message := (self._dash().buttons if cluster else self._blendful).message(now):
       self._draw_side_message(message, rl.WHITE)
 
@@ -481,7 +521,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       if self._cluster is None:
         from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI
         self._cluster = ClusterUI()
-      self._cluster.cams_button = ui_state.onroad_style == CAM_VIEW_STYLE and not self._cam_failed
+      self._cluster.view_button = "CAMS" if self._cam_peek() else "VIEW"
       warning, active = self._dm_state()
       # the side cameras' newest pictures, each for the panel on its side (none while a camera fills the view)
       side_cams = (None, None) if camera else self._fresh_side_cameras()

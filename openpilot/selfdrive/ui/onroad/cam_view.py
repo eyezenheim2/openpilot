@@ -8,7 +8,7 @@ them the road with openpilot's path between the buttons.
   - the road has openpilot's state (ENGAGED ...) in its corner and the name of the driving model along its bottom
   - under Speed Lock the camera offset, with - and +
   - tapping a side camera shows it full screen for a while; tapping the road shows the car dashboard (cluster_ui.py) for a
-    while, and VIEW until its CAMS button is tapped. The buttons and FOLLOW DISTANCE tiles work as on the dashboard,
+    while, or until its CAMS button is tapped; VIEW goes to the next onroad view. The buttons and FOLLOW DISTANCE tiles work as on the dashboard,
     and holding a button shows it bigger
   - a tap between the side cameras opens the menu, as a tap does on the other views
 """

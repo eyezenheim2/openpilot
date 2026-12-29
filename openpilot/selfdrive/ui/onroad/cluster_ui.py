@@ -142,7 +142,7 @@ class ClusterUI:
     self._follow_values = [FOLLOW_MIN] * 3
     self._next_follow_read = 0.0
     self.buttons = PanelButtons()
-    self.cams_button = False  # CAMS in the top bar: back to Cam View (cam_view.py), which this shows in place of
+    self.view_button = "VIEW"  # in the top bar: VIEW, the next onroad view, or CAMS while this shows in place of Cam View
     self._side_cams = (None, None)  # the left and right cameras' views with a picture to show this frame, or None
     self._side_cams_drawn: set[str] = set()  # "left", "right"
     self._side_cam_failed = False  # set if drawing it ever errors: the usual numbers instead
@@ -216,13 +216,13 @@ class ClusterUI:
       self.buttons.draw_big(key, self.left_rect(r), PAD, r.y + r.height - self.arc_bottom_room() - 10)
 
   @classmethod
-  def cams_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
+  def view_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
     mx, _ = cls.middle(r)
     return rl.Rectangle(mx + 14, r.y + MARGIN + 12, 150, TOP_H - 24)
 
-  def cams_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
-    t = self.cams_rect(r)
-    return self.panels_shown and self.cams_button and t.x - 14 <= x <= t.x + t.width + 10 and t.y - 12 <= y <= t.y + t.height + 12
+  def view_button_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
+    t = self.view_rect(r)
+    return self.panels_shown and t.x - 14 <= x <= t.x + t.width + 10 and t.y - 12 <= y <= t.y + t.height + 12
 
   @staticmethod
   def arc_bottom_room() -> float:
@@ -608,14 +608,12 @@ class ClusterUI:
   def _draw_top(self, b: rl.Rectangle, hud, sm) -> None:
     glass(b, b.height / 2)
     cy = b.y + b.height / 2
-    x = b.x + 40
-    if self.cams_button:
-      t = rl.Rectangle(b.x + 14, b.y + 12, 150, b.height - 24)
-      rl.draw_rectangle_rounded(t, 1.0, 12, rl.Color(255, 255, 255, 14))
-      rl.draw_rectangle_rounded_lines_ex(t, 1.0, 12, 2, fade(WHITE, 0.35))
-      cw = self._width(self._bold, "CAMS", 32)
-      self._text(self._bold, "CAMS", t.x + (t.width - cw) / 2, cy - 20, 32, WHITE)
-      x = t.x + t.width + 26
+    t = rl.Rectangle(b.x + 14, b.y + 12, 150, b.height - 24)
+    rl.draw_rectangle_rounded(t, 1.0, 12, rl.Color(255, 255, 255, 14))
+    rl.draw_rectangle_rounded_lines_ex(t, 1.0, 12, 2, fade(WHITE, 0.35))
+    vw = self._width(self._bold, self.view_button, 32)
+    self._text(self._bold, self.view_button, t.x + (t.width - vw) / 2, cy - 20, 32, WHITE)
+    x = t.x + t.width + 26
     rn = getattr(hud, 'road_name_renderer', None)
     road = (rn.road_name if rn is not None else "") or ""
     right_x = b.x + b.width - 40

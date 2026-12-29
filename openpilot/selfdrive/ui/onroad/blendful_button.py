@@ -25,10 +25,34 @@ TEXT_NA = rl.Color(255, 255, 255, 80)
 # right of the speed's digits, under the padlock / recording icon's row
 GAP_X, TOP, WIDTH, HEIGHT, TEXT_SIZE, BORDER = 22.0, 222.0, 250.0, 72.0, 40, 7
 TOUCH = 20.0  # px around it that count as on it
+VIEW_GAP, VIEW_W = 34.0, 160.0  # the VIEW button right of it
 
 READ_S = 0.5  # how often the setting is read (it can change in the settings or sunnylink)
 HOLD_S = 2.0  # a tap's new state shows this long before the setting is read again (it's written in the background)
 MESSAGE_S = 2.5
+
+
+class ViewButton:
+  """VIEW right of the BLENDFUL button on the regular driving screens: the next onroad view (augmented_road_view.py). The car
+  dashboard has it in its top bar, Cam View beside the camera offset."""
+  @staticmethod
+  def rect(content: rl.Rectangle) -> rl.Rectangle:
+    b = BlendfulButton.rect(content)
+    return rl.Rectangle(b.x + b.width + VIEW_GAP, b.y, VIEW_W, b.height)
+
+  @classmethod
+  def hit(cls, x: float, y: float, content: rl.Rectangle) -> bool:
+    r = cls.rect(content)
+    return r.x - (VIEW_GAP - TOUCH) <= x <= r.x + r.width + TOUCH and r.y - TOUCH <= y <= r.y + r.height + TOUCH
+
+  @classmethod
+  def draw(cls, content: rl.Rectangle) -> None:
+    r = cls.rect(content)
+    rl.draw_rectangle_rounded(r, 0.5, 12, DARK_FILL)
+    rl.draw_rectangle_rounded_lines_ex(r, 0.5, 12, 3, GREY)
+    font = gui_app.font(FontWeight.BOLD)
+    m = measure_text_cached(font, "VIEW", TEXT_SIZE)
+    rl.draw_text_ex(font, "VIEW", rl.Vector2(r.x + (r.width - m.x) / 2, r.y + (r.height - m.y) / 2), TEXT_SIZE, 0, TEXT_ON)
 
 
 class BlendfulButton:
