@@ -17,6 +17,7 @@ from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
+from openpilot.sunnypilot.selfdrive.controls.lib.full_lock_yield import FullLockYield
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 
 
@@ -27,6 +28,7 @@ class ControlsExt(ModelStateBase):
     self.params = params
     self._param_update_time: float = 0.0
     self.blinker_pause_lateral = BlinkerPauseLateral()
+    self.full_lock_yield = FullLockYield(CP)
 
     self.lane_centering = LaneCenteringController()
     self.update_lane_centering_params()
@@ -69,7 +71,8 @@ class ControlsExt(ModelStateBase):
       self._param_update_time = time.monotonic()
 
   def get_lat_active(self, sm: messaging.SubMaster) -> bool:
-    if self.blinker_pause_lateral.update(sm['carState']):
+    full_lock = self.full_lock_yield.update(sm['carState'])  # every frame, so its timer keeps running
+    if self.blinker_pause_lateral.update(sm['carState']) or full_lock:
       return False
 
     ss_sp = sm['selfdriveStateSP']
