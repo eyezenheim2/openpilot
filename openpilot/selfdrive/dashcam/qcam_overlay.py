@@ -35,6 +35,8 @@ BORDER_RGB = (172, 182, 184)
 BORDER_COLORS = {'engaged': (23, 134, 68), 'override': (215, 218, 220), 'off': (23, 51, 73)}
 SPEED_LOCK_RGB = (170, 80, 255)  # the speed lock border's purple (ui/mici/onroad/speed_lock_border.py)
 OVERRIDE_HOLD_NS = int(0.3e9)  # override shown this long after it ends, so a flapping override shows steady (status.py)
+CAPTION_TOP_DEVICES = ('tizi',)  # the narrator's caption goes above the speed in these commas' videos, at the bottom in the others'
+CAPTION_TOP_SIZE = 0.06  # a bit smaller there than at the bottom (0.075), so it covers less of the road
 DEVICES = {'mici': 'mici (comma 4)', 'tizi': 'tizi (comma 3X)', 'tici': 'tici (comma 3)'}
 MS_TO_MPH = 2.23694
 HEIGHT_INIT = 1.22  # the camera above the road until calibration says (openpilot's HEIGHT_INIT)
@@ -378,10 +380,13 @@ def _deg(v: float | None) -> str:
   return '--' if v is None else f"{v:+.1f} deg"
 
 
-def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int | None = None, keep: float = 1.0) -> Image.Image:
+def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int | None = None, keep: float = 1.0,
+                  caption_top: bool = False) -> Image.Image:
   """What goes over the video, transparent: openpilot's path, the set speed (MAX) at the top left, the speed at the
   top, the driver-monitoring icon at the top right, the
-  alert and the narrator's caption at the bottom. b: the frame's thickness (border(w) by default). keep: the share of
+  alert and the narrator's caption at the bottom (caption_top: the caption smaller, at the top above the speed instead,
+  between the MAX box and the driver icon; the speed stays lower all the time, so it doesn't jump when one shows).
+  b: the frame's thickness (border(w) by default). keep: the share of
   the picture's height shown (the Drive video trims the bottom): the overlay is that tall, sized for the whole picture."""
   w, h = size
   vis = h if keep >= 1.0 else int(h * keep) // 2 * 2
@@ -398,8 +403,8 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int
   _text_c(d, (m0 + bw / 2, m0 + bh * 0.1), 'MAX', font(int(bh * 0.2), 'SemiBold'), (*MINT, 255) if set_ok else GREY)
   set_v = (s.v_cruise if metric else s.v_cruise / 1.609344) if set_ok else None
   _text_c(d, (m0 + bw / 2, m0 + bh * 0.36), f"{set_v:.0f}" if set_v is not None else '–', font(int(bh * 0.46)), WHITE)
-  # the speed on top (the narrator's caption is at the bottom, with the alert)
-  top = m0 - int(h * 0.01)
+  # the speed on top
+  top = m0 - int(h * 0.01) + (int(h * 0.11) if caption_top else 0)
   _text_c(d, (w / 2, top), f"{max(0.0, s.v_ego) * k:.0f}", font(int(h * 0.24)), WHITE)
   _text_c(d, (w / 2, top + h * 0.25), 'km/h' if metric else 'mph', font(int(h * 0.07), 'Medium'), (225, 225, 225))
   # the driver-monitoring icon at the top right
@@ -415,20 +420,24 @@ def video_overlay(size: tuple[int, int], s: Sample, metric: bool = False, b: int
     x0, x1 = max(8, w / 2 - tw / 2 - 30), min(w - 8, w / 2 + tw / 2 + 30)
     d.rounded_rectangle((x0, yb - ah, x1, yb), radius=10, fill=(24, 24, 26, 225))
     _text_c(d, (w / 2, yb - ah + (ah - f.size) / 2 - 2), s.alert, f, WHITE)
-  # the narrator's caption at the bottom, just above the alert when there is one
+  # the narrator's caption: above the speed, or at the bottom, just above the alert when there is one
   if s.caption:
-    draw_caption(d, w, h, yb - (int(h * 0.17) + int(h * 0.02) if s.alert else 0), *s.caption, max_w=w - 2 * (m0 + int(h * 0.03)))
+    if caption_top:
+      draw_caption(d, w, h, 0, *s.caption, max_w=w - 2 * (m0 + int(h * 0.24)), y_top=m0, size=CAPTION_TOP_SIZE)
+    else:
+      draw_caption(d, w, h, yb - (int(h * 0.17) + int(h * 0.02) if s.alert else 0), *s.caption, max_w=w - 2 * (m0 + int(h * 0.03)))
   return o
 
 
-def draw_caption(d: ImageDraw.ImageDraw, w: int, h: int, yb: int, title: str, sub: str, accent, max_w: float = 0) -> int:
+def draw_caption(d: ImageDraw.ImageDraw, w: int, h: int, yb: int, title: str, sub: str, accent, max_w: float = 0,
+                 y_top: int | None = None, size: float = 0.075) -> int:
   """The narrator's caption, like the driving screen's: a dark rounded box with an accent outline, the title in
   white, a dot, the rest in the accent colour. Big (scaled to the picture's height), shrinking only to fit max_w;
-  its bottom at yb. Returns the box's top."""
+  its bottom at yb, or its top at y_top; size: the text's share of the picture's height. Returns the box's top."""
   sep = '  ·  '
   accent = tuple(int(c) for c in accent)[:3] or WHITE
   max_w = max_w or w * 0.8
-  size, smallest = max(9, int(h * 0.075)), max(9, int(h * 0.04))
+  size, smallest = max(9, int(h * size)), max(9, int(h * 0.04))
   while True:
     pad = max(12, int(size * 0.8))
     ft, fs = font(size), font(size, 'SemiBold')
@@ -438,7 +447,8 @@ def draw_caption(d: ImageDraw.ImageDraw, w: int, h: int, yb: int, title: str, su
       break
     size -= 1
   bh = int(size * 1.6)
-  y = yb - bh
+  y = yb - bh if y_top is None else y_top
+  yb = y + bh
   x0 = w / 2 - total / 2 - pad
   d.rounded_rectangle((x0, y, x0 + total + 2 * pad, yb), radius=bh // 2, fill=(0, 0, 0, 205), outline=(*accent, 230),
                       width=max(2, size // 10))
@@ -903,7 +913,8 @@ class Layout:
     c, cache, p = self.canvas, self.cache, self.pad
     k = _key(s)
     if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
-      ov = video_overlay((self.dw, self.dh), s, metric, b=max(3, round(self.dw * DRIVE_BORDER_SHARE)), keep=DRIVE_KEEP)
+      ov = video_overlay((self.dw, self.dh), s, metric, b=max(3, round(self.dw * DRIVE_BORDER_SHARE)), keep=DRIVE_KEEP,
+                         caption_top=(info or {}).get('device') in CAPTION_TOP_DEVICES)
       if ov.size != (self.vw, self.vh):
         ov = ov.resize((self.vw, self.vh), Image.LANCZOS)
       cache.update(key=k, regions=_alpha_regions(ov))
