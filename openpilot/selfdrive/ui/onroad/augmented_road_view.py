@@ -52,16 +52,6 @@ TOP_VIEW_LANE_SPREAD = 1.35  # the lane lines drawn further out than they are, c
 # a swipe right: the USB side camera full screen for a while (blindspotd makes its picture while PEEK_PATH says so)
 SIDE_PEEK_S = 8.0
 SIDE_SWIPE_MIN_DX = 150  # px to the right, and mostly sideways
-# Dual Zoom (OnroadStyle 4): the camera cropped in on the road, a tap switches between the narrow and the wide camera.
-# Per camera: the zoom, and how far down the view the horizon sits. These are openpilot's own zooms, as op-replay-clipper's
-# clips have.
-DUAL_ZOOM_STYLE = 4
-DUAL_ZOOM_CROPS = {
-  NARROW_ROAD_CAM: (1.1, 0.5),
-  WIDE_CAM: (2.0, 0.5),
-}
-DUAL_ZOOM_LABELS = {NARROW_ROAD_CAM: "NARROW", WIDE_CAM: "WIDE"}
-DUAL_ZOOM_LABEL_S = 2.0  # the camera's name shows this long after a tap
 # holding a finger on a button (BLENDFUL, SPEED LOCK ...) shows it much bigger until the finger lifts, and doesn't switch it
 BUTTON_HOLD_S = 0.4
 BUTTON_HOLD_MAX_S = 10.0  # in case the lift is never seen (the screen slept)
@@ -94,8 +84,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._cam_off_until = 0.0  # the car dashboard in place of Cam View until then, time.monotonic()
     self._cam_on = False  # Cam View drawn this frame
     self._road_rect = rl.Rectangle()  # where the road camera is drawn: the whole view, or its place in Cam View
-    self._dual_zoom_cam = NARROW_ROAD_CAM  # Dual Zoom's camera, a tap switches it
-    self._dual_zoom_label_until = 0.0  # time.monotonic()
     self._hold_key, self._hold_from = "", 0.0  # the button under the finger and since when, time.monotonic()
     self._hold_lifted = False  # the finger just lifted from a button that was shown big
     self._tap_bar = TapBar()  # the camera offset / steer ratio / speaker volume bar, a tap opens it (tap_bar.py)
@@ -106,7 +94,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.view_from_calib = view_frame_from_device_frame.copy()
     self.view_from_wide_calib = view_frame_from_device_frame.copy()
 
-    self._matrix_cache_key = (0, 0.0, 0.0, stream_type, False)
+    self._matrix_cache_key = (0, 0.0, 0.0, stream_type)
     self._cached_matrix: np.ndarray | None = None
     self._content_rect = rl.Rectangle()
 
@@ -188,7 +176,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._fade_alpha_filter.update(ui_state.status != UIStatus.DISENGAGED)
       self.draw_bottom_fade(self._content_rect, self._still.holes)
       self._draw_no_side_picture()
-      self._draw_dual_zoom_label()
     self._hud_renderer.render(self._content_rect)
     # the car dashboard screen (cluster_ui.py); while a side / rear camera shows, its panels step aside for the picture
     cluster = ui_state.cluster_ui and self._draw_cluster(camera)
@@ -347,11 +334,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if now < self._side_until:
       self._set_side_peek(now, 0.0)
       return
-    # Dual Zoom: a tap switches the camera, so a swipe left does what a tap does on the other screens
-    dual_zoom = ui_state.started and self._dual_zoom()
-    if dual_zoom and -dx >= SIDE_SWIPE_MIN_DX and -dx > 2 * abs(dy):
-      self._open_menu(now)
-      return
     if abs(dx) > TAP_MAX_MOVE or abs(dy) > TAP_MAX_MOVE:  # some other swipe: nothing
       return
     # the car dashboard's FOLLOW DISTANCE tiles (a tap steps that bar closer) and buttons (a tap switches one), nothing else
@@ -378,9 +360,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
                                  ui_state.sm['carState'].vEgo)
       if offset is not None:
         self.model_renderer._camera_offset = offset
-      return
-    if dual_zoom:
-      self._flip_dual_zoom(now)
       return
     self._open_menu(now)
 
@@ -414,21 +393,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._blendful.render(now, self._content_rect)
     if message := (self._dash().buttons if cluster else self._blendful).message(now):
       self._draw_side_message(message, rl.WHITE)
-
-  @staticmethod
-  def _dual_zoom() -> bool:
-    return ui_state.onroad_style == DUAL_ZOOM_STYLE
-
-  def _flip_dual_zoom(self, now: float) -> None:
-    other = NARROW_ROAD_CAM if self._dual_zoom_cam == WIDE_CAM else WIDE_CAM
-    if other == WIDE_CAM and WIDE_CAM not in self.available_streams:
-      return
-    self._dual_zoom_cam = other
-    self._dual_zoom_label_until = now + DUAL_ZOOM_LABEL_S
-
-  def _draw_dual_zoom_label(self) -> None:
-    if self._dual_zoom() and time.monotonic() < self._dual_zoom_label_until:
-      self._draw_side_message(DUAL_ZOOM_LABELS[self._dual_zoom_cam], rl.WHITE)
 
   @staticmethod
   def _learned_ratio() -> float:
@@ -573,9 +537,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # no purple border for the speed lock on the 3X: the speed turns purple with a padlock instead (hud_renderer.py)
 
   def _switch_stream_if_needed(self, sm):
-    if self._dual_zoom():
-      target = self._dual_zoom_cam if self._dual_zoom_cam in self.available_streams else NARROW_ROAD_CAM
-    elif sm['selfdriveState'].experimentalMode and sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:
+    if sm['selfdriveState'].experimentalMode and sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:
       v_ego = sm['carState'].vEgo
       if v_ego < WIDE_CAM_MAX_SPEED:
         target = WIDE_CAM
@@ -620,7 +582,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._road_rect.width,
       self._road_rect.height,
       self.stream_type,
-      self._dual_zoom(),
     )
     if cache_key == self._matrix_cache_key and self._cached_matrix is not None:
       return self._cached_matrix
@@ -632,8 +593,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     calibration = self.view_from_wide_calib if is_wide_camera else self.view_from_calib
     zoom = 2.0 if is_wide_camera else 1.1
     horizon = 0.5  # how far down the view the vanishing point sits
-    if self._dual_zoom():
-      zoom, horizon = DUAL_ZOOM_CROPS[self.stream_type]
     if self._cam_on:  # as wide a view as on the whole screen
       from openpilot.selfdrive.ui.onroad.cam_view import ROAD_HORIZON
       zoom, horizon = zoom * self._road_rect.width / self._content_rect.width, ROAD_HORIZON
