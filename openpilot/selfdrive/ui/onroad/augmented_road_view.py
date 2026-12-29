@@ -348,6 +348,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
           self._set_side_peek(now, now + SIDE_PEEK_S, left=side == "left")
           return
         if self._dash().button_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
+          if (offset := self._dash().buttons.take_offset()) is not None:  # the drawn path moves with it at once
+            self.model_renderer._camera_offset = offset
           return
       except Exception:
         cloudlog.exception("dashboard tap failed")

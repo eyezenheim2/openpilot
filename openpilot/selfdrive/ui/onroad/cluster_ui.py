@@ -5,7 +5,7 @@ The camera and openpilot's path stay full screen; dark glass panels sit over it,
     the speed (purple digits and the padlock while a speed lock is on, as before), the unit, acceleration, openpilot's
     gas / brake request (the label lights while your foot is on that pedal) and PRNDL, or in their place the left USB side
     camera live while it has a picture, and four buttons: Blendful, Speed
-    Lock, Accel Boost and Learn Boost (panel_buttons.py), green while on; a tap switches one
+    Lock, Accel Boost and Learn Boost (panel_buttons.py), green while on; a tap switches one, and the camera offset's - and +
   - top bar: the road name, the time, Wi-Fi / cell with the upload arrow, and the blind-spot camera's REC / SD tag
   - right panel: the driver monitoring icon (the comma four's, drawn by augmented_road_view) with the driver's state,
     the lead car (distance, its speed, how fast you're closing) with the follow distance (the Honda-style icon: the car ahead over 1-3 bars), the right USB
@@ -348,7 +348,7 @@ class ClusterUI:
       self._draw_motion(x0, y0, inner, sm)
 
     # the buttons: Blendful, Speed Lock and the two boosts (where fuel, the 12 V battery, altitude and heading were)
-    self._divider(p, y0 + 756)
+    self._divider(p, y0 + 741)
     self.buttons.render(time.monotonic(), p, PAD)
 
   def _max_chip(self, x: float, y: float, hud) -> None:

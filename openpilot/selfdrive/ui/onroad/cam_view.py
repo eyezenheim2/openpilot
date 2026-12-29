@@ -5,7 +5,8 @@ them the road with openpilot's path between the buttons.
     most of it is cut off (CUT)
   - a side without a camera shows the lead car graph (our speed and the lead car's over the last 30 s); with no camera at
     all the other side shows the gear and pedals. A camera that worked on this drive and stopped says so instead
-  - the road has the name of the driving model along its bottom
+  - the road has openpilot's state (ENGAGED ...) in its corner and the name of the driving model along its bottom
+  - under Speed Lock the camera offset, with - and +
   - tapping a side camera shows it full screen for a while; tapping the road shows the car dashboard (cluster_ui.py) for a
     while, and VIEW until its CAMS button is tapped. The buttons and FOLLOW DISTANCE tiles work as on the dashboard,
     and holding a button shows it bigger
@@ -21,12 +22,13 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI, FOLLOW_FLASH_S, FOLLOW_KEYS, FOLLOW_MIN, GREEN, GREY, LABEL, \
   DIM, NA, ORANGE, PURPLE, RED, WHITE, _roundness, fade, follow_pct, honda_distance_icon
 from openpilot.selfdrive.ui.onroad.hud_renderer import LOCK_PURPLE, speed_lock_level
-from openpilot.selfdrive.ui.onroad.panel_buttons import BUTTONS, PanelButtons, draw_button
+from openpilot.selfdrive.ui.onroad.panel_buttons import BASE_H, BUTTONS, OFFSET, PanelButtons
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 
 GAP = 16.0  # between everything, and to the border
 SIDE_W, TOP_H = 819.0, 590.0  # each side camera
 ROAD_W = 1000.0
+VIEW_W = 130.0  # the VIEW button
 ROWS = 3  # rows of buttons beside the road
 CUT = 0.22  # how much of a side picture's width is cut off at the outer edge: our own car
 ROAD_HORIZON = 0.40  # how far down the road picture the horizon sits
@@ -98,21 +100,28 @@ class CamButtons(PanelButtons):
     rows = [CamView.row(p, side, i) for side in SIDES for i in range(2)]
     return rows
 
+  @staticmethod
+  def offset_rect(p: rl.Rectangle, pad: float) -> rl.Rectangle:
+    """Under Speed Lock, beside VIEW."""
+    row = CamView.row(p, "left", 2)
+    return rl.Rectangle(row.x, row.y, row.width - VIEW_W - GAP, row.height)
+
   def draw_held(self, key: str, r: rl.Rectangle) -> None:
     """The held button big, over the side camera above it: clear of the finger, the speed and the road."""
-    i = [k for k, _ in BUTTONS].index(key)
+    i = 0 if key == OFFSET else [k for k, _ in BUTTONS].index(key)
     box = CamView.side_rect(r, SIDES[i // 2])
     w, h = box.width - 40, 340.0
-    draw_button(rl.Rectangle(box.x + 20, box.y + box.height - h - 20, w, h), dict(BUTTONS)[key], *self.state(key),
-                scale=h / 76)
+    self.draw_one(rl.Rectangle(box.x + 20, box.y + box.height - h - 20, w, h), key, h / BASE_H)
 
   def render(self, now: float, p: rl.Rectangle, pad: float) -> None:
     if self._failed:
       return
     try:
       self._read(now)
-      for (key, name), r in zip(BUTTONS, self.rects(p, pad), strict=True):
-        draw_button(r, name, *self.state(key), scale=r.height / 76, big=False)
+      for (key, _), r in zip(BUTTONS, self.rects(p, pad), strict=True):
+        self.draw_one(r, key, r.height / BASE_H, big=False)
+      r = self.offset_rect(p, pad)
+      self.draw_one(r, OFFSET, r.height / BASE_H, big=False)
     except Exception:
       cloudlog.exception("Cam View's buttons failed, it goes on without them")
       self._failed = True
@@ -147,14 +156,9 @@ class CamView(ClusterUI):
     return rl.Rectangle(r.x + GAP if side == "left" else road.x + road.width + GAP, road.y + i * (h + GAP), w, h)
 
   @classmethod
-  def status_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
-    row = cls.row(r, "left", 2)
-    return rl.Rectangle(row.x, row.y, row.width - 150 - GAP, row.height)
-
-  @classmethod
   def view_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
     row = cls.row(r, "left", 2)
-    return rl.Rectangle(row.x + row.width - 150, row.y, 150, row.height)
+    return rl.Rectangle(row.x + row.width - VIEW_W, row.y, VIEW_W, row.height)
 
   @classmethod
   def follow_rects(cls, r: rl.Rectangle) -> list[rl.Rectangle]:
@@ -234,7 +238,6 @@ class CamView(ClusterUI):
 
     road = self.road_rect(r)
     rl.draw_rectangle_lines_ex(road, 2, GRID)
-    self._tag("ROAD", road.x + 12, road.y + 12)
     self._draw_model(road, now)
     self.buttons.render(now, r, 0)
     self._draw_status(r, sm)
@@ -259,10 +262,10 @@ class CamView(ClusterUI):
     rl.draw_rectangle_rounded(rl.Rectangle(x - 22, y, w + 44, 48), 0.5, 8, TAG)
     self._text(self._bold, name, x, y + 5, 30, WHITE)
 
-  def _tag(self, text: str, x: float, y: float) -> None:
+  def _tag(self, text: str, x: float, y: float, color: rl.Color = WHITE) -> None:
     w = self._width(self._bold, text, 24)
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w + 26, 42), 0.4, 8, TAG)
-    self._text(self._bold, text, x + 13, y + 6, 24, WHITE)
+    self._text(self._bold, text, x + 13, y + 6, 24, color)
 
   def _centred(self, font, text: str, cx: float, y: float, size: float, color: rl.Color) -> None:
     self._text(font, text, cx - self._width(font, text, size) / 2, y, size, color)
@@ -394,7 +397,8 @@ class CamView(ClusterUI):
                   RED if v_rel < -4.4704 else ORANGE if v_rel < -0.3 else WHITE)
 
   def _draw_status(self, r: rl.Rectangle, sm) -> None:
-    box = self.status_rect(r)
+    """openpilot's state on the road, and VIEW."""
+    road = self.road_rect(r)
     if ui_state.status == UIStatus.ENGAGED:
       text, color = "ENGAGED", GREEN
     elif ui_state.status == UIStatus.OVERRIDE:
@@ -403,10 +407,7 @@ class CamView(ClusterUI):
       text, color = "UNAVAILABLE", ORANGE
     else:
       text, color = "READY", WHITE
-    rl.draw_rectangle_rounded(box, 0.3, 12, fade(color, 0.16))
-    cx = box.x + box.width / 2
-    self._centred(self._semi, "OPENPILOT", cx, box.y + 20, 22, LABEL)
-    self._centred(self._bold, text, cx, box.y + 48, 38, color)
+    self._tag(text, road.x + 12, road.y + 12, color)
     v = self.view_rect(r)
     rl.draw_rectangle_rounded(v, 0.3, 12, rl.Color(255, 255, 255, 14))
     rl.draw_rectangle_rounded_lines_ex(v, 0.3, 12, 2, fade(WHITE, 0.35))
