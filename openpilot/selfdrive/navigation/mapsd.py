@@ -18,6 +18,7 @@ from openpilot.selfdrive.navigation.tiles import RemoteTiles
 RETRY_SECONDS = 10
 DISPLAY_FREQ = 5.0  # Hz; that frame is five times the size of the others, drawn on the CPU
 MAX_OFF_ROUTE = 40.0  # meters; further off, the display map would show the car on a road it isn't on
+DISPLAY_SHARE = 0.25  # of one core at most: a dense city takes 170 ms to draw on the comma 3X, so it is drawn less often
 DISPLAY_STEP = 0.5  # meters the car moves before it is drawn again: nothing to draw while stopped
 MAX_AHEAD_SECONDS = 2.0  # between two GPS fixes the display map moves on at the last speed for up to this long
 
@@ -33,6 +34,7 @@ class MapsD:
     self.route = np.empty((0, 2))
     self.prefetched = False
     self.retry_at = 0.0
+    self.draw_after = 0.0  # not drawn again before this
     self.shown: tuple[float, np.ndarray] | None = None  # the last display frame, and how far along the route it was
 
   def update(self, sm) -> tuple[np.ndarray, int]:
@@ -65,10 +67,13 @@ class MapsD:
           elif self.display:
             progress = self.tracker.project(gps.longitude, gps.latitude)
             progress += max(0.0, gps.speed) * min(max(0.0, now - sm.recv_time[source]), MAX_AHEAD_SECONDS)
-            if self.shown is not None and abs(progress - self.shown[0]) < DISPLAY_STEP:
+            if self.shown is not None and (now < self.draw_after or abs(progress - self.shown[0]) < DISPLAY_STEP):
               return self.shown[1], sm.logMonoTime[source]
+            start = time.monotonic()
             image, valid = self.renderer.render_display(*self.tracker.pose(progress), self.route)
             self.shown = (progress, image) if valid else None
+            done = time.monotonic()
+            self.draw_after = done + (done - start) * (1 / DISPLAY_SHARE - 1)
             if valid:
               return image, sm.logMonoTime[source]
           else:

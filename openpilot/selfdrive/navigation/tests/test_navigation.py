@@ -492,11 +492,16 @@ class TestDisplay(unittest.TestCase):
     sm.__getitem__.return_value = SimpleNamespace(hasFix=True, latitude=0, longitude=0, bearingDeg=0, speed=20)
     north = []
     for age in (0.0, 0.5, 1.0):
+      mapsd.draw_after = 0
       sm.recv_time = {'gpsLocation': time.monotonic() - age}
       mapsd.update(sm)
       north.append(mapsd.renderer.render_display.call_args.args[1] / METER)
     np.testing.assert_allclose(north, [0, 10, 20], atol=0.6)
     drawn = mapsd.renderer.render_display.call_count
+    mapsd.draw_after = time.monotonic() + 10  # the last one took long: moving, but the same picture for now
+    sm.recv_time = {'gpsLocation': time.monotonic() - 1.5}
+    self.assertEqual((mapsd.update(sm)[1], mapsd.renderer.render_display.call_count), (1, drawn))
+    mapsd.draw_after = 0
     sm.__getitem__.return_value.speed, sm.__getitem__.return_value.latitude = 0, 20.2 * METER  # stopped: the same picture again
     self.assertEqual((mapsd.update(sm)[1], mapsd.renderer.render_display.call_count), (1, drawn))
     sm.__getitem__.return_value.longitude = 60 * METER  # a missed turn: no map until there's a new route
