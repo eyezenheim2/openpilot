@@ -16,8 +16,9 @@ right beside), and stays counted until HOLD_S without one. Then:
   passes a new one every check, and isn't one car staying.
 The warning goes in passengerd's note (passengerd.WARN_PATH), which the drive narrator says and captions.
 
-At night (the picture too dark for YOLO) it counts headlights instead (passengerd.Lights): spots of light that stay
-lit (the car's own body, a reflection) are learned and left out.
+At night (the picture too dark for YOLO) it follows headlights instead (night_cars.py, NIGHT_HZ times a second): lights
+that keep up with the car, or are right beside it. Street lights slide back and don't count. It was any light at all
+(passengerd.Lights), which said "car" in 76% of the checks above 25 mph on the wet drive home of Dec 31 2026.
 
 Warns only: never steers, brakes or blocks a lane change. YOLO rests while the chestnut (big model) is on, like
 stopsignd; the headlight check keeps going.
@@ -42,7 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.selfdrive.dashcam import passengerd, pedestrians
+from openpilot.selfdrive.dashcam import night_cars, passengerd, pedestrians
 from openpilot.selfdrive.dashcam.stopsignd import decode_jpeg, read_frame, small_model
 
 PARAM = "SideCarWarning"
@@ -50,6 +51,8 @@ FRAME_PATH = Path('/dev/shm/side_right.jpg')  # written by blindspotd while PARA
 STATUS_PATH = Path('/dev/shm/side_car_status.json')
 FRAME_HZ = 5.0  # blindspotd drops frames this often
 CHECK_HZ = 2.0  # a check takes ~0.2 s of one core on the comma: twice a second, like passengerd
+NIGHT_HZ = FRAME_HZ  # headlights are followed from picture to picture: every one (32 ms each on the 3X)
+NIGHT_HOLD_S = 20.0  # s after the last dark picture it's still night: headlights right beside light up the whole picture
 FRAME_MAX_AGE = 1.0  # s: an older frame means the camera's unplugged or the recorder stopped
 DECODE_SIZE = (640, 360)  # 720p shrunk by JPEG draft mode (YOLO's input is 416 anyway)
 THREADS = 1  # stopsignd and openpilot keep the rest
@@ -234,14 +237,21 @@ def close_cars(found, w: int):
   return [f for f in found if f[2][2] <= MAX_BOX_RIGHT * w]
 
 
-def look(det, lights, own, win: np.ndarray, dt: float, yolo: bool, driving: bool = True):
-  """One check of the zone: (seen, kind, score, mode, found). driving: the car's own boxes are learned (OwnCar).
-  seen: a car close beside (near()). found: all the cars [(kind, score, box)], the ones further back too (Approach);
-  None at night (headlights: any light counts as staying)."""
-  px = lights.find(win, dt)
-  if float(win.mean()) < MIN_BRIGHTNESS:
-    seen = px >= passengerd.LIGHT_MIN_PX
-    return seen, 'headlights', float(px), 'night: watching for headlights', None
+class Night:
+  """Too dark for YOLO, until NIGHT_HOLD_S without a dark picture."""
+
+  def __init__(self):
+    self.last_dark = -1e9
+
+  def update(self, now: float, win: np.ndarray) -> bool:
+    if float(win.mean()) < MIN_BRIGHTNESS:
+      self.last_dark = now
+    return now - self.last_dark <= NIGHT_HOLD_S
+
+
+def look(det, own, win: np.ndarray, dt: float, yolo: bool, driving: bool = True):
+  """One daytime check of the zone: (seen, kind, score, mode, found). driving: the car's own boxes are learned (OwnCar).
+  seen: a car close beside (near()). found: all the cars [(kind, score, box)], the ones further back too (Approach)."""
   if det is None or not yolo:
     return False, '', 0.0, 'day: YOLO off (chestnut on)' if not yolo else 'day: YOLO not loaded', []
   found = own.filter(det.detect(win), win.shape[1], win.shape[0], dt if driving else 0.0)
@@ -271,7 +281,7 @@ def main() -> None:
   except Exception:
     pass
   presence, blinker, camper, steady, approach = Presence(), BlinkerWarn(), passengerd.Camper(), Steady(), Approach()
-  lights = passengerd.Lights()
+  night, headlights, dark = Night(), night_cars.NightCars(), False
   own, next_save = OwnCar(OWN_PATH), time.monotonic() + OWN_SAVE_S
   det, next_try, next_params, small = None, 0.0, 0.0, False
   last_mtime, last_check, mode, warnings, last_seen, last_warn = 0, None, 'starting', 0, None, None
@@ -299,11 +309,18 @@ def main() -> None:
         win = zone_of(decode_jpeg(jpeg, DECODE_SIZE))
         dt = 0.0 if last_check is None else min(2.0, t0 - last_check)
         last_check = t0
-        seen, kind, score, mode, found = look(det, lights, own, win, dt, small, cs.vEgo * MS_TO_MPH >= OWN_MPH)
-        wh = win.shape[1], win.shape[0]
-        staying = seen if found is None else steady.update(t0, [b for _, _, b in near(found, wh[1])], *wh)
-        coming = found is not None and approach.update(t0, [b for _, _, b in found], *wh)
-        close = sure(found, wh[1])
+        mph = cs.vEgo * MS_TO_MPH
+        dark = night.update(t0, win)
+        if dark:
+          seen = staying = close = headlights.update(win, t0, mph)  # followed for a while already: no second sighting
+          kind, score = 'headlights', 0.0
+          mode = 'night: watching for headlights' if mph >= night_cars.MIN_MPH else 'night: too slow to tell headlights'
+        else:
+          seen, kind, score, mode, found = look(det, own, win, dt, small, mph >= OWN_MPH)
+          wh = win.shape[1], win.shape[0]
+          staying = steady.update(t0, [b for _, _, b in near(found, wh[1])], *wh)
+          coming = approach.update(t0, [b for _, _, b in found], *wh)
+          close = sure(found, wh[1])
         if seen:
           last_seen = {'time': time.time(), 'kind': kind, 'score': score}  # noqa: TID251  (wall clock, for reading)
       except Exception as e:
@@ -324,7 +341,7 @@ def main() -> None:
       next_save = t0 + OWN_SAVE_S
     write_status({'mode': mode, 'seen_now': seen, 'present': present, 'last_seen': last_seen, 'warnings': warnings,
                   'last_warning': last_warn})
-    time.sleep(max(0.0, 1.0 / CHECK_HZ - (time.monotonic() - t0)))
+    time.sleep(max(0.0, 1.0 / (NIGHT_HZ if dark and live else CHECK_HZ) - (time.monotonic() - t0)))
 
 
 def _frames(path: Path, every: float):
@@ -344,7 +361,7 @@ def _frames(path: Path, every: float):
 
 def scan(path: str, every: float = 0.5, boxes: str | None = None) -> int:
   """What it sees in side camera pictures (a folder) or a video. With boxes: each picture with a car, boxes drawn."""
-  det, lights, own = Detector(threads=2), passengerd.Lights(), OwnCar()
+  det, own = Detector(threads=2), OwnCar()
   out = Path(boxes) if boxes else None
   if out:
     out.mkdir(parents=True, exist_ok=True)
@@ -353,10 +370,7 @@ def scan(path: str, every: float = 0.5, boxes: str | None = None) -> int:
     win = zone_of(rgb)
     night = float(win.mean()) < MIN_BRIGHTNESS
     found = [] if night else own.filter(det.detect(win), win.shape[1], win.shape[0], every)
-    px = lights.find(win, every)
     seen = [f'{k} {int(s * 100)}% h{(b[3] - b[1]) / win.shape[0]:.2f}' for k, s, b in found]
-    if night and px >= passengerd.LIGHT_MIN_PX:
-      seen.append(f'light {px} px')
     hits += bool(seen)
     print(f'{label}  {"night" if night else "day  "}: ' + (', '.join(seen) or '-'))
     if out and found:

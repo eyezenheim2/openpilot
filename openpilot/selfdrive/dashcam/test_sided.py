@@ -49,14 +49,6 @@ def test_no_warning_without_the_blinker():
   assert not b.update(0.0, True, False, 40 * MPH)
 
 
-class FakeLights:
-  def __init__(self, px):
-    self.px = px
-
-  def find(self, win, dt):
-    return self.px
-
-
 class FakeDet:
   def __init__(self, found):
     self.found = found
@@ -68,17 +60,19 @@ class FakeDet:
 def test_look_day_uses_yolo():
   win = np.full((90, 160, 3), 120, np.uint8)
   det = FakeDet([('car', 0.8, (0, 0, 50, 50))])
-  seen, kind, score, _, boxes = sided.look(det, FakeLights(0), sided.OwnCar(), win, 0.25, True)
+  seen, kind, score, _, boxes = sided.look(det, sided.OwnCar(), win, 0.25, True)
   assert seen and kind == 'car' and score == 0.8 and boxes == [('car', 0.8, (0, 0, 50, 50))]
-  assert not sided.look(FakeDet([]), FakeLights(0), sided.OwnCar(), win, 0.25, True)[0]
-  assert not sided.look(FakeDet([('car', 0.8, (0, 0, 50, 50))]), FakeLights(0), sided.OwnCar(), win, 0.25, False)[0]  # chestnut on
+  assert not sided.look(FakeDet([]), sided.OwnCar(), win, 0.25, True)[0]
+  assert not sided.look(FakeDet([('car', 0.8, (0, 0, 50, 50))]), sided.OwnCar(), win, 0.25, False)[0]  # chestnut on
 
 
-def test_look_night_uses_headlights():
-  win = np.zeros((90, 160, 3), np.uint8)
-  night = sided.look(None, FakeLights(50), sided.OwnCar(), win, 0.25, True)
-  assert night[0] and night[4] is None  # no boxes at night: any light counts as staying
-  assert not sided.look(None, FakeLights(0), sided.OwnCar(), win, 0.25, True)[0]
+def test_it_stays_night_while_headlights_light_up_the_picture():
+  n = sided.Night()
+  dark, bright = np.zeros((90, 160, 3), np.uint8), np.full((90, 160, 3), 90, np.uint8)
+  assert not n.update(0.0, bright)
+  assert n.update(1.0, dark)
+  assert n.update(5.0, bright)  # a car right beside
+  assert not n.update(1.1 + sided.NIGHT_HOLD_S, bright)
 
 
 def test_own_car_body_is_learned_and_left_out(tmp_path):
