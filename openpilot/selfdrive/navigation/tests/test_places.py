@@ -51,3 +51,11 @@ def test_limits():
     places.add(params, "A very long name for a place to go", SPOT)
   assert len(names(params)) == len(set(names(params))) == places.MAX_PLACES
   assert all(len(n) <= places.MAX_NAME for n in names(params))
+
+
+def test_go_to_an_address_match():
+  params = FakeParams()
+  assert places.go_to(params, {"name": "123 Main St, Fresno", "latitude": 36.74, "longitude": -119.78})
+  assert params[places.DESTINATION] == {"latitude": 36.74, "longitude": -119.78}
+  assert places.current(params) == "Destination"
+  assert not places.go_to(FakeParams(), {"latitude": 0, "longitude": 0})

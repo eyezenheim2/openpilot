@@ -105,7 +105,8 @@ class ExtrasLayout(Widget):
     super().__init__()
     self._choices: list[tuple[str, list, object]] = []  # (key, option values, multiple-button item) to refresh
     self._toggles: list[tuple[str, object]] = []
-    self._save_row = self._places_row = None
+    self._save_row = self._places_row = self._address_row = None
+    self._address = None  # nav_panel.AddressSearch, made with the Navigation rows
     self._dropdowns: list[tuple[str, list, list[str], object]] = []  # (key, option values, labels, row)
     try:
       widgets = self._build(load_items())
@@ -188,7 +189,13 @@ class ExtrasLayout(Widget):
     self._save_row = button_item_sp("Save This Spot", "SAVE", "Saves where the car is now, under a name you type. The places stay on this comma; " +
                                     "a route's start and end are sent to comma to plan it.", callback=self._save_spot)
     self._places_row = button_item_sp("Rename a Saved Place", "RENAME", callback=lambda: self._choose_place("Rename which?", self._rename_place), enabled=some)
-    return [self._save_row, self._places_row,
+    from openpilot.selfdrive.ui.onroad.nav_panel import AddressSearch, moving
+    self._address = AddressSearch(lambda text: self._address_row.action_item.set_value(text))
+    self._address_row = button_item_sp("Go to an Address", "SEARCH", "Type an address or a place, pick one of the matches " +
+                                       "near the car, and the route starts. Needs internet (OpenStreetMap's address search).",
+                                       callback=lambda: self._address.ask(),
+                                       enabled=lambda: not moving())
+    return [self._address_row, self._save_row, self._places_row,
             button_item_sp("Delete a Saved Place", "DELETE", callback=lambda: self._choose_place("Delete which?", self._delete_place), enabled=some)]
 
   def _refresh_places(self, saved: str = "") -> None:
@@ -266,4 +273,9 @@ class ExtrasLayout(Widget):
       row.action_item.set_value(labels[self._index(key, values)])
 
   def _render(self, rect):
+    if self._address is not None:
+      try:
+        self._address.poll()  # the matches open once the search is back
+      except Exception:
+        cloudlog.exception("extras: address search failed")
     self._scroller.render(rect)

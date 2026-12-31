@@ -84,6 +84,15 @@ def go(params, name: str) -> bool:
   return False
 
 
+def go_to(params, at) -> bool:
+  """Start a route to a position (a typed address's match): navd picks it up within a second."""
+  where = coordinates(at)
+  if where is None:
+    return False
+  params.put(DESTINATION, {"latitude": where[0], "longitude": where[1]}, block=True)
+  return True
+
+
 def stop(params) -> None:
   params.remove(DESTINATION)
 

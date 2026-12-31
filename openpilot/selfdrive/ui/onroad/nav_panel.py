@@ -7,7 +7,10 @@ button. openpilot doesn't follow the route, the driver takes the turns: that's w
     the next turn says what's missing. A turn is never shown from an old position
   - the destination button opens the saved places (navigation/places.py). Only while standing still, and the list closes
     by itself when the car moves
+  - "Type an address" there (and Go to an Address in Extras): the keyboard, then OpenStreetMap's matches near the car
+    (navigation/geocode.py); picking one starts the route (AddressSearch)
 """
+import threading
 import time
 
 import numpy as np
@@ -15,7 +18,7 @@ import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.navigation import places
+from openpilot.selfdrive.navigation import geocode, places
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.renderer import DISPLAY_EGO, DISPLAY_ROAD, DISPLAY_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -23,6 +26,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+from openpilot.system.ui.sunnypilot.widgets.input_dialog import InputDialogSP
 
 MAP_W, MAP_H = DISPLAY_SIZE
 MAP_STALE_S = 1.0  # no new map for this long: not shown
@@ -41,6 +45,7 @@ TAG = rl.Color(12, 14, 18, 215)
 AMBER = rl.Color(255, 188, 0, 255)
 
 SAVE_SPOT, SAVE_DESTINATION, END_ROUTE = "+ Save this spot", "+ Save this destination", "End route"
+TYPE_ADDRESS, SEARCH_AGAIN = "Type an address", "Search again"
 
 
 def map_colors() -> np.ndarray:
@@ -138,6 +143,7 @@ class NavPanel:
     self._waiting_from: float | None = None  # a destination but no route since
     self._note, self._note_until = "", 0.0
     self._failed = False
+    self._address = AddressSearch(self.note)
     self.message = ""  # in place of the next turn
     self.distance, self.text, self.kind, self.modifier, self.rest = "", "", "", "", ""
 
@@ -168,6 +174,7 @@ class NavPanel:
       return
     try:
       now = time.monotonic()
+      self._address.poll()
       self._read_route(now)
       if ui_state.nav_destination_set:
         self._read_map(now)
@@ -375,7 +382,7 @@ class NavPanel:
     params = ui_state.params
     saved = [p["name"] for p in places.load(params)]
     going = places.current(params)
-    options = ([END_ROUTE] if going else []) + saved + [SAVE_SPOT]
+    options = ([END_ROUTE] if going else []) + [TYPE_ADDRESS] + saved + [SAVE_SPOT]
     if going == "Destination":  # sent from comma connect
       options.append(SAVE_DESTINATION)
     title = f"Going to: {going}" if going else "Where to?" if saved else "No saved places yet"
@@ -391,7 +398,9 @@ class NavPanel:
     params = ui_state.params
     if choice not in options:
       return
-    if choice in saved:
+    if choice == TYPE_ADDRESS:
+      self._address.ask()
+    elif choice in saved:
       if places.go(params, choice):
         ui_state.nav_destination_set = True
     elif choice == END_ROUTE:
@@ -402,6 +411,75 @@ class NavPanel:
       name = places.add(params, "Place" if choice == SAVE_SPOT else "Saved destination", at)
       full = len(places.load(params)) >= places.MAX_PLACES
       self.note(f"Saved as {name}" if name else "The list is full" if full else "No GPS: not saved")
+
+
+class AddressSearch:
+  """Type an address, pick one of OpenStreetMap's matches near the car (navigation/geocode.py), and the route starts.
+  For the destination button's list and for Extras. The search runs in the background; poll() (every frame, on the UI
+  thread) opens the matches once they're in. `status` gets what to tell the driver ("Searching…", "Going to …")."""
+
+  def __init__(self, status):
+    self._status = status
+    self._lock = threading.Lock()
+    self._busy = False
+    self._done: tuple[str, list[dict] | None] | None = None  # (what was typed, its matches; None: the search failed)
+
+  def ask(self, text: str = "") -> None:
+    def typed(result: DialogResult, typed_text: str):
+      if result == DialogResult.CONFIRM and typed_text.strip():
+        self._start(typed_text.strip())
+    InputDialogSP("Where to?", "An address or a place, for example 123 Main St Fresno", current_text=text,
+                  callback=typed, min_text_size=1).show()
+
+  def _start(self, query: str) -> None:
+    with self._lock:
+      if self._busy:
+        return
+      self._busy = True
+    self._status("Searching…")
+    at = car_position()
+    near = places.coordinates(at) if at is not None else None
+
+    def run():
+      try:
+        found: list[dict] | None = geocode.search(query, near)
+      except Exception:
+        cloudlog.exception("address search failed")
+        found = None
+      with self._lock:
+        self._done, self._busy = (query, found), False
+    threading.Thread(target=run, name="nav_address_search", daemon=True).start()
+
+  def poll(self) -> None:
+    with self._lock:
+      done, self._done = self._done, None
+    if done is None:
+      return
+    query, found = done
+    if found is None:
+      self._status("Search failed: check internet")
+      return
+    if moving():
+      self._status("Stop to pick a place")
+      return
+    if not found:
+      self._status(f"Nothing found for {query[:30]}")
+      return
+    names = [r["name"] for r in found]
+    dialog = PlacesDialog(f"Matches for {query[:30]}", names + [SEARCH_AGAIN])
+
+    def picked(result: DialogResult):
+      if result != DialogResult.CONFIRM:
+        return
+      if dialog.selection == SEARCH_AGAIN:
+        self.ask(query)
+      elif dialog.selection in names:
+        match = found[names.index(dialog.selection)]
+        if places.go_to(ui_state.params, match):
+          ui_state.nav_destination_set = True
+          self._status(f"Going to {match['name'][:40]}")
+    dialog._callback = picked
+    gui_app.push_widget(dialog)
 
 
 _panel: NavPanel | None = None
