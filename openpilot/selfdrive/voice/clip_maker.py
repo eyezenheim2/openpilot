@@ -3,8 +3,9 @@
 They aren't in the repo: make_clips.py makes them on the comma with Piper. The comma four runs it after its git pull
 (mici/layouts/git_pull.py), but the comma 3X has no such screen, so its clips were never made and the speed lock was
 only ever a chime there (Dec 16 2026). The UI calls check() every frame: while parked (offroad) with a clip missing, it
-runs make_clips.py in the background, at the lowest CPU priority. Not while driving: if the car starts, it's stopped
-and tried again the next time the car is parked. No internet the first time (Piper and its voice, ~80 MB, are fetched
+runs make_clips.py in the background, at the lowest CPU priority. Also with the car on but in Park and standing still
+(the car kept on for its battery, Dec 31 2026). Never while driving: out of Park, it's stopped and tried again the next
+time the car is parked. No internet the first time (Piper and its voice, ~80 MB, are fetched
 once): tried again a few minutes later.
 """
 import subprocess
@@ -79,9 +80,22 @@ class ClipMaker:
 _maker: ClipMaker | None = None
 
 
+def driving(started: bool, gear, v_ego: float) -> bool:
+  """Onroad and not parked: in Park and standing still is parked, the car can stay on (its battery)."""
+  return started and not (gear == 'park' and abs(v_ego) < 0.3)
+
+
 def check(ui_state) -> None:
   """From the UI's loop: cheap (a few file checks every 10 s, none once the clips are there)."""
   global _maker
   if _maker is None:
     _maker = ClipMaker()
-  _maker.check(bool(ui_state.started))
+  started = bool(ui_state.started)
+  gear, v = None, 0.0
+  if started:
+    try:
+      cs = ui_state.sm['carState']
+      gear, v = str(cs.gearShifter), float(cs.vEgo)
+    except Exception:
+      pass
+  _maker.check(driving(started, gear, v))
