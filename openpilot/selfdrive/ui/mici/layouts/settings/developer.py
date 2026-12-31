@@ -233,12 +233,12 @@ class DeveloperLayoutMici(NavScroller):
                                                               "through the shared pothole-map Google Drive folder. " +
                                                               "Never within half a mile of where you park. Needs rclone.")
     self._side_warn_toggle = BigParamControl("side camera blind spot", "SideCarWarning",
-                                             description="The right side camera watches the right blind spot " +
-                                                         "(YOLO). Right blinker on with a car there, or one staying " +
-                                                         "beside you: \"Car on your right.\" Warns only.")
+                                             description="Night only, 25 mph or more: the right side camera watches for " +
+                                                         "headlights beside you. Right blinker on with a car there, or one " +
+                                                         "staying: \"Car on your right.\" It can miss some, so always look.")
     self._side_pics_toggle = BigParamControl("side camera pictures", "SideCamRecord",
                                              description="2 pictures a second from the right side camera while driving, " +
-                                                         "for training YOLO. Kept on the comma (about 4 GB); " +
+                                                         "for building a daytime blind-spot check. Kept on the comma (about 4 GB); " +
                                                          "Get Side Camera Pictures on the computer copies them.")
     self._cam_follow_toggle = BigMultiParamToggle("camera follows", "BlindspotCamFollow", list(CAM_FOLLOW_LABELS),
                                                   description="The OBSBOT turns on its own.\n" +

@@ -12,6 +12,8 @@ them the road with openpilot's path between the buttons.
   - tapping a side camera shows it full screen for a while; tapping the road shows the car dashboard (cluster_ui.py) for a
     while, or until its CAMS button is tapped; VIEW goes to the next onroad view. The buttons and FOLLOW DISTANCE tiles work as on the dashboard,
     and holding a button shows it bigger
+  - on the right camera's picture, over our own door, BLIND SPOT turns its "Car on your right." warning on or off
+    (SideCarWarning, dashcam/sided.py: at night only). Without that picture there's no button: the warning needs the camera
   - a tap between the side cameras opens the menu, as a tap does on the other views
 """
 import time
@@ -24,7 +26,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.onroad.cluster_ui import ClusterUI, FOLLOW_FLASH_S, FOLLOW_KEYS, FOLLOW_MIN, GREEN, GREY, LABEL, \
   DIM, NA, ORANGE, PURPLE, RED, WHITE, _roundness, fade, follow_pct, honda_distance_icon
 from openpilot.selfdrive.ui.onroad.hud_renderer import LOCK_PURPLE, speed_lock_level
-from openpilot.selfdrive.ui.onroad.panel_buttons import BASE_H, BUTTONS, OFFSET, PanelButtons
+from openpilot.selfdrive.ui.onroad.panel_buttons import BASE_H, BUTTONS, MESSAGE_S, OFFSET, TOUCH, PanelButtons, draw_button
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 
 GAP = 16.0  # between everything, and to the border
@@ -41,6 +43,8 @@ RESUME_S = 1.5  # after a camera filled the screen the other one's picture needs
 NEW_DRIVE_S = 5.0  # not drawn for this long: which cameras worked is forgotten
 MODEL_EVERY_S = 2.0  # how often the driving model's name is looked up
 SIDES = ("left", "right")
+WARN, WARN_NAME = "SideCarWarning", "BLIND SPOT"
+WARN_W, WARN_H = 210.0, 84.0  # its button, on the right camera's picture
 
 BACK = rl.Color(10, 12, 16, 255)
 BOX = rl.Color(20, 23, 29, 255)
@@ -98,6 +102,46 @@ class LeadTrack:
 
 
 class CamButtons(PanelButtons):
+  def __init__(self):
+    super().__init__()
+    self.values[WARN] = False
+    self._held_until[WARN] = 0.0
+    self.warn_shown = False  # set by CamView: the right camera has a picture
+
+  @staticmethod
+  def warn_rect(p: rl.Rectangle) -> rl.Rectangle:
+    """In the top right corner of the right camera's picture: our own door, no road."""
+    box = CamView.side_rect(p, "right")
+    return rl.Rectangle(box.x + box.width - WARN_W - 14, box.y + 14, WARN_W, WARN_H)
+
+  def state(self, key: str) -> tuple[bool, str, str]:
+    if key == WARN:
+      on = self.values[WARN]
+      return on, "ON AT NIGHT" if on else "OFF", ""
+    return super().state(key)
+
+  def hit(self, x: float, y: float, p: rl.Rectangle, pad: float) -> str | None:
+    if self.warn_shown and not self._failed:
+      r = self.warn_rect(p)
+      if r.x - TOUCH <= x <= r.x + r.width + TOUCH and r.y - TOUCH <= y <= r.y + r.height + TOUCH:
+        return WARN
+    return super().hit(x, y, p, pad)
+
+  def tap(self, now: float, x: float, y: float, p: rl.Rectangle, pad: float) -> bool:
+    warn = self.hit(x, y, p, pad) == WARN
+    done = super().tap(now, x, y, p, pad)
+    if warn and self.values[WARN]:
+      self._message, self._message_until = "NIGHT ONLY. CHECK YOUR MIRROR", now + MESSAGE_S
+    return done
+
+  def draw_one(self, r: rl.Rectangle, key: str, scale: float, big: bool | None = None) -> None:
+    if key != WARN:
+      super().draw_one(r, key, scale, big)
+      return
+    if not big and scale <= 1.2:
+      rl.draw_rectangle_rounded(r, 0.4, 12, TAG)  # readable over the picture
+    draw_button(r, WARN_NAME, *self.state(WARN), scale=scale, big=big)
+
   @staticmethod
   def rects(p: rl.Rectangle, pad: float) -> list[rl.Rectangle]:
     """Blendful and Speed Lock left of the road, the two boosts right of it (`p`: the whole view)."""
@@ -112,7 +156,7 @@ class CamButtons(PanelButtons):
 
   def draw_held(self, key: str, r: rl.Rectangle) -> None:
     """The held button big, over the side camera above it: clear of the finger, the speed and the road."""
-    i = 0 if key == OFFSET else [k for k, _ in BUTTONS].index(key)
+    i = 0 if key == OFFSET else 2 if key == WARN else [k for k, _ in BUTTONS].index(key)  # WARN: on its own camera
     box = CamView.side_rect(r, SIDES[i // 2])
     w, h = box.width - 40, 340.0
     self.draw_one(rl.Rectangle(box.x + 20, box.y + box.height - h - 20, w, h), key, h / BASE_H)
@@ -126,6 +170,8 @@ class CamButtons(PanelButtons):
         self.draw_one(r, key, r.height / BASE_H, big=False)
       r = self.offset_rect(p, pad)
       self.draw_one(r, OFFSET, r.height / BASE_H, big=False)
+      if self.warn_shown:
+        self.draw_one(self.warn_rect(p), WARN, WARN_H / BASE_H, big=False)
     except Exception:
       cloudlog.exception("Cam View's buttons failed, it goes on without them")
       self._failed = True
@@ -193,6 +239,9 @@ class CamView(ClusterUI):
   def button_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
     return self.panels_shown and self.buttons.tap(time.monotonic(), x, y, r, 0)
 
+  def side_cam_tap(self, r: rl.Rectangle, x: float, y: float) -> str:
+    return "" if self.button_hit(r, x, y) else super().side_cam_tap(r, x, y)
+
   def button_hit(self, r: rl.Rectangle, x: float, y: float) -> str | None:
     return self.buttons.hit(x, y, r, 0) if self.panels_shown else None
 
@@ -255,6 +304,7 @@ class CamView(ClusterUI):
     road = self.road_rect(r)
     rl.draw_rectangle_lines_ex(road, 2, GRID)
     self._draw_model(road, now)
+    self.buttons.warn_shown = "right" in self._side_cams_drawn
     self.buttons.render(now, r, 0)
     self._draw_status(r, sm)
     self._draw_follow(r, sm)

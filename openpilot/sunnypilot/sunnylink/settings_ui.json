@@ -2522,7 +2522,7 @@
               "key": "SideCarWarning",
               "widget": "toggle",
               "title": "Side Camera Blind Spot",
-              "description": "The right side camera watches the right blind spot (YOLO by day; at night, headlights that stay beside you, at 25 mph or more. It misses cars whose headlights are out of its view, like a truck alongside). With the right blinker on at 15 mph or more and a car there, or a car staying beside you 5 s at 25 mph or more: \"Car on your right.\" Warns only: never steers, brakes or blocks a lane change. Needs the right camera plugged in.",
+              "description": "Night only for now: nothing is checked by day. At 25 mph or more, the right side camera watches for headlights that stay beside you in the next lane. With your right blinker on and a car there, or a car beside you for 5 seconds, it says \"Car on your right.\" It can miss vehicles whose headlights are out of its view, like a truck alongside, so silence never means the lane is clear: always check your mirror and shoulder. Warns only: never steers, brakes or blocks a lane change. Needs the right camera plugged in.",
               "enablement": [
                 {
                   "type": "param",
@@ -2535,7 +2535,7 @@
               "key": "SideCamRecord",
               "widget": "toggle",
               "title": "Side Camera Pictures",
-              "description": "Saves 2 pictures a second from the right side camera while driving (out of Park), for training a YOLO blind-spot detector. One folder a day on the comma (/data/media/0/sidecam), kept to about 4 GB, oldest deleted first. On the computer, Get Side Camera Pictures copies them into Documents\\Side Camera. Works without Record.",
+              "description": "Saves 2 pictures a second from the right side camera while driving (out of Park), for building and testing a daytime blind-spot check. One folder a day on the comma (/data/media/0/sidecam), kept to about 4 GB, oldest deleted first. On the computer, Get Side Camera Pictures copies them into Documents\\Side Camera. Works without Record.",
               "enablement": [
                 {
                   "type": "param",

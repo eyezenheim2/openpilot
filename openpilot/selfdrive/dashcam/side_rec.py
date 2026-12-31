@@ -1,4 +1,4 @@
-"""The side camera recorder: pictures from the right blind-spot camera, for training and testing a YOLO blind-spot
+"""The side camera recorder: pictures from the right blind-spot camera, for building and testing a blind-spot
 detector on the computer (the driver's ask, Dec 15 2026: "a recorder for the side camera, easily accessible in a
 folder").
 
