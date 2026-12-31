@@ -49,13 +49,6 @@ sections:
           equals: true
     enablement:
     - $ref: '#/macros/not_engaged'
-  - key: NavigationEnabled
-    widget: toggle
-    title: Navigation (Alpha)
-    description: 'Turn-by-turn directions with a route map. Pick a destination in comma connect or, on the comma 3X, from your
-      saved places. openpilot does not follow the route: you take the turns. Needs comma prime.'
-    visibility:
-    - $ref: '#/macros/release_branches_hide'
   - key: ShowDebugInfo
     widget: toggle
     title: UI Debug Mode

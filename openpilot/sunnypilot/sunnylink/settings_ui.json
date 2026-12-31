@@ -1508,6 +1508,29 @@
       "description": "HUD overlays, alerts, and on-screen display elements",
       "sections": [
         {
+          "id": "navigation",
+          "title": "Navigation",
+          "description": "Route map and next turn on the driving screen",
+          "items": [
+            {
+              "key": "NavigationEnabled",
+              "widget": "toggle",
+              "title": "Navigation (Alpha)",
+              "description": "Turn-by-turn directions with a route map. Pick a destination in comma connect or, on the comma 3X, from your saved places. openpilot does not follow the route: you take the turns. Needs comma prime.",
+              "visibility": [
+                {
+                  "type": "not",
+                  "condition": {
+                    "type": "capability",
+                    "field": "is_sp_release",
+                    "equals": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
           "id": "hud_elements",
           "title": "HUD Elements",
           "description": "Overlays shown on the driving screen",
@@ -2066,22 +2089,6 @@
               "enablement": [
                 {
                   "type": "not_engaged"
-                }
-              ]
-            },
-            {
-              "key": "NavigationEnabled",
-              "widget": "toggle",
-              "title": "Navigation (Alpha)",
-              "description": "Turn-by-turn directions with a route map. Pick a destination in comma connect or, on the comma 3X, from your saved places. openpilot does not follow the route: you take the turns. Needs comma prime.",
-              "visibility": [
-                {
-                  "type": "not",
-                  "condition": {
-                    "type": "capability",
-                    "field": "is_sp_release",
-                    "equals": true
-                  }
                 }
               ]
             },
