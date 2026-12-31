@@ -89,6 +89,7 @@ UNKNOWN_GEAR = car.CarState.GearShifter.unknown
 WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255), (0, 230, 90), (255, 190, 40),
                                                 (255, 150, 30), (255, 90, 70), (60, 220, 200))
 TIME_ACCENT = (200, 210, 225)
+HOLD_CAPTION_S = 4.0  # s "Speed lock 65 · Locked in" stays up once the lock sets (it used to stay the whole time)
 HOLD_OFF_CAPTION_S = 3.0  # s the "Speed lock off · Brake" caption stays up
 HOLD_ACCENT = (0, 230, 90)  # the speed lock's caption: green, like "Set to 65 · Speeding up"
 POTHOLE_ACCENT = (255, 205, 0)  # the pothole sign's road-sign yellow (not openpilot's orange/red alert colors)
@@ -511,6 +512,7 @@ class DriveNarrator(Widget):
     self._lock_setting, self._lock_setting_at = True, -1e9
     self._lock_warned = False
     self._hold_shown: int | None = None  # the held speed, display units, while a hold is on
+    self._hold_caption_until = 0.0  # the "Speed lock 65 · Locked in" caption: only this long after the lock sets
     self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
@@ -861,7 +863,7 @@ class DriveNarrator(Widget):
       self._time_caption_until = now + max(NAV_CAPTION_S, self._speaking_until - rl.get_time())
 
   def _update_speed_lock(self, now: float) -> None:
-    """The speed lock: "Speed lock 65." when one starts (with "Speed lock 65 · Locked in" up while it's on and nothing else
+    """The speed lock: "Speed lock 65." when one starts (with "Speed lock 65 · Locked in" up for HOLD_CAPTION_S, when nothing else
     is), "Speed lock off." and "Speed lock off · <why>" when it ends. A chime until make_clips.py has made the words."""
     if not ui_state.started:
       self._hold_shown, self._lock_level = None, 0.0
@@ -878,6 +880,7 @@ class DriveNarrator(Widget):
     have = lambda p: part_path(p, self._voice_dir, NARRATION_DIR).exists()  # noqa: E731
     for kind, value in events:
       if kind == 'start' and self._hold_shown is not None:
+        self._hold_caption_until = now + HOLD_CAPTION_S  # "Speed lock 65 · Locked in" shows a moment, then goes away
         if self._voice:
           self._say(hold_parts(self._hold_shown, have))
           self._lock_line_until = self._speaking_until
@@ -1153,7 +1156,8 @@ class DriveNarrator(Widget):
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
-    elif self._hold_shown is not None and sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none:
+    elif (self._hold_shown is not None and now < self._hold_caption_until and
+          sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none):
       self._shown, visible = (HOLD_CAPTION_TITLE.format(n=self._hold_shown), HOLD_CAPTION_SUB, HOLD_ACCENT), True
     self._log_caption(now, self._shown if visible and self._captions else None,
                       now - self._logic._sign_seen_at < STOP_SIGN_MEMORY)
