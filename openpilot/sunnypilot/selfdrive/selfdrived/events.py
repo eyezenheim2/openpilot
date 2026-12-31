@@ -26,6 +26,28 @@ EVENT_NAME_SP = {v: k for k, v in EventNameSP.schema.enumerants.items()}
 
 IS_MICI = HARDWARE.get_device_type() == 'mici'
 
+# The fork's add-ons (selfdrived.addon_processes): one crashing gets a small "Add-on Stopped" warning that says which,
+# so the next crash can be traced from what's on the screen
+ADDON_NAMES = {
+  'blackboxd': "Black box", 'blackbox_syncd': "Black box upload", 'voiced': "Voice assistant",
+  'connect_overlayd': "Connect overlay", 'knockd': "Knock sensor", 'stop_recorderd': "Stop recorder",
+  'steer_recorderd': "Steer recorder", 'car_profiles_sd': "Car profiles", 'blindspotd': "Side cameras",
+  'sided': "Side camera", 'blindspot_smalld': "Drive videos", 'selfie_recd': "Selfie recorder",
+  'sentry_recd': "Sentry recorder", 'golived': "Go live", 'webcamd': "Webcam", 'potholed': "Pothole detector",
+}
+
+
+def addon_stopped_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  stopped = []
+  try:
+    stopped = sorted(ADDON_NAMES[p.name] for p in sm['managerState'].processes
+                     if p.name in ADDON_NAMES and p.shouldBeRunning and not p.running)
+  except Exception:
+    pass
+  title = "Add-on Stopped: " + ", ".join(stopped[:2]) + (f" +{len(stopped) - 2}" if len(stopped) > 2 else "") if stopped else "Add-on Stopped"
+  return Alert(title, "openpilot is still driving", AlertStatus.normal, AlertSize.mid,
+               Priority.LOW, VisualAlert.none, AudibleAlert.none, .2)
+
 
 def speed_limit_adjust_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   speedLimit = sm['longitudinalPlanSP'].speedLimit.resolver.speedLimit
@@ -254,11 +276,7 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventNameSP.addonNotRunning: {
-    ET.WARNING: Alert(
-      "Add-on Stopped",
-      "openpilot is still driving",
-      AlertStatus.normal, AlertSize.mid,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, .2),
+    ET.WARNING: addon_stopped_alert,  # "Add-on Stopped: Black box"
   },
 
   EventNameSP.bigModelReady: {

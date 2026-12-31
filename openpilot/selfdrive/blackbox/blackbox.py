@@ -37,6 +37,7 @@ from pathlib import Path
 
 OUT_DIR = Path('/data/media/0/blackbox')
 OUTBOX = OUT_DIR / 'outbox'  # clips not in Google Drive yet: <day>/<time>.json
+CRASH_DIR = OUT_DIR / 'crashes'  # any process's crash traceback (manager/process.py save_crash): <day>/<time>_<name>.txt
 REMOTE_FOLDER = 'Comma-Blackbox'
 SYNC_RETRY_S = 60.0
 STATUS_PATH = Path('/dev/shm/blackbox.json')
@@ -314,8 +315,10 @@ class DriveSync:
   """Clips to Google Drive: each one waits as a file in the outbox; rclone moves the outbox up (a clip leaves the
   outbox once it's in Drive), right after a clip and every SYNC_RETRY_S while any wait (no internet, it fails and tries
   again). Clips left from an earlier drive go up at the next start."""
-  def __init__(self, outbox: Path = OUTBOX, enabled=_drive_on, run=subprocess.run):
+  def __init__(self, outbox: Path = OUTBOX, enabled=_drive_on, run=subprocess.run, remote_folder: str = REMOTE_FOLDER,
+               kinds: tuple[str, ...] = ('.json', '.jpg')):
     self.outbox, self.enabled, self.run = outbox, enabled, run
+    self.remote_folder, self.kinds = remote_folder, kinds
     self.wake = threading.Event()
 
   def add(self, clip: dict) -> bool:
@@ -332,7 +335,7 @@ class DriveSync:
       return False
 
   def waiting(self) -> int:
-    return sum(1 for f in self.outbox.glob('*/*') if f.suffix in ('.json', '.jpg')) if self.outbox.exists() else 0
+    return sum(1 for f in self.outbox.glob('*/*') if f.suffix in self.kinds) if self.outbox.exists() else 0
 
   def send(self) -> bool:
     """One try: everything in the outbox up to Drive. True when nothing is left waiting."""
@@ -342,8 +345,9 @@ class DriveSync:
       if not self.enabled():
         return False
       from openpilot.selfdrive.dashcam import upload
-      cmd = [str(upload.RCLONE), 'move', str(self.outbox), f"{upload.REMOTE}:{REMOTE_FOLDER}", '--include', '*/*.json',
-             '--include', '*/*.jpg', '--delete-empty-src-dirs', '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
+      includes = [x for k in self.kinds for x in ('--include', f'*/*{k}')]
+      cmd = [str(upload.RCLONE), 'move', str(self.outbox), f"{upload.REMOTE}:{self.remote_folder}", *includes,
+             '--delete-empty-src-dirs', '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
       self.run(cmd, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
       pass

@@ -46,3 +46,19 @@ def test_a_failing_send_never_stops_it(tmp_path):
   d.run = lambda cmd, **kw: 1 / 0
   sync.main(d, sleep=lambda s: None, rounds=2)  # no exception
   assert d.waiting() == 5
+
+
+def test_crash_reports_go_to_their_own_folder(tmp_path):
+  sent = []
+
+  def run(cmd, **kw):
+    sent.append(cmd)
+    for f in (tmp_path / 'crashes').glob('*/*'):
+      f.unlink()
+  crashes = bb.DriveSync(outbox=tmp_path / 'crashes', enabled=lambda: True, run=run, remote_folder='Comma-Blackbox/crashes', kinds=('.txt',))
+  (tmp_path / 'crashes' / '2026-12-30').mkdir(parents=True)
+  (tmp_path / 'crashes' / '2026-12-30' / '20-41-07_blackboxd.txt').write_text('Traceback ...')
+  clips, _ = _drive(tmp_path, n_clips=0, n_photos=0)
+  sync.main(clips, sleep=lambda s: None, rounds=1, crashes=crashes)
+  assert len(sent) == 1 and any(a.endswith(':Comma-Blackbox/crashes') for a in sent[0]) and '*/*.txt' in sent[0]
+  assert crashes.waiting() == 0

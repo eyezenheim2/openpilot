@@ -35,7 +35,29 @@ def launcher(proc: str, name: str) -> None:
     # can't install the crash handler because sys.excepthook doesn't play nice
     # with threads, so catch it here.
     cloudlog.exception("crash")
+    save_crash(name)
     raise
+
+
+CRASH_DIR = '/data/media/0/blackbox/crashes'  # <day>/<time>_<process>.txt; blackbox_syncd puts them in Google Drive
+MAX_CRASH_FILES = 50
+
+
+def save_crash(name: str, crash_dir: str = CRASH_DIR) -> None:
+  """The crash's traceback as a text file, so a crash on the road can be read later (Comma-Blackbox/crashes in Drive)."""
+  try:
+    import glob
+    import time
+    import traceback
+    day, clock = time.strftime('%Y-%m-%d'), time.strftime('%H-%M-%S')
+    os.makedirs(os.path.join(crash_dir, day), exist_ok=True)
+    with open(os.path.join(crash_dir, day, f"{clock}_{name}.txt"), 'w') as f:
+      f.write(f"{name} crashed {day} {clock.replace('-', ':')}\n\n{traceback.format_exc()}")
+    files = sorted(glob.glob(os.path.join(crash_dir, '*', '*.txt')))
+    for old in files[:-MAX_CRASH_FILES]:
+      os.remove(old)
+  except Exception:
+    pass
 
 
 def nativelauncher(pargs: list[str], cwd: str, name: str) -> None:
