@@ -40,6 +40,19 @@ def along_path(path: np.ndarray, point) -> tuple[float, float]:
   return float(cumulative_distance(path)[segment] + np.linalg.norm(local_meters(point, path[segment]))), lateral
 
 
+def path_bearing(path: np.ndarray, along: float) -> float:
+  """Degrees from north of a (longitude, latitude) path at this many meters along it: the chord 50 m either side."""
+  distance = cumulative_distance(path)
+  ends = np.clip([along - HEADING_HALF_WINDOW, along + HEADING_HALF_WINDOW], 0, distance[-1])
+  (east0, east1), (north0, north1) = (np.interp(ends, distance, axis) for axis in local_meters(path, path[0]).T)
+  return float(np.degrees(np.arctan2(east1 - east0, north1 - north0)) % 360)
+
+
+def bearing_difference(a: float, b: float) -> float:
+  """Degrees between two bearings, 0 to 180."""
+  return abs((a - b + 180) % 360 - 180)
+
+
 class RouteTracker:
   """Progress of the ego along a route, in meters, and the map pose at that progress."""
 

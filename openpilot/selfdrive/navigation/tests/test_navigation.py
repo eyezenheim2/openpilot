@@ -17,7 +17,7 @@ import requests
 import openpilot.cereal.messaging as messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.navigation.mapsd import MapsD
-from openpilot.selfdrive.navigation.navd import REROUTE_COUNTER_MIN, ROUTE_RESEND_PERIOD, RouteEngine, set_banner
+from openpilot.selfdrive.navigation.navd import DRIFT_MAX, REROUTE_COUNTER_MIN, ROUTE_RESEND_PERIOD, WRONG_WAY_RETRIES, RouteEngine, set_banner
 from openpilot.selfdrive.navigation.pmtiles import PMTiles, decode_directory, tile_id
 from openpilot.selfdrive.navigation.renderer import (DISPLAY_EGO, DISPLAY_ROAD, DISPLAY_SCALE, DISPLAY_SIZE, MAJOR, MEDIUM, MINOR, SIZE, STREET, TRACK,
                                                       MapRenderer, draw_segments, mercator, project, stroke_widths)
@@ -265,7 +265,7 @@ class TestRouteEngine(unittest.TestCase):
     self.sm.valid = dict.fromkeys(('gpsLocation', 'gpsLocationExternal'), True)
     self.sm.logMonoTime = dict.fromkeys(self.sm.valid, time.monotonic_ns())
     self.sm.recv_time = dict.fromkeys(self.sm.valid, time.monotonic())
-    self.sm.__getitem__.return_value = SimpleNamespace(hasFix=True, latitude=0, longitude=0, bearingDeg=90)
+    self.sm.__getitem__.return_value = SimpleNamespace(hasFix=True, latitude=0, longitude=0, bearingDeg=90, speed=10)
     self.engine = route_engine(self.sm, self.pm, self.values)
     self.engine.last_position, self.engine.last_bearing = (0, 0), 90
     distance = 111.195  # Mapbox's length of 0.001 degrees at the equator
@@ -347,6 +347,45 @@ class TestRouteEngine(unittest.TestCase):
     self.assertIsNone(self.engine.route)
     self.assertNotIn('NavDestination', self.values)
 
+  def test_gps_drift_beside_the_route(self):
+    def recomputes(position, bearing=90, speed=17):
+      self.engine.reroute_counter = self.engine.drift_counter = 0
+      self.engine.last_position, self.engine.last_bearing, self.engine.last_speed = position, bearing, speed
+      return [self.engine.should_recompute() for _ in range(REROUTE_COUNTER_MIN + 1)][-1]
+
+    self.response = mapbox_response([  # 2.2 km east, then another road
+      {'geometry': {'coordinates': [[0, 0], [0.02, 0]]}, 'distance': 2223.9, 'duration': 100, 'bannerInstructions': []},
+      {'geometry': {'coordinates': [[0.02, 0], [0.04, 0]]}, 'distance': 2223.9, 'duration': 100, 'bannerInstructions': []},
+      {'geometry': {'coordinates': [[0.04, 0], [0.04, 0.001]]}, 'distance': 111.2, 'duration': 10, 'bannerInstructions': []},
+    ])
+    self.load_route()
+    beside = 50 * METER
+    self.assertFalse(recomputes((0.01, beside)))  # under an upper deck: 50 m off, but along with the route
+    self.engine.drift_counter = 0
+    self.assertEqual([self.engine.should_recompute() for _ in range(DRIFT_MAX + REROUTE_COUNTER_MIN + 1)].index(True),
+                     DRIFT_MAX + REROUTE_COUNTER_MIN)  # but not for good: a frontage road
+    self.assertTrue(recomputes((0.01, beside), bearing=130))  # turned off the route
+    self.assertTrue(recomputes((0.01, beside), bearing=270))  # going the other way
+    self.assertTrue(recomputes((0.01, beside), speed=8))  # a parallel street in town
+    self.assertTrue(recomputes((0.01, 70 * METER)))  # too far off
+    self.assertTrue(recomputes((0.001, beside)))  # just past a maneuver: the exit was missed
+    self.assertTrue(recomputes((0.019, beside)))  # just before one: the exit was taken early
+
+  def test_route_starting_the_wrong_way(self):
+    self.load_route()
+    route = self.engine.route
+    self.engine.last_bearing, self.engine.last_speed = 270, 17  # the new route starts east, the car goes west
+    with patch('requests.get', return_value=self.response):
+      for _ in range(WRONG_WAY_RETRIES):
+        self.assertFalse(self.engine.calculate_route((0.002, 0)))
+        self.assertIs(self.engine.route, route)
+      self.assertTrue(self.engine.calculate_route((0.002, 0)))  # turning around may be the only way
+      self.engine.last_speed = 1  # standing still, the bearing says little
+      self.assertTrue(self.engine.calculate_route((0.002, 0)))
+      self.engine.last_speed = 17
+      self.engine.nav_destination = (0.003, 0)  # a new destination is always shown
+      self.assertTrue(self.engine.calculate_route((0.002, 0)))
+
   def test_failed_request_clears_route(self):
     self.load_route()
     self.response.raise_for_status.side_effect = requests.HTTPError('test failure')
@@ -357,8 +396,8 @@ class TestRouteEngine(unittest.TestCase):
     self.assertFalse(self.last_message('navInstruction').valid)
 
   def test_gps_source(self):
-    fixes = {'gpsLocation': SimpleNamespace(hasFix=True, latitude=1, longitude=1, bearingDeg=180),
-             'gpsLocationExternal': SimpleNamespace(hasFix=True, latitude=2, longitude=2, bearingDeg=0)}
+    fixes = {'gpsLocation': SimpleNamespace(hasFix=True, latitude=1, longitude=1, bearingDeg=180, speed=10),
+             'gpsLocationExternal': SimpleNamespace(hasFix=True, latitude=2, longitude=2, bearingDeg=0, speed=10)}
     self.sm.__getitem__.side_effect = fixes.get
     self.sm.logMonoTime = {'gpsLocation': 2, 'gpsLocationExternal': 1}  # replayed logs are judged by receipt time
     with patch('requests.get', return_value=self.response):
@@ -367,7 +406,7 @@ class TestRouteEngine(unittest.TestCase):
       self.sm.valid['gpsLocation'] = False
       self.engine.update()
       self.assertEqual(self.engine.last_position, (2, 2))  # unless it is invalid
-      fixes['gpsLocationExternal'] = SimpleNamespace(hasFix=True, latitude=3, longitude=3, bearingDeg=0)
+      fixes['gpsLocationExternal'] = SimpleNamespace(hasFix=True, latitude=3, longitude=3, bearingDeg=0, speed=10)
       self.sm.recv_time = dict.fromkeys(self.sm.valid, time.monotonic() - 3)  # or stale
       self.engine.update()
       self.assertEqual(self.engine.last_position, (2, 2))

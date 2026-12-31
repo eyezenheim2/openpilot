@@ -95,6 +95,7 @@ SIDES = {'right': 'right', 'slight right': 'right', 'sharp right': 'right',
 TURNS = {'right': "Turn right", 'left': "Turn left", 'slight right': "Slight right", 'slight left': "Slight left",
          'sharp right': "Sharp right", 'sharp left': "Sharp left", 'uturn': "Make a U-turn",
          'straight': "Continue straight"}  # Google Maps' words
+TURN_TEXTS = {t.lower() for t in TURNS.values()}  # Mapbox's text in place of the name of an unnamed street
 ROUNDABOUT = "At the roundabout,"
 REROUTING = "Rerouting."
 ARRIVED = "You have arrived at your destination."
@@ -135,7 +136,7 @@ def caption(kind: str, modifier: str, primary: str) -> str:
   what = action(kind, modifier) or []
   text = " ".join(w if i == 0 else w[:1].lower() + w[1:] for i, w in enumerate(what)).rstrip(',')
   name = street(primary)
-  if not (text and name):
+  if not (text and name) or primary.strip().lower() in TURN_TEXTS:
     return text
   joiner = " toward " if (kind or "").lower() in ('on ramp', 'off ramp', 'fork') else " onto "
   return text + (" on " if text == "Continue" else joiner) + name

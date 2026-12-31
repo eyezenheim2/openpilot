@@ -56,6 +56,7 @@ def test_google_maps_words():
   assert ns.action("fork", "left") == ["Keep left"]
   assert ns.action("roundabout", "left") == ["At the roundabout,", "Turn left"]
   assert ns.caption("turn", "right", "Blackstone Ave") == "Turn right onto Blackstone Avenue"
+  assert ns.caption("turn", "left", "Turn left") == "Turn left"  # an unnamed street
   assert ns.caption("off ramp", "right", "Shaw Ave") == "Take the exit on the right toward Shaw Avenue"
   assert ns.caption("roundabout", "left", "Main St") == "At the roundabout, turn left onto Main Street"
 
