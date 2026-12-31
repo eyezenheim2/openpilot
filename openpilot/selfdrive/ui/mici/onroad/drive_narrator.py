@@ -59,6 +59,7 @@ from openpilot.selfdrive.ui.narration_text import (HOLD_CAPTION_SUB, HOLD_CAPTIO
 
 NARRATION_PARAM = "DriveNarration"
 NAV_CHECK_S = 0.25  # s between looks at the route
+NAV_NEW_ROUTE_M = 300.0  # the distance left jumping more than this in one look (0.25 s): a new route
 NAV_CAPTION_S = 4.0  # s a direction stays up on screen (at least as long as it's spoken)
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
 GPS_TIME_WAIT = 20.0  # s past GREETING_DELAY the greeting waits for the time from GPS before going without it
@@ -490,6 +491,9 @@ class DriveNarrator(Widget):
     self._directions = nav_speech.Directions()  # spoken directions: what to say about the route, and when
     self._nav_next = self._nav_params_next = 0.0
     self._nav_frame = 0
+    self._nav_left: float | None = None
+    self._nav_failed = False
+    self._nav_dest = None  # NavDestination (rounded), last look  # the route's distance left, last look: a jump up is a new route
     self._nav_on, self._nav_metric = False, False
     self._nav_reroute = nav_speech.reroute_time()  # an old reroute isn't said
     self._speaking_until = 0.0  # rl.get_time() when the line last handed to soundd finishes playing
@@ -820,12 +824,22 @@ class DriveNarrator(Widget):
     return speed_lock.border_level(kph, sm['carState'].vEgo, bool(lead.present), lead.dRel)
 
   def _update_nav(self, now: float) -> None:
+    try:
+      self._update_nav_inner(now)
+    except Exception as e:  # never takes the narrator down; on screen, so it can be told
+      if not self._nav_failed:
+        self._nav_failed = True
+        cloudlog.exception("narrator: spoken directions failed")
+        self._time_caption, self._time_caption_until = ("Directions error", f"{type(e).__name__}: {e}"[:60]), now + 10.0
+
+  def _update_nav_inner(self, now: float) -> None:
     """Spoken directions, Google Maps style, as pre-made clips: "In half a mile, | Turn right." then "Turn right." at the
     turn, "Rerouting.", "Your destination is on the right." (navigation/nav_speech.py decides when). The street shows on
     screen ("Directions · Turn right onto Blackstone Avenue"), it isn't spoken. Played like any line: mute and volume
     apply. A chime while the clips aren't made yet (clip_maker.py makes them while parked)."""
     if not ui_state.started:
       self._directions.reset()
+      self._nav_left = None
       return
     if now < self._nav_next:
       return
@@ -835,6 +849,12 @@ class DriveNarrator(Widget):
       self._nav_params_next = now + 2.0
       self._nav_on = p.get_bool("NavigationEnabled") and p.get_bool("NavVoice")
       self._nav_metric = p.get_bool("IsMetric")
+      dest = p.get("NavDestination")
+      dest = (round(float(dest.get("latitude", 0)), 5), round(float(dest.get("longitude", 0)), 5)) if isinstance(dest, dict) else None
+      if dest != self._nav_dest:
+        if self._nav_dest is not None:
+          self._directions.reset()  # a new destination: its first direction right away
+        self._nav_dest = dest
     says = []
     rr = nav_speech.reroute_time()
     if rr > self._nav_reroute:
@@ -846,10 +866,18 @@ class DriveNarrator(Widget):
       self._nav_frame = sm.recv_frame['navInstruction']
       if sm.valid['navInstruction']:
         ni = sm['navInstruction']
+        left = float(ni.distanceRemaining)
+        # a new destination picked while a route was already up (one comes back on every start): the destination
+        # changes, or the distance left jumps (up or down, more than driving could). That's a new route: its first
+        # direction is said right away again
+        if self._nav_left is not None and abs(left - self._nav_left) > NAV_NEW_ROUTE_M:
+          self._directions.reset()
+        self._nav_left = left
         says += self._directions.update(ni.maneuverType, ni.maneuverModifier, ni.maneuverPrimaryText,
                                         ni.maneuverDistance, sm['carState'].vEgo, self._nav_metric)
       else:
         self._directions.reset()  # no route
+        self._nav_left = None
     if not (says and self._nav_on):
       return
     parts = [x for say in says for x in say.parts]
