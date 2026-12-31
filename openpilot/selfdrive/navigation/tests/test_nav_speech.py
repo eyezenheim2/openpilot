@@ -14,6 +14,7 @@ def test_street_names_as_spoken():
 
 def test_distances():
   assert ns.distance_words(150, False) == "500 feet"
+  assert ns.distance_words(250 * ns.FT, False) == "250 feet"
   assert ns.distance_words(0.25 * MI, False) == "a quarter mile"
   assert ns.distance_words(0.5 * MI, False) == "half a mile"
   assert ns.distance_words(1.0 * MI, False) == "1 mile"
@@ -51,12 +52,19 @@ def test_highway_calls_a_mile_ahead():
   assert said[2] == "Take the exit on the right toward Shaw Avenue." and len(said) == 3
 
 
-def test_close_new_maneuver_only_gets_the_now_line():
+def test_route_loading_parked_near_the_first_turn():
   d = ns.Directions()
+  assert d.update("turn", "left", "Newhall St", 250 * ns.FT, 0.0, False) == ["In 250 feet, turn left onto Newhall Street."]
   said = []
-  for dist in range(100, -10, -10):
-    said += d.update("turn", "left", "Shaw Ave", float(dist), 10.0, False)
-  assert said == ["Turn left onto Shaw Avenue."]
+  for dist in range(70, -10, -5):
+    said += d.update("turn", "left", "Newhall St", float(dist), 8.0, False)
+  assert said == ["Turn left onto Newhall Street."]
+
+
+def test_route_loading_at_the_turn():
+  d = ns.Directions()
+  assert d.update("turn", "left", "Shaw Ave", 20.0, 0.0, False) == ["Turn left onto Shaw Avenue."]
+  assert d.update("turn", "left", "Shaw Ave", 10.0, 3.0, False) == []
 
 
 def test_arrival_once():

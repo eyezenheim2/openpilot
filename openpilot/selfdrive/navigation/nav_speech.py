@@ -88,7 +88,9 @@ def distance_words(m: float, metric: bool) -> str:
     return "1 kilometer" if km == 1 else f"{km:g} kilometers"
   mi = m / MI
   if mi < 0.15:
-    return f"{max(100, int(round(m / FT / 100.0)) * 100)} feet"
+    ft = m / FT
+    step = 50 if ft < 500 else 100  # "250 feet" up close, "600 feet" further out
+    return f"{max(50, int(ft / step + 0.5) * step)} feet"
   if mi < 0.35:
     return "a quarter mile"
   if mi < 0.65:
@@ -188,11 +190,13 @@ class Directions:
     what = instruction(kind, modifier, primary)
     if what is None:
       return []
-    if not self.started:  # the route just loaded: its first direction now, however far ("In 2 miles, ...")
+    if not self.started:  # the route just loaded: its first direction now, however near or far ("In 250 feet, ...")
       self.started = True
-      if dist > now_m + EARLY_GAP_M:
-        self.said_early = dist <= early_m  # already the early call: no second "in ..." at the early point
-        return [sentence(f"in {distance_words(dist, metric)}, {what}")]
+      if dist <= now_m:
+        self.said_now = self.said_early = True
+        return [sentence(what)]
+      self.said_early = dist <= early_m  # already the early call: no second "in ..." at the early point
+      return [sentence(f"in {distance_words(dist, metric)}, {what}")]
     if not self.said_now and dist <= now_m:
       self.said_now = self.said_early = True
       return [sentence(what)]
