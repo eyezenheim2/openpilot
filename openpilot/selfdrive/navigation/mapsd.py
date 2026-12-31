@@ -18,7 +18,8 @@ RETRY_SECONDS = 10
 
 
 class MapsD:
-  def __init__(self):
+  def __init__(self, scale: float = 1.0, arrow: bool = True):
+    self.scale, self.arrow = scale, arrow
     self.renderer = None
     self.tracker = None
     self.route = np.empty((0, 2))
@@ -38,7 +39,7 @@ class MapsD:
     try:
       if self.tracker is not None and now >= self.retry_at:
         if self.renderer is None:
-          self.renderer = MapRenderer(PMTiles(RemoteTiles()))
+          self.renderer = MapRenderer(PMTiles(RemoteTiles()), self.scale, self.arrow)
         if not self.prefetched:
           # TODO: fetch the tiles more intelligently on demand
           # Every tile the route can show is fetched up front, so each render below is a cache hit.

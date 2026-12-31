@@ -101,6 +101,10 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
+def navigate_on_openpilot(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # the route goes into the driving model: only the 2023-24 models have the input (sunnypilot/modeld_v2/nav_inputs.py)
+  return navigation(started, params, CP) and params.get_bool("NavigateOnOpenpilot")
+
 def honda_objects(started: bool, params: Params, CP: car.CarParams) -> bool:
   # decodes the car's own tracked-object list for the UI's top view; never feeds driving
   return started and CP is not None and CP.carFingerprint == "HONDA_ACCORD_11G"
@@ -198,6 +202,7 @@ procs = [
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(and_(only_onroad, is_stock_model), not_home)),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
+  PythonProcess("navmodeld", "openpilot.selfdrive.navigation.navmodeld", and_(navigate_on_openpilot, not_home)),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", and_(driverview, or_(not_home, home_selfie)), enabled=(WEBCAM or not PC)),
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),

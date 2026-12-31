@@ -77,12 +77,13 @@ def mercator(coordinates: np.ndarray) -> np.ndarray:
   return np.column_stack(((longitude + 180.0) / 360.0, y))
 
 
-def project(points: np.ndarray, longitude: float, latitude: float, bearing: float) -> np.ndarray:
-  """Mercator points to pixels of a frame at a position, headed along a bearing in degrees clockwise from north."""
+def project(points: np.ndarray, longitude: float, latitude: float, bearing: float, scale: float = 1.0) -> np.ndarray:
+  """Mercator points to pixels of a frame at a position, headed along a bearing in degrees clockwise from north,
+  at a scale in meters per pixel."""
   origin = mercator(np.array([[longitude, latitude]]))[0]
   delta = points - origin
   delta[:, 0] = (delta[:, 0] + 0.5) % 1.0 - 0.5  # wrap across the antimeridian
-  delta *= EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude))  # meters, which are pixels
+  delta *= EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)) / scale  # meters to pixels
   c, s = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
   return EGO + delta @ np.array([[c, -s], [s, c]])  # x right, y down
 
@@ -135,8 +136,10 @@ def draw_vehicle(image: np.ndarray):
 
 
 class MapRenderer:
-  def __init__(self, archive: PMTiles):
+  def __init__(self, archive: PMTiles, scale: float = 1.0, arrow: bool = True):
     self.archive = archive
+    self.scale = scale  # meters per pixel
+    self.arrow = arrow
     self.zoom = min(max(ZOOM, archive.min_zoom), archive.max_zoom)
     self.roads = lru_cache(maxsize=128)(self._load_roads)
 
@@ -165,7 +168,7 @@ class MapRenderer:
     """Tiles covering the view at a point for every heading."""
     origin = mercator(np.array([[longitude, latitude]]))[0]
     # A bounding circle includes all headings, forward offset and road stroke widths.
-    radius = (SIZE / math.sqrt(2) + FORWARD_OFFSET + 16) / (EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)))
+    radius = self.scale * (SIZE / math.sqrt(2) + FORWARD_OFFSET + 16) / (EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)))
     count = 1 << self.zoom
     low = np.floor((origin - radius) * count).astype(int)
     high = np.floor((origin + radius) * count).astype(int)
@@ -187,14 +190,14 @@ class MapRenderer:
     tiles = [tile for tile in loaded if tile is not None]
     # The training renderer's latitude-dependent style zoom: the web mercator zoom with one meter per pixel
     # at this latitude, under the 512-pixel tile convention. Tile zoom and style zoom are independent.
-    style_zoom = math.log2(math.cos(math.radians(latitude)) * EARTH_CIRCUMFERENCE / 256) - 1
+    style_zoom = math.log2(math.cos(math.radians(latitude)) * EARTH_CIRCUMFERENCE / (256 * self.scale)) - 1
     road_distance = math.inf
     if tiles:
       starts, ends, styles, levels, caps = (np.concatenate(column) for column in zip(*tiles, strict=True))
-      starts, ends = project(starts, longitude, latitude, bearing), project(ends, longitude, latitude, bearing)
+      starts, ends = (project(p, longitude, latitude, bearing, self.scale) for p in (starts, ends))
       widths = stroke_widths(style_zoom, styles, levels)
       if len(starts):
-        road_distance = nearest_segment(starts, ends, EGO)[2]
+        road_distance = nearest_segment(starts, ends, EGO)[2] * self.scale
       for level in np.unique(levels):
         chosen = levels == level
         if level > levels.min():
@@ -202,7 +205,8 @@ class MapRenderer:
           draw_segments(image, starts[chosen], ends[chosen], (widths[chosen] + CUT_WIDTH) / 2, BACKGROUND,
                         overlay=True, caps=~caps[chosen])
         draw_segments(image, starts[chosen], ends[chosen], widths[chosen] / 2, ROAD_INTENSITY)
-    pixels = project(mercator(route), longitude, latitude, bearing)
+    pixels = project(mercator(route), longitude, latitude, bearing, self.scale)
     draw_segments(image, pixels[:-1], pixels[1:], ROUTE_WIDTH / 2, ROUTE_INTENSITY, overlay=True)
-    draw_vehicle(image)
+    if self.arrow:
+      draw_vehicle(image)
     return image, len(tiles) == len(loaded) and road_distance <= MAX_ROAD_DISTANCE

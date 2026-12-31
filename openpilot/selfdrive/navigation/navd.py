@@ -33,6 +33,20 @@ def set_banner(instruction, banners, distance_to_maneuver):
     instruction.maneuverSecondaryText = banner['secondary']['text']
 
 
+def all_maneuvers(route, step_idx, along_geometry) -> list[dict]:
+  """Every maneuver on the route with its distance along it from the ego, negative once passed. The 2023-24 driving
+  models read this list (sunnypilot/modeld_v2/nav_inputs.py)."""
+  maneuvers = []
+  end = -along_geometry - sum(s['distance'] for s in route[:step_idx])  # of each step, where its maneuver is
+  for step in route:
+    end += step['distance']
+    banners = step['bannerInstructions']
+    if banners:
+      banner = next((b for b in reversed(banners) if end < b['distanceAlongGeometry']), banners[0])
+      maneuvers.append({'distance': end, 'type': banner['primary'].get('type') or '', 'modifier': banner['primary'].get('modifier') or ''})
+  return maneuvers
+
+
 class RouteEngine:
   def __init__(self, sm, pm, params=None):
     self.sm = sm
@@ -159,6 +173,8 @@ class RouteEngine:
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
     set_banner(msg.navInstruction, banner_step['bannerInstructions'], distance_to_maneuver_along_geometry)
+
+    msg.navInstruction.allManeuvers = all_maneuvers(self.route, self.step_idx, along_geometry)
 
     # Total remaining distance and time: the rest of this step, then every step after it
     remaining = 1.0 - along_geometry / max(step['distance'], 1)
