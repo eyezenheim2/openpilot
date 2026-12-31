@@ -24,11 +24,10 @@ MAX_AHEAD_SECONDS = 2.0  # between two GPS fixes the display map moves on at the
 
 
 class MapsD:
-  def __init__(self, scale: float = 1.0, arrow: bool = True, display: bool = False):
+  def __init__(self, display: bool = False):
     """`display`: the comma 3X's frame for people (renderer.DISPLAY_SIZE), moving smoothly between GPS fixes."""
     self.display = display
     self.size = DISPLAY_SIZE if display else (SIZE, SIZE)
-    self.scale, self.arrow = scale, arrow
     self.renderer = None
     self.tracker = None
     self.route = np.empty((0, 2))
@@ -52,8 +51,7 @@ class MapsD:
       if self.tracker is not None and now >= self.retry_at:
         if self.renderer is None:
           archive = PMTiles(RemoteTiles())
-          self.renderer = MapRenderer(archive, DISPLAY_SCALE, False, DISPLAY_SIZE, DISPLAY_EGO) if self.display else \
-                          MapRenderer(archive, self.scale, self.arrow)
+          self.renderer = MapRenderer(archive, DISPLAY_SCALE, DISPLAY_SIZE, DISPLAY_EGO) if self.display else MapRenderer(archive)
         if not self.prefetched:
           # TODO: fetch the tiles more intelligently on demand
           # Every tile the route can show is fetched up front, so each render below is a cache hit.

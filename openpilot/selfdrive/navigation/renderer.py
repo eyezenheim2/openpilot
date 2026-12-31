@@ -145,10 +145,9 @@ def draw_vehicle(image: np.ndarray):
 
 
 class MapRenderer:
-  def __init__(self, archive: PMTiles, scale: float = 1.0, arrow: bool = True, size: tuple[int, int] = (SIZE, SIZE), ego: np.ndarray = EGO):
+  def __init__(self, archive: PMTiles, scale: float = 1.0, size: tuple[int, int] = (SIZE, SIZE), ego: np.ndarray = EGO):
     self.archive = archive
     self.scale = scale  # meters per pixel
-    self.arrow = arrow
     self.size, self.ego = size, ego  # (width, height) and where in it the car is
     self.zoom = min(max(ZOOM, archive.min_zoom), archive.max_zoom)
     self.roads = lru_cache(maxsize=128)(self._load_roads)
@@ -223,8 +222,7 @@ class MapRenderer:
     image, valid = self._render_roads(longitude, latitude, bearing)
     pixels = project(mercator(route), longitude, latitude, bearing, self.scale, self.ego)
     draw_segments(image, pixels[:-1], pixels[1:], ROUTE_WIDTH / 2, ROUTE_INTENSITY, overlay=True)
-    if self.arrow:
-      draw_vehicle(image)
+    draw_vehicle(image)
     return image, valid
 
   def render_display(self, longitude: float, latitude: float, bearing: float, route: np.ndarray) -> tuple[np.ndarray, bool]:

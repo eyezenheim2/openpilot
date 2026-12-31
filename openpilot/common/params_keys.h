@@ -294,7 +294,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"InitialCruiseSpeedKph", {PERSISTENT, INT, "40"}},
     {"NavDestination", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NavSavedPlaces", {PERSISTENT | DONT_LOG, JSON}},  // navigation/places.py: where you live and work, so not logged or backed up
-    {"NavigateOnOpenpilot", {PERSISTENT, BOOL, "0"}},
     {"NavigationEnabled", {PERSISTENT, BOOL, "0"}},
     {"Offroad_ChestnutModelError", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_Pairing", {CLEAR_ON_MANAGER_START, JSON}},

@@ -475,7 +475,7 @@ class TestDisplay(unittest.TestCase):
     width, height = DISPLAY_SIZE
     x, y = map(int, DISPLAY_EGO)
     with local_archive(make_archive(road_tile('tunnel'))) as archive:
-      image, valid = MapRenderer(archive, DISPLAY_SCALE, False, DISPLAY_SIZE, DISPLAY_EGO).render_display(0, -40 * METER, 0, route)
+      image, valid = MapRenderer(archive, DISPLAY_SCALE, DISPLAY_SIZE, DISPLAY_EGO).render_display(0, -40 * METER, 0, route)
     self.assertTrue(valid)
     self.assertEqual(image.shape, (height, width))
     # the route is under the car and up to the top; the road crossing 40 m ahead is grey beside it, to both edges
