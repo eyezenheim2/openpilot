@@ -59,6 +59,7 @@ from openpilot.selfdrive.ui.narration_text import (HOLD_CAPTION_SUB, HOLD_CAPTIO
 NARRATION_PARAM = "DriveNarration"
 NAV_SAY_FILE = Path("/dev/shm/nav_say.json")  # selfdrive/navigation/nav_speech.py
 NAV_STALE_S = 8.0
+NAV_CAPTION_S = 4.0  # s a direction stays up on screen (at least as long as it's spoken)
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
 GPS_TIME_WAIT = 20.0  # s past GREETING_DELAY the greeting waits for the time from GPS before going without it
 WEATHER_WAIT = 4.0  # s past GREETING_DELAY the greeting waits for a fresh forecast before using the saved one
@@ -834,6 +835,11 @@ class DriveNarrator(Widget):
       if part_path(NAV_PREFIX + name, self._voice_dir, NARRATION_DIR).exists():
         self._say([NAV_PREFIX + name])
         cloudlog.info(f"narrator: direction {d.get('text', '')!r}")
+      # on screen too (and so in the dashcam videos): "Directions · Turn right onto Blackstone Avenue"
+      text = str(d.get('text', '')).strip().rstrip('.')
+      if text:
+        self._time_caption = ("Directions", text[:70])
+        self._time_caption_until = now + max(NAV_CAPTION_S, self._speaking_until - rl.get_time())
     except ValueError:
       pass
 

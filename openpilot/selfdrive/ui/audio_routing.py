@@ -25,7 +25,7 @@ NARRATION_DIR = Path(BASEDIR) / "openpilot" / "selfdrive" / "assets" / "sounds" 
 MEMO_PREFIX = "memo:"  # a part "memo:<file>" is one of the assistant's voice memos (selfdrive/voice/memo.py)
 MEMO_DIR = Path("/data/voice/memos")
 NAV_PREFIX = "nav:"  # a part "nav:<file>" is a spoken direction, made on the comma (selfdrive/navigation/nav_speech.py)
-NAV_DIR = Path("/dev/shm/nav_speech")
+NAV_DIR = Path("/data/voice/nav_speech")
 
 
 def part_path(part: str, voice: str, clip_dir: Path, memo_dir: Path = MEMO_DIR) -> Path:

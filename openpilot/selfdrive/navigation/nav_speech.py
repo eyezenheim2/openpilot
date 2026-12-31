@@ -9,7 +9,8 @@
 Street names can't be pre-made clips, so this speaks with Piper on the comma, in the narrator's voice (the same model
 and speaker as its clips, see make_clips.py), and only the words: the narrator (DriveNarrator._update_nav) plays the
 line like any other, so its mute, volume and "never over an alert" all apply. Piper runs here, not in the UI, so the
-screen never waits; a line is written as a wav to /dev/shm/nav_speech/ and announced in /dev/shm/nav_say.json.
+screen never waits; a line is written as a wav to /data/voice/nav_speech/ and announced in /dev/shm/nav_say.json.
+The wavs are kept (the newest MAX_FILES), so the dashcam overlay videos, made after the drive, have the directions too.
 Piper and its voice are what make_clips.py put in /data/voice (clip_maker.py does that while parked): nothing is
 downloaded or installed on a drive, and without them the directions are just not spoken.
 
@@ -22,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-SPEECH_DIR = Path('/dev/shm/nav_speech')
+SPEECH_DIR = Path('/data/voice/nav_speech')  # kept (not /dev/shm): the dashcam overlay videos play them after the drive
 SAY_FILE = Path('/dev/shm/nav_say.json')
 REROUTE_FILE = Path('/dev/shm/nav_reroute')  # navd writes the time here when it re-plans a route it already had
 PIPER_DIR = Path('/data/voice/piper')
@@ -37,7 +38,7 @@ NOW_S, NOW_MIN_M = 5.0, 40.0  # the "now" line: this many seconds ahead, never c
 EARLY_GAP_M = 150.0  # no "in ..." line this close to the "now" one: just the "now" one
 NEW_MANEUVER_JUMP_M = 200.0  # the distance going up this much: a new maneuver (or a new route)
 ARRIVE_M = 60.0
-MAX_FILES = 20
+MAX_FILES = 300  # ~3 s lines at 22 kHz: under 40 MB, several drives' worth for the overlay videos
 CHECK_S = 0.5
 
 
