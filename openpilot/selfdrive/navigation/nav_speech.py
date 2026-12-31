@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Spoken directions (nav_speechd): the narrator reads out the route's turns.
 
+  "In 2 miles, turn right onto Blackstone Avenue."       as soon as a route loads (and after "Rerouting."), however far
   "In half a mile, turn right onto Blackstone Avenue."   once, well ahead (half a mile in town, a mile at highway speed)
   "Turn right onto Blackstone Avenue."                   at the turn (about 5 s before it)
   "Rerouting."                                           when navd plans a new route to the same place
@@ -161,6 +162,7 @@ class Directions:
     self.last_dist = None
     self.said_early = self.said_now = False
     self.arrived = False
+    self.started = False  # this route's first direction said: it's said as soon as the route loads
 
   def reset(self):
     self.__init__()
@@ -177,6 +179,7 @@ class Directions:
     early_m = EARLY_HIGHWAY_M if v > HIGHWAY_MS else EARLY_TOWN_M
 
     if key[0] == 'arrive':
+      self.started = True
       if not self.arrived and dist <= max(ARRIVE_M, now_m):
         self.arrived = self.said_now = True
         return [arrival(modifier)]
@@ -185,6 +188,11 @@ class Directions:
     what = instruction(kind, modifier, primary)
     if what is None:
       return []
+    if not self.started:  # the route just loaded: its first direction now, however far ("In 2 miles, ...")
+      self.started = True
+      if dist > now_m + EARLY_GAP_M:
+        self.said_early = dist <= early_m  # already the early call: no second "in ..." at the early point
+        return [sentence(f"in {distance_words(dist, metric)}, {what}")]
     if not self.said_now and dist <= now_m:
       self.said_now = self.said_early = True
       return [sentence(what)]

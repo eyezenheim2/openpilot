@@ -37,7 +37,8 @@ def test_one_early_line_then_one_at_the_turn():
   said = []
   for dist in range(1200, -20, -20):  # town speed, 13 m/s
     said += d.update("turn", "right", "Blackstone Ave", float(dist), 13.0, False)
-  assert said == ["In half a mile, turn right onto Blackstone Avenue.", "Turn right onto Blackstone Avenue."]
+  assert said == ["In three quarters of a mile, turn right onto Blackstone Avenue.",  # the route loading
+                  "In half a mile, turn right onto Blackstone Avenue.", "Turn right onto Blackstone Avenue."]
 
 
 def test_highway_calls_a_mile_ahead():
@@ -45,8 +46,9 @@ def test_highway_calls_a_mile_ahead():
   said = []
   for dist in range(2500, -20, -25):
     said += d.update("off ramp", "right", "Shaw Ave", float(dist), 30.0, False)
-  assert said[0] == "In 1 mile, take the exit on the right toward Shaw Avenue."
-  assert said[1] == "Take the exit on the right toward Shaw Avenue." and len(said) == 2
+  assert said[0] == "In 1.5 miles, take the exit on the right toward Shaw Avenue."  # the route loading
+  assert said[1] == "In 1 mile, take the exit on the right toward Shaw Avenue."
+  assert said[2] == "Take the exit on the right toward Shaw Avenue." and len(said) == 3
 
 
 def test_close_new_maneuver_only_gets_the_now_line():
@@ -72,3 +74,27 @@ def test_write_line(tmp_path):
   import json
   d = json.loads((tmp_path / 'say.json').read_text())
   assert d['id'] == 7 and d['file'] == name and d['text'] == "Turn right."
+
+
+def test_first_direction_as_soon_as_the_route_loads():
+  d = ns.Directions()
+  said = d.update("turn", "right", "Blackstone Ave", 2.1 * MI, 0.0, False)  # parked, route just picked
+  assert said == ["In 2 miles, turn right onto Blackstone Avenue."]
+  for dist in range(int(2.1 * MI), -20, -20):
+    said += d.update("turn", "right", "Blackstone Ave", float(dist), 13.0, False)
+  assert said == ["In 2 miles, turn right onto Blackstone Avenue.", "In half a mile, turn right onto Blackstone Avenue.",
+                  "Turn right onto Blackstone Avenue."]
+
+
+def test_first_direction_already_close_is_not_said_twice():
+  d = ns.Directions()
+  said = []
+  for dist in range(700, -20, -20):
+    said += d.update("turn", "left", "Shaw Ave", float(dist), 13.0, False)
+  assert said == ["In half a mile, turn left onto Shaw Avenue.", "Turn left onto Shaw Avenue."]
+
+
+def test_next_turns_wait_for_their_early_point():
+  d = ns.Directions()
+  d.update("turn", "right", "Blackstone Ave", 30.0, 10.0, False)
+  assert d.update("turn", "left", "Shaw Ave", 2 * MI, 10.0, False) == []
