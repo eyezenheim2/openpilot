@@ -1,36 +1,21 @@
-#!/usr/bin/env python3
-"""Spoken directions (nav_speechd): the narrator reads out the route's turns.
+"""Spoken directions: what the narrator says about the route, as pre-made clips (like all its lines).
 
-  "In 2 miles, turn right onto Blackstone Avenue."       as soon as a route loads (and after "Rerouting."), however far
-  "In half a mile, turn right onto Blackstone Avenue."   once, well ahead (half a mile in town, a mile at highway speed)
-  "Turn right onto Blackstone Avenue."                   at the turn (about 5 s before it)
-  "Rerouting."                                           when navd plans a new route to the same place
-  "Your destination is on the right."                    at the end
+  "In 2 miles, | Turn right."          as soon as a route loads (and after "Rerouting."), however near or far
+  "In half a mile, | Turn right."      once, well ahead (half a mile in town, a mile at highway speed)
+  "Turn right."                        at the turn (about 5 s before it)
+  "Rerouting."                         when navd plans a new route to the same place
+  "Your destination is on the right."  at the end
 
-Street names can't be pre-made clips, so this speaks with Piper on the comma, in the narrator's voice (the same model
-and speaker as its clips, see make_clips.py), and only the words: the narrator (DriveNarrator._update_nav) plays the
-line like any other, so its mute, volume and "never over an alert" all apply. Piper runs here, not in the UI, so the
-screen never waits; a line is written as a wav to /data/voice/nav_speech/ and announced in /dev/shm/nav_say.json.
-The wavs are kept (the newest MAX_FILES), so the dashcam overlay videos, made after the drive, have the directions too.
-Piper and its voice are what make_clips.py put in /data/voice (clip_maker.py does that while parked): nothing is
-downloaded or installed on a drive, and without them the directions are just not spoken.
-
-On with Navigation and the "Spoken Directions" switch (NavVoice), and the narrator's voice (DriveNarrationVoice).
+The street name can't be a pre-made clip: it's shown on screen ("Directions · Turn right onto Blackstone Avenue") and
+not spoken. The clips (NAV_CLIPS: every distance and action this can say) are made on the comma like the narrator's
+other on-device clips (narration_text.ON_DEVICE_CLIPS, make_clips.py, made by clip_maker.py while parked); until then a
+direction is a chime. DriveNarrator._update_nav calls Directions.update() with each navInstruction and plays the parts.
 """
-import json
 import math
 import re
-import sys
-import time
 from pathlib import Path
 
-SPEECH_DIR = Path('/data/voice/nav_speech')  # kept (not /dev/shm): the dashcam overlay videos play them after the drive
-SAY_FILE = Path('/dev/shm/nav_say.json')
 REROUTE_FILE = Path('/dev/shm/nav_reroute')  # navd writes the time here when it re-plans a route it already had
-PIPER_DIR = Path('/data/voice/piper')
-PYLIB = Path('/data/voice/pylib')
-MODEL = 'en_US-libritts_r-medium.onnx'
-RATE, PEAK, SILENCE, EDGE_S = 22050, 29162, 300, 0.05  # the narrator's clips (make_clips.py)
 
 FT, MI = 0.3048, 1609.344
 HIGHWAY_MS = 20.0  # m/s (45 mph): above this the first call comes a mile ahead, else half a mile
@@ -39,8 +24,7 @@ NOW_S, NOW_MIN_M = 5.0, 40.0  # the "now" line: this many seconds ahead, never c
 EARLY_GAP_M = 150.0  # no "in ..." line this close to the "now" one: just the "now" one
 NEW_MANEUVER_JUMP_M = 200.0  # the distance going up this much: a new maneuver (or a new route)
 ARRIVE_M = 60.0
-MAX_FILES = 300  # ~3 s lines at 22 kHz: under 40 MB, several drives' worth for the overlay videos
-CHECK_S = 0.5
+MAX_MILES = 30  # further than this, the opening line is just the action
 
 
 # ---------------------------------------------------------------- wording
@@ -79,13 +63,16 @@ def street(text: str) -> str:
   return " ".join(out)
 
 
-def distance_words(m: float, metric: bool) -> str:
+def distance_words(m: float, metric: bool) -> str | None:
   """How far, the way a person says it: "500 feet", "a quarter mile", "half a mile", "2 miles"."""
   if metric:
-    if m < 950:
-      return f"{max(50, int(round(m / 50.0)) * 50)} meters"
-    km = round(m / 1000.0, 1)
-    return "1 kilometer" if km == 1 else f"{km:g} kilometers"
+    if m < 925:
+      return f"{max(50, int(m / 50.0 + 0.5) * 50)} meters"
+    km = m / 1000.0
+    if km > MAX_MILES + 0.5:
+      return None
+    r = round(km * 2) / 2 if km < 5.25 else float(int(km + 0.5))
+    return "1 kilometer" if r == 1 else f"{r:g} kilometers"
   mi = m / MI
   if mi < 0.15:
     ft = m / FT
@@ -97,79 +84,129 @@ def distance_words(m: float, metric: bool) -> str:
     return "half a mile"
   if mi < 0.85:
     return "three quarters of a mile"
-  r = round(mi * 2) / 2
+  if mi > MAX_MILES + 0.5:
+    return None
+  r = round(mi * 2) / 2 if mi < 5.25 else float(int(mi + 0.5))
   return "1 mile" if r == 1 else f"{r:g} miles"
 
 
-def action(kind: str, modifier: str) -> str | None:
-  """What to do, from Mapbox's maneuver type and modifier: "turn right", "keep left", "take the exit on the right"."""
+SIDES = {'right': 'right', 'slight right': 'right', 'sharp right': 'right',
+         'left': 'left', 'slight left': 'left', 'sharp left': 'left'}
+TURNS = {'right': "Turn right", 'left': "Turn left", 'slight right': "Slight right", 'slight left': "Slight left",
+         'sharp right': "Sharp right", 'sharp left': "Sharp left", 'uturn': "Make a U-turn",
+         'straight': "Continue straight"}  # Google Maps' words
+ROUNDABOUT = "At the roundabout,"
+REROUTING = "Rerouting."
+ARRIVED = "You have arrived at your destination."
+
+
+def action(kind: str, modifier: str) -> list[str] | None:
+  """What to do, in Google Maps' words, as clip texts (no period): ["Turn right"], ["Keep left"], ["Take the exit on the
+  right"], ["At the roundabout,", "Turn left"]. From Mapbox's maneuver type and modifier; None for nothing to say."""
   kind, mod = (kind or "").lower(), (modifier or "").lower()
-  side = {'right': 'right', 'slight right': 'right', 'sharp right': 'right',
-          'left': 'left', 'slight left': 'left', 'sharp left': 'left'}.get(mod)
-  turn = {'right': "turn right", 'left': "turn left", 'slight right': "bear right", 'slight left': "bear left",
-          'sharp right': "make a sharp right", 'sharp left': "make a sharp left", 'uturn': "make a U-turn",
-          'straight': "continue straight"}.get(mod)
-  if kind in ('depart', 'arrive'):
-    return None
+  side, turn = SIDES.get(mod), TURNS.get(mod)
+  if kind in ('depart', 'arrive', ''):
+    return None if kind in ('depart', 'arrive') else ([turn] if turn else None)
   if kind == 'merge':
-    return f"merge {side}" if side else "merge"
+    return [f"Merge {side}" if side else "Merge"]
   if kind == 'on ramp':
-    return f"take the ramp on the {side}" if side else "take the ramp"
+    return [f"Take the ramp on the {side}" if side else "Take the ramp"]
   if kind == 'off ramp':
-    return f"take the exit on the {side}" if side else "take the exit"
+    return [f"Take the exit on the {side}" if side else "Take the exit"]
   if kind == 'fork':
-    return f"keep {side}" if side else "keep straight"
+    return [f"Keep {side}" if side else "Continue straight"]
   if kind in ('roundabout', 'rotary', 'roundabout turn'):
-    return "at the roundabout, " + (turn or "continue")
-  if kind == 'exit roundabout' or kind == 'exit rotary':
-    return "exit the roundabout"
+    return [ROUNDABOUT, turn or "Continue straight"]
+  if kind in ('exit roundabout', 'exit rotary'):
+    return ["Exit the roundabout"]
   if kind in ('continue', 'new name'):
-    return turn if turn and mod not in ('straight',) else "continue"
-  return turn or ("continue" if kind else None)
+    return [turn if turn and mod != 'straight' else "Continue"]
+  return [turn or "Continue"]
 
 
-def instruction(kind: str, modifier: str, primary: str) -> str | None:
-  """"turn right onto Blackstone Avenue" (no "In ..." and no capital): None for nothing to say."""
-  what = action(kind, modifier)
-  if what is None:
-    return None
+ACTION_CLIPS = sorted({f"{x}." for x in (
+  list(TURNS.values()) + ["Merge", "Merge left", "Merge right", "Take the ramp", "Take the ramp on the left",
+                          "Take the ramp on the right", "Take the exit", "Take the exit on the left",
+                          "Take the exit on the right", "Keep left", "Keep right", "Exit the roundabout", "Continue"])})
+
+
+def caption(kind: str, modifier: str, primary: str) -> str:
+  """"Turn right onto Blackstone Avenue" for the screen: the street is shown, not spoken."""
+  what = action(kind, modifier) or []
+  text = " ".join(w if i == 0 else w[:1].lower() + w[1:] for i, w in enumerate(what)).rstrip(',')
   name = street(primary)
-  if not name:
-    return what
+  if not (text and name):
+    return text
   joiner = " toward " if (kind or "").lower() in ('on ramp', 'off ramp', 'fork') else " onto "
-  if what == "continue":
-    joiner = " on "
-  return what + joiner + name
+  return text + (" on " if text == "Continue" else joiner) + name
 
 
 def arrival(modifier: str) -> str:
-  side = {'right': 'right', 'slight right': 'right', 'sharp right': 'right',
-          'left': 'left', 'slight left': 'left', 'sharp left': 'left'}.get((modifier or "").lower())
-  return f"Your destination is on the {side}." if side else "You have arrived."
+  side = SIDES.get((modifier or "").lower())
+  return f"Your destination is on the {side}." if side else ARRIVED
 
 
-def sentence(text: str) -> str:
-  text = text.strip()
-  return (text[:1].upper() + text[1:] + ("" if text.endswith(('.', '!', '?')) else ".")) if text else ""
+def distance_clip(m: float, metric: bool) -> str | None:
+  """"In 250 feet," / "In half a mile," / "In 2 miles,": None past MAX_MILES."""
+  words = distance_words(m, metric)
+  return f"In {words}," if words else None
+
+
+def distance_clips() -> list[str]:
+  """Every distance clip distance_clip() can name, both units (for make_clips.py): every 5 m out to past MAX_MILES."""
+  out: list[str] = []
+  for metric in (False, True):
+    for m in range(0, int((MAX_MILES + 1) * MI), 5):
+      c = distance_clip(float(m), metric)
+      if c and c not in out:
+        out.append(c)
+  return out
+
+
+NAV_CLIPS = distance_clips() + ACTION_CLIPS + [ROUNDABOUT, REROUTING, ARRIVED, "Your destination is on the right.",
+                                               "Your destination is on the left."]
+
+
+class Say:
+  """One thing to say: its clips, and its caption for the screen."""
+  def __init__(self, parts: list[str], text: str):
+    self.parts, self.text = parts, text
+
+  def __eq__(self, other):
+    return isinstance(other, Say) and (self.parts, self.text) == (other.parts, other.text)
+
+  def __repr__(self):
+    return f"Say({self.parts!r}, {self.text!r})"
 
 
 # ---------------------------------------------------------------- when
 class Directions:
-  """Decides what to say, from each navInstruction: update() returns the sentences to speak now (usually none).
-  Each maneuver (type, modifier, street) gets one early line and one "now" line; a new route's first maneuver gets its
-  "in ..." line right away when it's closer than the early point."""
+  """Decides what to say, from each navInstruction: update() returns what to say now (usually nothing).
+  Each maneuver (type, modifier, street) gets one early line and one "now" line; a route's first maneuver is said as soon
+  as the route loads, however near or far."""
 
   def __init__(self):
     self.key = None
     self.last_dist = None
     self.said_early = self.said_now = False
     self.arrived = False
-    self.started = False  # this route's first direction said: it's said as soon as the route loads
+    self.started = False
 
   def reset(self):
     self.__init__()
 
-  def update(self, kind: str, modifier: str, primary: str, dist: float, v_ego: float, metric: bool) -> list[str]:
+  def _now(self, what: list[str], text: str) -> Say:
+    return Say([f"{w}." if not w.endswith(',') else w for w in what], text)
+
+  def _ahead(self, dist: float, metric: bool, what: list[str], text: str) -> Say:
+    d = distance_clip(dist, metric)
+    say = self._now(what, text)
+    if d:
+      say.parts.insert(0, d)
+      say.text = f"{d} {text[:1].lower()}{text[1:]}"
+    return say
+
+  def update(self, kind: str, modifier: str, primary: str, dist: float, v_ego: float, metric: bool) -> list[Say]:
     if not math.isfinite(dist):
       return []
     key = ((kind or "").lower(), (modifier or "").lower(), primary or "")
@@ -184,100 +221,28 @@ class Directions:
       self.started = True
       if not self.arrived and dist <= max(ARRIVE_M, now_m):
         self.arrived = self.said_now = True
-        return [arrival(modifier)]
+        line = arrival(modifier)
+        return [Say([line], line.rstrip('.'))]
       return []
     self.arrived = False
-    what = instruction(kind, modifier, primary)
+    what = action(kind, modifier)
     if what is None:
       return []
-    if not self.started:  # the route just loaded: its first direction now, however near or far ("In 250 feet, ...")
+    text = caption(kind, modifier, primary)
+    if not self.started:  # the route just loaded: its first direction now ("In 250 feet, turn left")
       self.started = True
       if dist <= now_m:
         self.said_now = self.said_early = True
-        return [sentence(what)]
-      self.said_early = dist <= early_m  # already the early call: no second "in ..." at the early point
-      return [sentence(f"in {distance_words(dist, metric)}, {what}")]
+        return [self._now(what, text)]
+      self.said_early = dist <= early_m
+      return [self._ahead(dist, metric, what, text)]
     if not self.said_now and dist <= now_m:
       self.said_now = self.said_early = True
-      return [sentence(what)]
+      return [self._now(what, text)]
     if not self.said_early and dist <= early_m and dist > now_m + EARLY_GAP_M:
       self.said_early = True
-      return [sentence(f"in {distance_words(dist, metric)}, {what}")]
+      return [self._ahead(dist, metric, what, text)]
     return []
-
-
-# ---------------------------------------------------------------- speaking
-class Voice:
-  """Piper in the narrator's voice; None from load() when Piper or the model isn't on the comma yet."""
-
-  def __init__(self, piper_voice, cfg: dict):
-    self.voice, self.cfg = piper_voice, cfg
-
-  @staticmethod
-  def load() -> 'Voice | None':
-    model = PIPER_DIR / MODEL
-    if not model.exists() or not Path(str(model) + '.json').exists():
-      return None
-    if str(PYLIB) not in sys.path:
-      sys.path.insert(0, str(PYLIB))
-    try:
-      from piper import PiperVoice
-    except ImportError:
-      return None
-    return Voice(PiperVoice.load(str(model)), json.loads(Path(str(model) + '.json').read_text()))
-
-  def speaker(self, libritts: int) -> int | None:
-    m = self.cfg.get('speaker_id_map') or {}
-    if str(libritts) in m:
-      return int(m[str(libritts)])
-    return libritts if 0 <= libritts < int(self.cfg.get('num_speakers', 0)) else None
-
-  def render(self, text: str, libritts: int):
-    import numpy as np
-    from piper import SynthesisConfig
-    sid = self.speaker(libritts)
-    chunks = list(self.voice.synthesize(text, syn_config=SynthesisConfig(speaker_id=sid) if sid is not None else None))
-    if not chunks:
-      return np.zeros(0, dtype=np.int16)
-    rate = chunks[0].sample_rate
-    return finish(np.concatenate([c.audio_float_array for c in chunks]), rate)
-
-
-def finish(x, rate: int):
-  """Float audio -> the narrator's format: RATE, ends trimmed, peak at PEAK, int16 (as make_clips.finish)."""
-  import numpy as np
-  x = np.asarray(x, dtype=np.float64)
-  if rate != RATE and len(x):
-    n = int(round(len(x) * RATE / rate))
-    x = np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x)
-  peak = np.max(np.abs(x)) if len(x) else 0.0
-  if peak <= 0:
-    return np.zeros(0, dtype=np.int16)
-  x = x * (PEAK / peak)
-  loud = np.flatnonzero(np.abs(x) >= SILENCE)
-  edge = int(EDGE_S * RATE)
-  x = x[max(0, loud[0] - edge):loud[-1] + 1 + edge]
-  return np.clip(np.round(x), -32768, 32767).astype(np.int16)
-
-
-def write_line(text: str, audio, n: int, speech_dir: Path = SPEECH_DIR, say_file: Path = SAY_FILE) -> str:
-  """The wav, then the announcement the narrator plays it from. Keeps the newest MAX_FILES wavs."""
-  import wave
-  speech_dir.mkdir(parents=True, exist_ok=True)
-  name = f"{n:06d}.wav"
-  tmp = speech_dir / (name + '.tmp')
-  with wave.open(str(tmp), 'wb') as w:
-    w.setnchannels(1)
-    w.setsampwidth(2)
-    w.setframerate(RATE)
-    w.writeframes(audio.tobytes())
-  tmp.replace(speech_dir / name)
-  for old in sorted(speech_dir.glob('*.wav'))[:-MAX_FILES]:
-    old.unlink(missing_ok=True)
-  say_tmp = say_file.with_suffix('.tmp')
-  say_tmp.write_text(json.dumps({'id': n, 'file': name, 'text': text, 'time': time.monotonic()}))
-  say_tmp.replace(say_file)
-  return name
 
 
 def reroute_time(path: Path = REROUTE_FILE) -> float:
@@ -285,65 +250,3 @@ def reroute_time(path: Path = REROUTE_FILE) -> float:
     return float(path.read_text())
   except (OSError, ValueError):
     return 0.0
-
-
-def main() -> None:
-  import openpilot.cereal.messaging as messaging
-  from openpilot.common.params import Params
-  from openpilot.common.swaglog import cloudlog
-  from openpilot.selfdrive.ui.narration_text import VOICES
-  try:
-    import os
-    os.nice(10)  # speaking is never more important than driving
-  except OSError:
-    pass
-  params = Params()
-  sm = messaging.SubMaster(['navInstruction', 'carState'], poll='navInstruction')
-  directions = Directions()
-  voice: Voice | None = None
-  tried_voice = False
-  seen_reroute = reroute_time()
-  n = int(time.time()) % 100000 * 10
-  on, metric, speaker = True, False, VOICES[1][2]
-  last_params = 0.0
-  while True:
-    sm.update(int(CHECK_S * 1000))
-    now = time.monotonic()
-    try:
-      if now - last_params > 2.0:
-        last_params = now
-        on = params.get_bool("NavVoice") and params.get_bool("DriveNarrationVoice")
-        metric = params.get_bool("IsMetric")
-        vid = int(params.get("DriveNarrationVoiceId", return_default=True) or 0)
-        speaker = VOICES[vid][2] if 0 <= vid < len(VOICES) else VOICES[1][2]
-      lines: list[str] = []
-      rr = reroute_time()
-      if rr > seen_reroute:
-        seen_reroute = rr
-        directions.reset()
-        lines.append("Rerouting.")
-      ni = sm['navInstruction']
-      if sm.updated['navInstruction'] and sm.valid['navInstruction'] and ni.maneuverPrimaryText is not None:
-        lines += directions.update(ni.maneuverType, ni.maneuverModifier, ni.maneuverPrimaryText, ni.maneuverDistance,
-                                   sm['carState'].vEgo, metric)
-      elif sm.updated['navInstruction'] and not sm.valid['navInstruction']:
-        directions.reset()  # no route
-      if not (on and lines):
-        continue
-      if voice is None and not tried_voice:
-        tried_voice = True
-        voice = Voice.load()
-        cloudlog.info(f"nav_speech: {'voice loaded' if voice else 'no Piper voice on this comma yet (made while parked)'}")
-      if voice is None:
-        continue
-      text = " ".join(lines)
-      n += 1
-      write_line(text, voice.render(text, speaker), n)
-      cloudlog.event("nav_speech: say", text=text)
-    except Exception:
-      cloudlog.exception("nav_speech: failed")
-      time.sleep(1.0)
-
-
-if __name__ == "__main__":
-  main()

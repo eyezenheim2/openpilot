@@ -232,6 +232,9 @@ HOLD_OFF_WHY = {'brake': "Brake", 'cruise button': "Cruise button", 'disengaged'
                 'set speed changed': "Set speed changed", 'switched off': "Switched off", 'slowdown': "Slowing down",
                 'pedestrian': "Person or bike ahead"}
 ON_DEVICE_CLIPS = [FINGERPRINT_UPDATING, CAR_RECOGNIZED, CAR_ON_RIGHT, HOLDING, HOLD_OFF]
+# spoken directions (navigation/nav_speech.py): every distance and action, Google Maps style
+from openpilot.selfdrive.navigation.nav_speech import NAV_CLIPS  # noqa: E402
+ON_DEVICE_CLIPS += [c for c in NAV_CLIPS if c not in ON_DEVICE_CLIPS]
 
 
 def hold_parts(value: int, have) -> list[str]:

@@ -48,17 +48,17 @@ from openpilot.sunnypilot.models.helpers import get_active_model_runner, get_sel
 from openpilot.sunnypilot.models.local_bundles import local_bundle_dicts
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
-from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, NAV_PREFIX, line_seconds, part_path
+from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, part_path
+from openpilot.selfdrive.navigation import nav_speech
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
 from openpilot.selfdrive.dashcam import passengerd
 from openpilot.selfdrive.car import speed_lock
 from openpilot.selfdrive.ui.narration_text import (HOLD_CAPTION_SUB, HOLD_CAPTION_TITLE, HOLD_OFF_TITLE, HOLD_OFF_WHY,
-                                                   hold_off_parts, hold_parts)
+                                                   hold_off_parts, hold_parts, CHIME)
 
 NARRATION_PARAM = "DriveNarration"
-NAV_SAY_FILE = Path("/dev/shm/nav_say.json")  # selfdrive/navigation/nav_speech.py
-NAV_STALE_S = 8.0
+NAV_CHECK_S = 0.25  # s between looks at the route
 NAV_CAPTION_S = 4.0  # s a direction stays up on screen (at least as long as it's spoken)
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
 GPS_TIME_WAIT = 20.0  # s past GREETING_DELAY the greeting waits for the time from GPS before going without it
@@ -486,11 +486,11 @@ class DriveNarrator(Widget):
     self._last_gear = None  # carState.gearShifter last frame, None until seen this onroad session
     self._session_frame: int | None = None  # ui_state.started_frame of the onroad session the state above belongs to
     self._voice_muted = False  # a screen tap mutes the voice until the next tap (speaker icon by the speedometer)
-    self._nav_said = None  # the last spoken direction played (nav_say.json's id)
-    try:
-      self._nav_said = json.loads(NAV_SAY_FILE.read_text()).get('id')  # never replay the last one after a UI restart
-    except (OSError, ValueError, AttributeError):
-      pass
+    self._directions = nav_speech.Directions()  # spoken directions: what to say about the route, and when
+    self._nav_next = self._nav_params_next = 0.0
+    self._nav_frame = 0
+    self._nav_on, self._nav_metric = False, False
+    self._nav_reroute = nav_speech.reroute_time()  # an old reroute isn't said
     self._speaking_until = 0.0  # rl.get_time() when the line last handed to soundd finishes playing
     self._lock_line_until = 0.0  # ... and when "Speed lock 65." / "Speed lock off." finishes: the other lines wait for it
     self._time_pending_since: float | None = None  # a time chime is waiting for the current line to finish
@@ -818,30 +818,47 @@ class DriveNarrator(Widget):
     return speed_lock.border_level(kph, sm['carState'].vEgo, bool(lead.present), lead.dRel)
 
   def _update_nav(self, now: float) -> None:
-    """Spoken directions ("In half a mile, turn right onto Blackstone Avenue."): nav_speechd makes each line as a wav and
-    announces it in /dev/shm/nav_say.json; played here like any line, so the mute and the volume apply. A line more
-    than NAV_STALE_S old is dropped (the turn has passed)."""
-    try:
-      d = json.loads(NAV_SAY_FILE.read_text())
-    except (OSError, ValueError):
+    """Spoken directions, Google Maps style, as pre-made clips: "In half a mile, | Turn right." then "Turn right." at the
+    turn, "Rerouting.", "Your destination is on the right." (navigation/nav_speech.py decides when). The street shows on
+    screen ("Directions · Turn right onto Blackstone Avenue"), it isn't spoken. Played like any line: mute and volume
+    apply. A chime while the clips aren't made yet (clip_maker.py makes them while parked)."""
+    if not ui_state.started:
+      self._directions.reset()
       return
-    if not isinstance(d, dict) or d.get('id') == self._nav_said:
+    if now < self._nav_next:
       return
-    self._nav_said = d.get('id')
-    if not (ui_state.started and self._voice) or abs(time.monotonic() - float(d.get('time', 0))) > NAV_STALE_S:
+    self._nav_next = now + NAV_CHECK_S
+    p = ui_state.params
+    if now >= self._nav_params_next:
+      self._nav_params_next = now + 2.0
+      self._nav_on = p.get_bool("NavigationEnabled") and p.get_bool("NavVoice")
+      self._nav_metric = p.get_bool("IsMetric")
+    says = []
+    rr = nav_speech.reroute_time()
+    if rr > self._nav_reroute:
+      self._nav_reroute = rr
+      self._directions.reset()
+      says.append(nav_speech.Say([nav_speech.REROUTING], "Rerouting"))
+    sm = ui_state.sm
+    if sm.recv_frame['navInstruction'] > self._nav_frame:
+      self._nav_frame = sm.recv_frame['navInstruction']
+      if sm.valid['navInstruction']:
+        ni = sm['navInstruction']
+        says += self._directions.update(ni.maneuverType, ni.maneuverModifier, ni.maneuverPrimaryText,
+                                        ni.maneuverDistance, sm['carState'].vEgo, self._nav_metric)
+      else:
+        self._directions.reset()  # no route
+    if not (says and self._nav_on):
       return
-    name = str(d.get('file', ''))
-    try:
-      if part_path(NAV_PREFIX + name, self._voice_dir, NARRATION_DIR).exists():
-        self._say([NAV_PREFIX + name])
-        cloudlog.info(f"narrator: direction {d.get('text', '')!r}")
-      # on screen too (and so in the dashcam videos): "Directions · Turn right onto Blackstone Avenue"
-      text = str(d.get('text', '')).strip().rstrip('.')
-      if text:
-        self._time_caption = ("Directions", text[:70])
-        self._time_caption_until = now + max(NAV_CAPTION_S, self._speaking_until - rl.get_time())
-    except ValueError:
-      pass
+    parts = [x for say in says for x in say.parts]
+    text = ". ".join(say.text for say in says if say.text)
+    have = lambda c: part_path(c, self._voice_dir, NARRATION_DIR).exists()  # noqa: E731
+    if self._voice:
+      self._say(parts if all(have(c) for c in parts) else [CHIME])  # one chime until the clips are made
+    cloudlog.info(f"narrator: direction {text!r}")
+    if text:  # on screen too (and so in the dashcam videos)
+      self._time_caption = ("Directions", text[:70])
+      self._time_caption_until = now + max(NAV_CAPTION_S, self._speaking_until - rl.get_time())
 
   def _update_speed_lock(self, now: float) -> None:
     """The speed lock: "Speed lock 65." when one starts (with "Speed lock 65 · Locked in" up while it's on and nothing else

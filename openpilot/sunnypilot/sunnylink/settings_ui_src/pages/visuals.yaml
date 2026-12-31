@@ -21,8 +21,9 @@ sections:
   - key: NavVoice
     widget: toggle
     title: Spoken Directions
-    description: 'The narrator reads out the turns: "In half a mile, turn right onto Blackstone Avenue", then again at the
-      turn, "Rerouting" and your arrival. Uses the narrator''s voice, volume and mute.'
+    description: 'Google Maps style voice directions from the narrator: "In half a mile, turn right", then "Turn right"
+      at the turn, "Rerouting" and your arrival. The street name shows on screen. Uses the narrator''s voice, volume and
+      mute.'
     enablement:
     - type: param
       key: NavigationEnabled

@@ -165,7 +165,7 @@ class SelfdriveD(CruiseHelper):
     self.addon_processes = {
       'blackboxd', 'blackbox_syncd', 'voiced', 'connect_overlayd', 'knockd', 'stop_recorderd',
       'steer_recorderd', 'car_profiles_sd', 'blindspotd', 'sided', 'blindspot_smalld',
-      'selfie_recd', 'sentry_recd', 'golived', 'webcamd', 'potholed', 'nav_speechd',
+      'selfie_recd', 'sentry_recd', 'golived', 'webcamd', 'potholed'
     }
 
     # Determine startup event
