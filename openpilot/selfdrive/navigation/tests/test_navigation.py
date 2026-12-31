@@ -19,7 +19,8 @@ from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.navigation.mapsd import MapsD
 from openpilot.selfdrive.navigation.navd import REROUTE_COUNTER_MIN, ROUTE_RESEND_PERIOD, RouteEngine, set_banner
 from openpilot.selfdrive.navigation.pmtiles import PMTiles, decode_directory, tile_id
-from openpilot.selfdrive.navigation.renderer import MAJOR, MEDIUM, MINOR, SIZE, STREET, TRACK, MapRenderer, draw_segments, mercator, project, stroke_widths
+from openpilot.selfdrive.navigation.renderer import (DISPLAY_EGO, DISPLAY_ROAD, DISPLAY_SCALE, DISPLAY_SIZE, MAJOR, MEDIUM, MINOR, SIZE, STREET, TRACK,
+                                                      MapRenderer, draw_segments, mercator, project, stroke_widths)
 from openpilot.selfdrive.navigation.route import RouteTracker
 from openpilot.selfdrive.navigation.tiles import RemoteTiles
 from openpilot.selfdrive.navigation.vector_tile import decode_lines, decode_roads
@@ -465,6 +466,41 @@ class TestRendering(unittest.TestCase):
         self.assertEqual(image[128, 128], 128)  # the route is still drawn
     with local_archive(make_archive(field(3, field(1, b'buildings')))) as archive:  # tiles without roads
       self.assertFalse(MapRenderer(archive).render(0, 0, 0, route)[1])
+
+
+class TestDisplay(unittest.TestCase):
+  """The comma 3X's frame for people."""
+  def test_frame(self):
+    route = np.array([[0, -0.01], [0, 0.01]])
+    width, height = DISPLAY_SIZE
+    x, y = map(int, DISPLAY_EGO)
+    with local_archive(make_archive(road_tile('tunnel'))) as archive:
+      image, valid = MapRenderer(archive, DISPLAY_SCALE, False, DISPLAY_SIZE, DISPLAY_EGO).render_display(0, -40 * METER, 0, route)
+    self.assertTrue(valid)
+    self.assertEqual(image.shape, (height, width))
+    # the route is under the car and up to the top; the road crossing 40 m ahead is grey beside it, to both edges
+    self.assertTrue((image[:, x] == 255).all())
+    crossing = image[y - round(40 / DISPLAY_SCALE)]
+    self.assertEqual((crossing[10], crossing[width - 10], image[y, 10]), (DISPLAY_ROAD, DISPLAY_ROAD, 0))
+
+  def test_moves_between_fixes(self):
+    mapsd = MapsD(display=True)
+    mapsd.route = np.array([[0, -0.01], [0, 0.01]])
+    mapsd.tracker, mapsd.prefetched, mapsd.renderer = RouteTracker(mapsd.route), True, MagicMock()
+    mapsd.renderer.render_display.return_value = (np.zeros((1, 1)), True)
+    sm = MagicMock(updated={'navRoute': False}, valid={'gpsLocation': True, 'gpsLocationExternal': False}, logMonoTime={'gpsLocation': 1})
+    sm.__getitem__.return_value = SimpleNamespace(hasFix=True, latitude=0, longitude=0, bearingDeg=0, speed=20)
+    north = []
+    for age in (0.0, 0.5, 1.0):
+      sm.recv_time = {'gpsLocation': time.monotonic() - age}
+      mapsd.update(sm)
+      north.append(mapsd.renderer.render_display.call_args.args[1] / METER)
+    np.testing.assert_allclose(north, [0, 10, 20], atol=0.6)
+    drawn = mapsd.renderer.render_display.call_count
+    sm.__getitem__.return_value.speed, sm.__getitem__.return_value.latitude = 0, 20.2 * METER  # stopped: the same picture again
+    self.assertEqual((mapsd.update(sm)[1], mapsd.renderer.render_display.call_count), (1, drawn))
+    sm.__getitem__.return_value.longitude = 60 * METER  # a missed turn: no map until there's a new route
+    self.assertEqual(mapsd.update(sm)[1], 0)
 
 
 class TestRouteTracking(unittest.TestCase):

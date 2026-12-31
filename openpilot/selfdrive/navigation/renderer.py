@@ -32,6 +32,14 @@ ARROW_OUTLINE = 2.0  # pixels
 # casing, in pixels. Casings are white there too, so they only widen the stroke. Only each class's top interval is
 # kept: the style zoom at 1 m per pixel stays above 14 until 78 degrees of latitude, where the lower stops begin.
 MAJOR, MEDIUM, STREET, MINOR, TRACK = range(5)
+# The frame the comma 3X shows people (mapsd): the size it is drawn on the screen, so nothing is scaled there. The roads
+# are levels 0 to DISPLAY_ROAD, the route is what's above: how much it covers the road beneath, up to 255.
+DISPLAY_SIZE = (816, 436)  # width, height
+DISPLAY_EGO = np.array([408.0, 376.0])
+DISPLAY_SCALE = 0.55  # meters per pixel
+DISPLAY_ROUTE_WIDTH = 13.0
+DISPLAY_ROAD = 127
+
 STOPS = np.array([[[5, 0.75, 18, 32], [10, 1, 18, 2]],  # MAJOR: motorway, trunk, primary
                   [[5, 0.1, 18, 26], [10, 0.75, 18, 2]],  # MEDIUM: secondary, tertiary
                   [[14, 2, 18, 18], [12, 0.75, 20, 2]],  # STREET: residential, unclassified, living streets, major links
@@ -77,7 +85,8 @@ def mercator(coordinates: np.ndarray) -> np.ndarray:
   return np.column_stack(((longitude + 180.0) / 360.0, y))
 
 
-def project(points: np.ndarray, longitude: float, latitude: float, bearing: float, scale: float = 1.0) -> np.ndarray:
+def project(points: np.ndarray, longitude: float, latitude: float, bearing: float, scale: float = 1.0,
+            ego: np.ndarray = EGO) -> np.ndarray:
   """Mercator points to pixels of a frame at a position, headed along a bearing in degrees clockwise from north,
   at a scale in meters per pixel."""
   origin = mercator(np.array([[longitude, latitude]]))[0]
@@ -85,7 +94,7 @@ def project(points: np.ndarray, longitude: float, latitude: float, bearing: floa
   delta[:, 0] = (delta[:, 0] + 0.5) % 1.0 - 0.5  # wrap across the antimeridian
   delta *= EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)) / scale  # meters to pixels
   c, s = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
-  return EGO + delta @ np.array([[c, -s], [s, c]])  # x right, y down
+  return ego + delta @ np.array([[c, -s], [s, c]])  # x right, y down
 
 
 def draw_segments(image: np.ndarray, starts: np.ndarray, ends: np.ndarray, radii: np.ndarray | float, intensity: int,
@@ -136,10 +145,11 @@ def draw_vehicle(image: np.ndarray):
 
 
 class MapRenderer:
-  def __init__(self, archive: PMTiles, scale: float = 1.0, arrow: bool = True):
+  def __init__(self, archive: PMTiles, scale: float = 1.0, arrow: bool = True, size: tuple[int, int] = (SIZE, SIZE), ego: np.ndarray = EGO):
     self.archive = archive
     self.scale = scale  # meters per pixel
     self.arrow = arrow
+    self.size, self.ego = size, ego  # (width, height) and where in it the car is
     self.zoom = min(max(ZOOM, archive.min_zoom), archive.max_zoom)
     self.roads = lru_cache(maxsize=128)(self._load_roads)
 
@@ -168,7 +178,9 @@ class MapRenderer:
     """Tiles covering the view at a point for every heading."""
     origin = mercator(np.array([[longitude, latitude]]))[0]
     # A bounding circle includes all headings, forward offset and road stroke widths.
-    radius = self.scale * (SIZE / math.sqrt(2) + FORWARD_OFFSET + 16) / (EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)))
+    width, height = self.size
+    reach = math.hypot(width, height) / 2 + math.hypot(self.ego[0] - width / 2, self.ego[1] - height / 2) + 16
+    radius = self.scale * reach / (EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)))
     count = 1 << self.zoom
     low = np.floor((origin - radius) * count).astype(int)
     high = np.floor((origin + radius) * count).astype(int)
@@ -183,9 +195,8 @@ class MapRenderer:
   def prefetch(self, route: np.ndarray):
     self.archive.prefetch((self.zoom, x, y) for x, y in self.route_tiles(route))
 
-  def render(self, longitude: float, latitude: float, bearing: float, route: np.ndarray) -> tuple[np.ndarray, bool]:
-    """The map image at a position and bearing, and whether every tile was present with a road near the ego."""
-    image = np.full((SIZE, SIZE), BACKGROUND, dtype=np.uint8)
+  def _render_roads(self, longitude: float, latitude: float, bearing: float) -> tuple[np.ndarray, bool]:
+    image = np.full(self.size[::-1], BACKGROUND, dtype=np.uint8)
     loaded = [self.roads(x, y) for x, y in self.view_tiles(longitude, latitude)]
     tiles = [tile for tile in loaded if tile is not None]
     # The training renderer's latitude-dependent style zoom: the web mercator zoom with one meter per pixel
@@ -194,10 +205,10 @@ class MapRenderer:
     road_distance = math.inf
     if tiles:
       starts, ends, styles, levels, caps = (np.concatenate(column) for column in zip(*tiles, strict=True))
-      starts, ends = (project(p, longitude, latitude, bearing, self.scale) for p in (starts, ends))
+      starts, ends = (project(p, longitude, latitude, bearing, self.scale, self.ego) for p in (starts, ends))
       widths = stroke_widths(style_zoom, styles, levels)
       if len(starts):
-        road_distance = nearest_segment(starts, ends, EGO)[2] * self.scale
+        road_distance = nearest_segment(starts, ends, self.ego)[2] * self.scale
       for level in np.unique(levels):
         chosen = levels == level
         if level > levels.min():
@@ -205,8 +216,23 @@ class MapRenderer:
           draw_segments(image, starts[chosen], ends[chosen], (widths[chosen] + CUT_WIDTH) / 2, BACKGROUND,
                         overlay=True, caps=~caps[chosen])
         draw_segments(image, starts[chosen], ends[chosen], widths[chosen] / 2, ROAD_INTENSITY)
-    pixels = project(mercator(route), longitude, latitude, bearing, self.scale)
+    return image, len(tiles) == len(loaded) and road_distance <= MAX_ROAD_DISTANCE
+
+  def render(self, longitude: float, latitude: float, bearing: float, route: np.ndarray) -> tuple[np.ndarray, bool]:
+    """The map image at a position and bearing, and whether every tile was present with a road near the ego."""
+    image, valid = self._render_roads(longitude, latitude, bearing)
+    pixels = project(mercator(route), longitude, latitude, bearing, self.scale, self.ego)
     draw_segments(image, pixels[:-1], pixels[1:], ROUTE_WIDTH / 2, ROUTE_INTENSITY, overlay=True)
     if self.arrow:
       draw_vehicle(image)
-    return image, len(tiles) == len(loaded) and road_distance <= MAX_ROAD_DISTANCE
+    return image, valid
+
+  def render_display(self, longitude: float, latitude: float, bearing: float, route: np.ndarray) -> tuple[np.ndarray, bool]:
+    """The same for people: the roads and the route in their own levels (DISPLAY_ROAD), so each gets its color on the
+    screen up to its very edge."""
+    image, valid = self._render_roads(longitude, latitude, bearing)
+    image >>= 1
+    line = np.zeros_like(image)
+    pixels = project(mercator(route), longitude, latitude, bearing, self.scale, self.ego)
+    draw_segments(line, pixels[:-1], pixels[1:], DISPLAY_ROUTE_WIDTH / 2, 255 - DISPLAY_ROAD)
+    return np.where(line > 0, DISPLAY_ROAD + line, image).astype(np.uint8), valid

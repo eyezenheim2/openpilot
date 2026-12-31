@@ -344,6 +344,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # the car dashboard's FOLLOW DISTANCE tiles (a tap steps that bar closer) and buttons (a tap switches one), nothing else
     if ui_state.started and ui_state.cluster_ui and self._dash() is not None and not self._dash_failed():
       try:
+        if self._dash().nav_tap(self._content_rect, mouse_pos.x, mouse_pos.y):
+          self._tap_bar.close()
+          return
         if self._cam_view_tap(now, mouse_pos.x, mouse_pos.y):
           return
         if self._dash().follow_tap(self._content_rect, mouse_pos.x, mouse_pos.y, ui_state.params):

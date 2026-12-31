@@ -10,10 +10,13 @@ import os
 import raylib_nb as rl
 
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.navigation import places
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.sunnypilot.widgets.list_view import button_item_sp, toggle_item_sp, multiple_button_item_sp, option_item_sp
+from openpilot.system.ui.sunnypilot.widgets.input_dialog import InputDialogSP
 from openpilot.system.ui.widgets import Widget, DialogResult
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
@@ -35,7 +38,8 @@ SECTIONS = (
   ("Sound", ("AlertVolumeFloor", "UsbAudioOutput", "UsbAudioAlarmBackup")),
   ("Potholes", ("RecordPotholes", "SharePotholes")),
   ("Screen", ("OnroadStyle", "ParkedCharacters")),
-  ("Recording and Voice", ("VoiceEnabled", "BuiltinMic", "AutoRestoreCalibration", "NavigationEnabled")),
+  ("Navigation", ("NavigationEnabled",)),
+  ("Recording and Voice", ("VoiceEnabled", "BuiltinMic", "AutoRestoreCalibration")),
   ("At Home", ("HomeFeatures", "HomeOnroad", "SmartCameraMode", "SmartCameraView", "SelfieCam", "WifiWebcam",
                "BlindspotCamSentry", "SentryConnectUpload", "GoLive", "GoLiveLayout")),
 )
@@ -101,6 +105,7 @@ class ExtrasLayout(Widget):
     super().__init__()
     self._choices: list[tuple[str, list, object]] = []  # (key, option values, multiple-button item) to refresh
     self._toggles: list[tuple[str, object]] = []
+    self._save_row = self._places_row = None
     self._dropdowns: list[tuple[str, list, list[str], object]] = []  # (key, option values, labels, row)
     try:
       widgets = self._build(load_items())
@@ -116,6 +121,8 @@ class ExtrasLayout(Widget):
       if rows:
         out.append(SectionHeader(heading))
         out += rows
+        if heading == "Navigation":
+          out += self._place_rows()
     return out
 
   def _row(self, item: dict):
@@ -175,6 +182,60 @@ class ExtrasLayout(Widget):
     self._dropdowns.append((key, values, labels, row))
     return row
 
+  # ---------- Navigation: the saved places (navigation/places.py) ----------
+  def _place_rows(self) -> list:
+    some = lambda: bool(places.load(ui_state.params))  # noqa: E731
+    self._save_row = button_item_sp("Save This Spot", "SAVE", "Saves where the car is now, under a name you type. The places stay on this comma; " +
+                                    "a route's start and end are sent to comma to plan it.", callback=self._save_spot)
+    self._places_row = button_item_sp("Rename a Saved Place", "RENAME", callback=lambda: self._choose_place("Rename which?", self._rename_place), enabled=some)
+    return [self._save_row, self._places_row,
+            button_item_sp("Delete a Saved Place", "DELETE", callback=lambda: self._choose_place("Delete which?", self._delete_place), enabled=some)]
+
+  def _refresh_places(self, saved: str = "") -> None:
+    if self._save_row is not None:
+      self._save_row.action_item.set_value(saved)
+      self._places_row.action_item.set_value(f"{len(places.load(ui_state.params))} saved")
+
+  def _save_spot(self) -> None:
+    from openpilot.selfdrive.ui.onroad.nav_panel import car_position
+    at = car_position()  # where the car is when SAVE is tapped, not when the name is typed
+    if at is None:
+      self._refresh_places("No GPS position")
+      return
+    if len(places.load(ui_state.params)) >= places.MAX_PLACES:
+      self._refresh_places("The list is full")
+      return
+
+    def named(result: DialogResult, text: str):
+      if result == DialogResult.CONFIRM:
+        name = places.add(ui_state.params, text, at)
+        self._refresh_places(f"Saved: {name}" if name else "Not saved")
+    InputDialogSP("Name this place", "For example Home or Work", callback=named, min_text_size=1).show()
+
+  @staticmethod
+  def _choose_place(title: str, then) -> None:
+    dialog = MultiOptionDialog(title, [p["name"] for p in places.load(ui_state.params)])
+
+    def picked(result: DialogResult):
+      if result == DialogResult.CONFIRM and dialog.selection:
+        then(dialog.selection)
+    dialog._callback = picked
+    gui_app.push_widget(dialog)
+
+  def _rename_place(self, name: str) -> None:
+    def named(result: DialogResult, text: str):
+      if result == DialogResult.CONFIRM:
+        places.rename(ui_state.params, name, text)
+        self._refresh_places()
+    InputDialogSP("New name", current_text=name, callback=named, min_text_size=1).show()
+
+  def _delete_place(self, name: str) -> None:
+    def sure(result: DialogResult):
+      if result == DialogResult.CONFIRM:
+        places.delete(ui_state.params, name)
+        self._refresh_places()
+    gui_app.push_widget(ConfirmDialog(f"Delete {name}?", "Delete", callback=sure))
+
   @staticmethod
   def _index(key: str, values: list) -> int:
     try:
@@ -196,6 +257,7 @@ class ExtrasLayout(Widget):
   def show_event(self):
     super().show_event()
     self._scroller.show_event()
+    self._refresh_places()
     for key, row in self._toggles:  # sunnylink may have changed them
       row.action_item.set_state(ui_state.params.get_bool(key))
     for key, values, row in self._choices:

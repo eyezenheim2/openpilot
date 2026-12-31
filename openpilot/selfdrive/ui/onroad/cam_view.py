@@ -3,7 +3,9 @@ them the road with openpilot's path between the buttons.
 
   - the side cameras are shown as they film (blindspotd.py), so our own car is at the outer edge of each picture, where
     most of it is cut off (CUT)
-  - a side without a camera shows the lead car graph (our speed and the lead car's over the last 30 s); with no camera at
+  - a side without a camera shows the lead car graph (our speed and the lead car's over the last 30 s), or with a route its
+    map and next turn (nav_panel.py; with both cameras the next turn is on the road). The destination button is on the road;
+    with no camera at
     all the other side shows the gear and pedals. A camera that worked on this drive and stopped says so instead
   - the road has openpilot's state (ENGAGED ...) in its corner and the name of the driving model along its bottom
   - under Speed Lock the camera offset, with - and +
@@ -29,7 +31,9 @@ GAP = 16.0  # between everything, and to the border
 SIDE_W, TOP_H = 819.0, 590.0  # each side camera
 ROAD_W = 1000.0
 VIEW_W = 130.0  # the VIEW button
+NAV_BUTTON_W, NAV_BUTTON_H = 170.0, 76.0  # the destination button
 ROWS = 3  # rows of buttons beside the road
+DM_ROOM = 170.0  # the driver monitoring icon at the road's top right
 CUT = 0.22  # how much of a side picture's width is cut off at the outer edge: our own car
 ROAD_HORIZON = 0.40  # how far down the road picture the horizon sits
 STALE_S = 0.5  # a side picture older than this isn't shown: a frozen one looks like an empty lane
@@ -171,6 +175,12 @@ class CamView(ClusterUI):
     return cls.side_rect(r, side)
 
   @classmethod
+  def nav_button_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
+    """The destination button, in the road's bottom left corner."""
+    road = cls.road_rect(r)
+    return rl.Rectangle(road.x + 14, road.y + road.height - NAV_BUTTON_H - 14, NAV_BUTTON_W, NAV_BUTTON_H)
+
+  @classmethod
   def dm_position(cls, r: rl.Rectangle, dm_size: float) -> tuple[float, float]:
     road = cls.road_rect(r)
     return road.x + road.width - dm_size - 6, road.y + 6
@@ -221,6 +231,8 @@ class CamView(ClusterUI):
       self._worked = dict.fromkeys(SIDES, False)
     self._drawn_at = now
     self.panels_shown = True
+    self.nav.update()
+    self._nav_map = None
 
     graph = False
     for side in SIDES:
@@ -230,7 +242,10 @@ class CamView(ClusterUI):
       elif self._worked[side]:
         self._draw_no_picture(box, side, now)
       elif not graph and (side == "left" or self._side_cams[0] is not None or self._worked["left"]):
-        self._draw_graph(box, sm)
+        if self.nav.draw_card(box):
+          self._nav_map = box
+        else:
+          self._draw_graph(box, sm)
         graph = True
       else:
         self._draw_numbers(box, sm, dm_warning, dm_active)
@@ -255,7 +270,8 @@ class CamView(ClusterUI):
     name = self._model
     if not name:
       return
-    while len(name) > 2 and self._width(self._bold, name, 30) > road.width - 80:
+    room = road.width - (2 * NAV_BUTTON_W + 120 if self.nav.on else 80)  # clear of the destination button
+    while len(name) > 2 and self._width(self._bold, name, 30) > room:
       name = name[:-2] + "…"
     w = self._width(self._bold, name, 30)
     x, y = road.x + (road.width - w) / 2, road.y + road.height - 58
@@ -408,6 +424,10 @@ class CamView(ClusterUI):
     else:
       text, color = "READY", WHITE
     self._tag(text, road.x + 12, road.y + 12, color)
+    self.nav.draw_button(self.nav_button_rect(r))
+    if self._nav_map is None or self.nav.message:  # the map has the next turn above it
+      x = road.x + 12 + self._width(self._bold, text, 24) + 26 + 16
+      self.nav.draw_line(x, road.y + 48, road.x + road.width - DM_ROOM - x)
     v = self.view_rect(r)
     rl.draw_rectangle_rounded(v, 0.3, 12, rl.Color(255, 255, 255, 14))
     rl.draw_rectangle_rounded_lines_ex(v, 0.3, 12, 2, fade(WHITE, 0.35))

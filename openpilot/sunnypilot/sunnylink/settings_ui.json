@@ -2073,13 +2073,8 @@
               "key": "NavigationEnabled",
               "widget": "toggle",
               "title": "Navigation (Alpha)",
-              "description": "Turn-by-turn navigation with a route map. Set a destination from comma connect.",
+              "description": "Turn-by-turn directions with a route map. Pick a destination in comma connect or, on the comma 3X, from your saved places. openpilot does not follow the route: you take the turns. Needs comma prime.",
               "visibility": [
-                {
-                  "type": "capability",
-                  "field": "device_type",
-                  "equals": "mici"
-                },
                 {
                   "type": "not",
                   "condition": {

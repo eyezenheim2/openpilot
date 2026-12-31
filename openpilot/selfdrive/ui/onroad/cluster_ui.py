@@ -30,6 +30,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.gps_clock import gps_clock
 from openpilot.selfdrive.ui.onroad.hud_renderer import LOCK_PURPLE, LOCK_W, LOCK_TOP, LOCK_BOTTOM, _draw_padlock, \
   speed_lock_level, speed_lock_speed
+from openpilot.selfdrive.ui.onroad.nav_panel import nav_panel
 from openpilot.selfdrive.ui.onroad.panel_buttons import PanelButtons
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -67,6 +68,7 @@ NA = "--"
 FOLLOW_KEYS = ("FollowCloser1Bar", "FollowCloser2Bar", "FollowCloser3Bar")
 FOLLOW_MIN, FOLLOW_MAX, FOLLOW_STEP = 0, 100, 10  # 0: stock gap, 100: the closest allowed (half of stock)
 FOLLOW_Y, FOLLOW_H, FOLLOW_GAP = 806, 110, 14  # px down the right panel, tile height, gap between tiles
+NAV_H = 278  # the route map is at the left side camera's place, down to the line above the buttons
 SIDE_CAM_X, SIDE_CAM_Y, SIDE_CAM_SIZE = 20, 454, (400, 225)  # each side camera's place in its panel, level with the other
 FOLLOW_FLASH_S = 1.2  # a tapped tile glows this long
 
@@ -136,6 +138,8 @@ class ClusterUI:
     self._uploading = False
     self._rec = ""  # "REC" while the blind-spot camera records, "SD" with it, "" with nothing to show
     self._rec_to_card = False
+    self.nav = nav_panel()  # the route: map, next turn and destination button
+    self._nav_map: rl.Rectangle | None = None  # where the map was drawn
     self._pasted = False  # the side panels came from ready pictures this frame (still_panels.py)
     self.panels_shown = False  # the side panels (and so the FOLLOW DISTANCE tiles) on screen last frame
     self._follow_flash = (-1, 0.0)  # (tile, time.monotonic()) of the last tap
@@ -201,6 +205,22 @@ class ClusterUI:
         if t.x <= x <= t.x + t.width and t.y <= y <= t.y + t.height:
           return side
     return ""
+
+  @classmethod
+  def nav_button_rect(cls, r: rl.Rectangle) -> rl.Rectangle:
+    """The destination button, beside VIEW."""
+    v = cls.view_rect(r)
+    return rl.Rectangle(v.x + v.width + 16, v.y, v.width, v.height)
+
+  def nav_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
+    """A tap on the destination button or the map opens the saved places. True if the tap was on one."""
+    if not (self.panels_shown and self.nav.on):
+      return False
+    for t in (self.nav_button_rect(r), self._nav_map):
+      if t is not None and t.x <= x <= t.x + t.width and t.y - 10 <= y <= t.y + t.height + 10:
+        self.nav.tap()
+        return True
+    return False
 
   def button_tap(self, r: rl.Rectangle, x: float, y: float) -> bool:
     """A tap on one of the speed panel's buttons switches its setting. True if the tap was on one."""
@@ -286,6 +306,8 @@ class ClusterUI:
       self.panels_shown = False
       return
     self.panels_shown = True
+    self.nav.update()
+    self._nav_map = None
     self._draw_left(self.left_rect(r), hud, sm)
     self._draw_right(self.right_rect(r), sm, dm_warning, dm_active)
     mx, mw = self.middle(r)
@@ -345,7 +367,11 @@ class ClusterUI:
     self._label("KM/H" if ui_state.is_metric else "MPH", x0, sy + 240, 32, LABEL)
 
     if not self._draw_side_cam(p, "left"):
-      self._draw_motion(x0, y0, inner, sm)
+      box = rl.Rectangle(p.x + SIDE_CAM_X, y0 + SIDE_CAM_Y, SIDE_CAM_SIZE[0], NAV_H)
+      if self.nav.draw_map(box):
+        self._nav_map = box
+      else:
+        self._draw_motion(x0, y0, inner, sm)
 
     # the buttons: Blendful, Speed Lock and the two boosts (where fuel, the 12 V battery, altitude and heading were)
     self._divider(p, y0 + 741)
@@ -614,6 +640,9 @@ class ClusterUI:
     vw = self._width(self._bold, self.view_button, 32)
     self._text(self._bold, self.view_button, t.x + (t.width - vw) / 2, cy - 20, 32, WHITE)
     x = t.x + t.width + 26
+    if self.nav.on:
+      self.nav.draw_button(rl.Rectangle(t.x + t.width + 16, t.y, t.width, t.height))
+      x += t.width + 16
     rn = getattr(hud, 'road_name_renderer', None)
     road = (rn.road_name if rn is not None else "") or ""
     right_x = b.x + b.width - 40
@@ -645,7 +674,9 @@ class ClusterUI:
       right_x -= dw + 10
       self._text(self._semi, digits, right_x, cy - 19, 36, WHITE)
 
-    # the road name on the left, cut to the room left
+    # the next turn on the left, or the road name cut to the room left
+    if self.nav.draw_line(x, cy, right_x - 30 - x):
+      return
     if road:
       room = right_x - 40 - x
       size = 42
