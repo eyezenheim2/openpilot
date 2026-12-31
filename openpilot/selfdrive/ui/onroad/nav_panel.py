@@ -43,6 +43,8 @@ GHOST = rl.Color(110, 125, 155, 255)
 WHITE = rl.Color(255, 255, 255, 255)
 TAG = rl.Color(12, 14, 18, 215)
 AMBER = rl.Color(255, 188, 0, 255)
+MUTED = rl.Color(255, 70, 70, 255)
+SPEAKER_SIZE = 56
 
 SAVE_SPOT, SAVE_DESTINATION, END_ROUTE = "+ Save this spot", "+ Save this destination", "End route"
 TYPE_ADDRESS, SEARCH_AGAIN = "Type an address", "Search again"
@@ -146,6 +148,8 @@ class NavPanel:
     self._address = AddressSearch(self.note)
     self.message = ""  # in place of the next turn
     self.distance, self.text, self.kind, self.modifier, self.rest = "", "", "", "", ""
+    self.speaker_rect: rl.Rectangle | None = None  # the spoken directions' speaker on the turn card, where drawn
+    self._voice_on, self._voice_read_at = True, -1e9
 
   # ---------- state ----------
   @property
@@ -316,8 +320,41 @@ class NavPanel:
       self._text(self._semi, self.rest, box.x + 25, box.y + box.height - 48, 24, WHITE)
 
   def draw_card(self, box: rl.Rectangle) -> bool:
-    """The next turn over the map (Cam View). False if there's no map to show."""
+    """The next turn over the map (Cam View), with the spoken directions' speaker. False if there's no map to show."""
+    self.speaker_rect = None
     return self.map_ready and self._safely(self._draw_card, box)
+
+  # ---------- the spoken directions' speaker (on the turn card) ----------
+  def voice_on(self) -> bool:
+    now = time.monotonic()
+    if now - self._voice_read_at > 1.0:
+      self._voice_read_at, self._voice_on = now, ui_state.params.get_bool("NavVoice")
+    return self._voice_on
+
+  def _speaker(self, r: rl.Rectangle) -> None:
+    """White speaker: directions are spoken; red with a slash: muted (Spoken Directions off)."""
+    from openpilot.selfdrive.ui.mici.onroad.hud_renderer import speaker_polygons
+    from openpilot.system.ui.lib.polygon import draw_polygon
+    on = self.voice_on()
+    color = WHITE if on else MUTED
+    screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+    for poly in speaker_polygons(r.x + 2, r.y + 2, r.height):
+      draw_polygon(screen, poly, color=rl.Color(0, 0, 0, 120))
+    for poly in speaker_polygons(r.x, r.y, r.height):
+      draw_polygon(screen, poly, color=color)
+    if not on:
+      rl.draw_line_ex(rl.Vector2(r.x - 4, r.y + r.height + 2), rl.Vector2(r.x + r.width + 6, r.y - 4), 6, MUTED)
+
+  def speaker_tap(self, x: float, y: float) -> bool:
+    """A tap on the speaker turns the spoken directions on or off (the Spoken Directions setting). True if it was on it."""
+    r = self.speaker_rect
+    if r is None or not (r.x - 20 <= x <= r.x + r.width + 20 and r.y - 20 <= y <= r.y + r.height + 20):
+      return False
+    on = not self.voice_on()
+    ui_state.params.put_bool("NavVoice", on)
+    self._voice_on, self._voice_read_at = on, time.monotonic()
+    self.note("Spoken directions on" if on else "Spoken directions muted")
+    return True
 
   def _draw_card(self, box: rl.Rectangle) -> None:
     head = box.height - MAP_H
@@ -325,7 +362,12 @@ class NavPanel:
     rl.draw_rectangle_rec(rl.Rectangle(box.x, box.y, box.width, head), BLUE)
     s = head - 32
     self._arrow(box.x + 20, box.y + 16, s, self.kind, self.modifier)
+    icon = min(SPEAKER_SIZE, head - 40)
     x, room = box.x + s + 44, box.width - s - 68
+    if icon >= 28:  # room for the speaker at the right end of the card's blue band
+      self.speaker_rect = rl.Rectangle(box.x + box.width - icon - 28, box.y + (head - icon) / 2, icon, icon)
+      self._speaker(self.speaker_rect)
+      room -= icon + 28
     self._text(self._bold, self.distance, x, box.y + 12, 64, WHITE)
     text, size = self._fit(self._semi, self.text, 40, room, 28)
     self._text(self._semi, text, x, box.y + head - 24 - size, size, BLUE_SOFT)

@@ -233,6 +233,7 @@ class CamView(ClusterUI):
     self.panels_shown = True
     self.nav.update()
     self._nav_map = None
+    self.nav.speaker_rect = None  # drawn again with the turn card below, if it shows
 
     graph = False
     for side in SIDES:

@@ -494,7 +494,7 @@ class DriveNarrator(Widget):
     self._nav_left: float | None = None
     self._nav_failed = False
     self._nav_dest = None  # NavDestination (rounded), last look  # the route's distance left, last look: a jump up is a new route
-    self._nav_on, self._nav_metric = False, False
+    self._nav_on, self._nav_metric, self._nav_voice = False, False, True
     self._nav_reroute = nav_speech.reroute_time()  # an old reroute isn't said
     self._speaking_until = 0.0  # rl.get_time() when the line last handed to soundd finishes playing
     self._lock_line_until = 0.0  # ... and when "Speed lock 65." / "Speed lock off." finishes: the other lines wait for it
@@ -847,7 +847,8 @@ class DriveNarrator(Widget):
     p = ui_state.params
     if now >= self._nav_params_next:
       self._nav_params_next = now + 2.0
-      self._nav_on = p.get_bool("NavigationEnabled") and p.get_bool("NavVoice")
+      self._nav_on = p.get_bool("NavigationEnabled")
+      self._nav_voice = p.get_bool("NavVoice")  # the speaker on the turn card mutes it: the caption still shows
       self._nav_metric = p.get_bool("IsMetric")
       dest = p.get("NavDestination")
       dest = (round(float(dest.get("latitude", 0)), 5), round(float(dest.get("longitude", 0)), 5)) if isinstance(dest, dict) else None
@@ -883,7 +884,7 @@ class DriveNarrator(Widget):
     parts = [x for say in says for x in say.parts]
     text = ". ".join(say.text for say in says if say.text)
     have = lambda c: part_path(c, self._voice_dir, NARRATION_DIR).exists()  # noqa: E731
-    if self._voice:
+    if self._voice and self._nav_voice:
       self._say(parts if all(have(c) for c in parts) else [CHIME])  # one chime until the clips are made
     cloudlog.info(f"narrator: direction {text!r}")
     if text:  # on screen too (and so in the dashcam videos)

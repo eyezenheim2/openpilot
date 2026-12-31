@@ -216,6 +216,8 @@ class ClusterUI:
     """A tap on the destination button or the map opens the saved places. True if the tap was on one."""
     if not (self.panels_shown and self.nav.on):
       return False
+    if self.nav.speaker_tap(x, y):  # the speaker on the turn card: spoken directions on / muted
+      return True
     for t in (self.nav_button_rect(r), self._nav_map):
       if t is not None and t.x <= x <= t.x + t.width and t.y - 10 <= y <= t.y + t.height + 10:
         self.nav.tap()
