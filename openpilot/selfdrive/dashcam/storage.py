@@ -2,7 +2,8 @@
 
 AGNOS has USB mass storage, FAT32 (vfat) and ext4 in its kernel, but no exFAT, so cards must be FAT32 or ext4.
 The first partition of the first removable USB disk is mounted at MOUNT_POINT (sudo -n, like the USB speaker fix).
-On the card, recordings may use the card up to CARD_FILL; on /data they may fill it down to INTERNAL_MIN_FREE free.
+On the card, recordings may use the card up to CARD_FILL; on /data they always keep their
+newest INTERNAL_KEEP, and more while there's INTERNAL_MIN_FREE free.
 Unmounted (after a sync) when blindspotd stops, i.e. when going offroad: pull the card only when parked.
 """
 import os
@@ -20,6 +21,12 @@ OLD_DATA_DIR = Path('/data/blindspot')  # its name before: moved over once (move
 # Was 15 GB; 10 GB gives HD ~5 GB more. Still above openpilot's own deleter (which frees its drive logs below 10% of
 # /data, ~9 GB on an 89 GB drive, or 5 GB), so the dashcam trims its own videos before openpilot deletes drive logs.
 INTERNAL_MIN_FREE = 10 * 1024 ** 3
+# but openpilot fills /data down to its own ~9 GB free all by itself, so once its drives did, the comma was always under
+# the 10 GB and every side camera minute was deleted right after it was recorded (the driver's Dec 30 2026 drive: 40
+# minutes, none kept). So this much of the newest dashcam video is kept whatever the free space: openpilot's deleter
+# then clears its oldest drives instead. ~50 minutes of two side cameras (~200 MB a minute each).
+INTERNAL_KEEP = 20 * 1024 ** 3
+INTERNAL_FLOOR = 6 * 1024 ** 3  # ... unless the comma gets this low (its deleter can't keep up): then as before
 CARD_FILL = 0.90  # keep 10% of the card free
 SYS_BLOCK = Path('/sys/block')
 
@@ -132,10 +139,26 @@ def unmount_card(mount_point: Path = MOUNT_POINT) -> None:
     _run(['sudo', '-n', 'umount', str(mount_point)])
 
 
-def is_full(out_dir: Path, on_card: bool, fill: float = CARD_FILL, min_free: int = INTERNAL_MIN_FREE) -> bool:
+def folder_bytes(root: Path) -> int:
+  total = 0
+  for d, _, names in os.walk(root):
+    for n in names:
+      try:
+        total += os.lstat(os.path.join(d, n)).st_size
+      except OSError:  # deleted or renamed meanwhile
+        pass
+  return total
+
+
+def is_full(out_dir: Path, on_card: bool, fill: float = CARD_FILL, min_free: int = INTERNAL_MIN_FREE,
+            keep: int = INTERNAL_KEEP, floor: int = INTERNAL_FLOOR) -> bool:
   """At the limit dashcam.trim() keeps to: from here on, each new minute deletes the oldest ones."""
   try:
     du = shutil.disk_usage(out_dir)
   except OSError:
     return False
-  return du.used >= fill * du.total if on_card else du.free <= min_free
+  if on_card:
+    return du.used >= fill * du.total
+  if du.free > min_free:
+    return False
+  return du.free <= min(floor, min_free) or folder_bytes(out_dir) >= keep

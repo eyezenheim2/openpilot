@@ -947,7 +947,8 @@ def upload_waiting(root: Path, run=None) -> int | None:
 
 
 def trim(root: Path, on_card: bool, is_full=None) -> list[Path]:
-  """Card 90% full / the comma under 10 GB free: delete the oldest minutes (HD, LowRes and Upload alike) until not."""
+  """Card 90% full / the comma low on space with over INTERNAL_KEEP of video (storage.is_full): delete the oldest
+  minutes (HD, LowRes and Upload alike) until not."""
   is_full = is_full or (lambda: storage.is_full(root, on_card))
   files = []
   for top in (HD, LOWRES, UPLOAD):
