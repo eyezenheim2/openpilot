@@ -19,6 +19,7 @@ import threading
 import json
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -47,7 +48,7 @@ from openpilot.sunnypilot.models.helpers import get_active_model_runner, get_sel
 from openpilot.sunnypilot.models.local_bundles import local_bundle_dicts
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
-from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, line_seconds, part_path
+from openpilot.selfdrive.ui.audio_routing import NARRATION_DIR, NAV_PREFIX, line_seconds, part_path
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
 from openpilot.selfdrive.potholes.jolts import read_warning
 from openpilot.selfdrive.dashcam import passengerd
@@ -56,6 +57,8 @@ from openpilot.selfdrive.ui.narration_text import (HOLD_CAPTION_SUB, HOLD_CAPTIO
                                                    hold_off_parts, hold_parts)
 
 NARRATION_PARAM = "DriveNarration"
+NAV_SAY_FILE = Path("/dev/shm/nav_say.json")  # selfdrive/navigation/nav_speech.py
+NAV_STALE_S = 8.0
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
 GPS_TIME_WAIT = 20.0  # s past GREETING_DELAY the greeting waits for the time from GPS before going without it
 WEATHER_WAIT = 4.0  # s past GREETING_DELAY the greeting waits for a fresh forecast before using the saved one
@@ -482,6 +485,11 @@ class DriveNarrator(Widget):
     self._last_gear = None  # carState.gearShifter last frame, None until seen this onroad session
     self._session_frame: int | None = None  # ui_state.started_frame of the onroad session the state above belongs to
     self._voice_muted = False  # a screen tap mutes the voice until the next tap (speaker icon by the speedometer)
+    self._nav_said = None  # the last spoken direction played (nav_say.json's id)
+    try:
+      self._nav_said = json.loads(NAV_SAY_FILE.read_text()).get('id')  # never replay the last one after a UI restart
+    except (OSError, ValueError, AttributeError):
+      pass
     self._speaking_until = 0.0  # rl.get_time() when the line last handed to soundd finishes playing
     self._lock_line_until = 0.0  # ... and when "Speed lock 65." / "Speed lock off." finishes: the other lines wait for it
     self._time_pending_since: float | None = None  # a time chime is waiting for the current line to finish
@@ -808,6 +816,27 @@ class DriveNarrator(Widget):
     lead = sm['radarState'].leadOne
     return speed_lock.border_level(kph, sm['carState'].vEgo, bool(lead.present), lead.dRel)
 
+  def _update_nav(self, now: float) -> None:
+    """Spoken directions ("In half a mile, turn right onto Blackstone Avenue."): nav_speechd makes each line as a wav and
+    announces it in /dev/shm/nav_say.json; played here like any line, so the mute and the volume apply. A line more
+    than NAV_STALE_S old is dropped (the turn has passed)."""
+    try:
+      d = json.loads(NAV_SAY_FILE.read_text())
+    except (OSError, ValueError):
+      return
+    if not isinstance(d, dict) or d.get('id') == self._nav_said:
+      return
+    self._nav_said = d.get('id')
+    if not (ui_state.started and self._voice) or abs(time.monotonic() - float(d.get('time', 0))) > NAV_STALE_S:
+      return
+    name = str(d.get('file', ''))
+    try:
+      if part_path(NAV_PREFIX + name, self._voice_dir, NARRATION_DIR).exists():
+        self._say([NAV_PREFIX + name])
+        cloudlog.info(f"narrator: direction {d.get('text', '')!r}")
+    except ValueError:
+      pass
+
   def _update_speed_lock(self, now: float) -> None:
     """The speed lock: "Speed lock 65." when one starts (with "Speed lock 65 · Locked in" up while it's on and nothing else
     is), "Speed lock off." and "Speed lock off · <why>" when it ends. A chime until make_clips.py has made the words."""
@@ -1059,6 +1088,7 @@ class DriveNarrator(Widget):
     self._update_pothole(now)
     self._update_camper(now)
     self._update_speed_lock(now)
+    self._update_nav(now)
 
     sm = ui_state.sm
     if not self._enabled or not ui_state.started or sm.recv_frame['carControl'] < ui_state.started_frame:

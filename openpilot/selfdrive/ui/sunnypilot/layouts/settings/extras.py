@@ -38,7 +38,7 @@ SECTIONS = (
   ("Sound", ("AlertVolumeFloor", "UsbAudioOutput", "UsbAudioAlarmBackup")),
   ("Potholes", ("RecordPotholes", "SharePotholes")),
   ("Screen", ("OnroadStyle", "ParkedCharacters")),
-  ("Navigation", ("NavigationEnabled",)),
+  ("Navigation", ("NavigationEnabled", "NavVoice")),
   ("Recording and Voice", ("VoiceEnabled", "BuiltinMic", "AutoRestoreCalibration")),
   ("At Home", ("HomeFeatures", "HomeOnroad", "SmartCameraMode", "SmartCameraView", "SelfieCam", "WifiWebcam",
                "BlindspotCamSentry", "SentryConnectUpload", "GoLive", "GoLiveLayout")),

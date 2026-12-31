@@ -1527,6 +1527,19 @@
                   }
                 }
               ]
+            },
+            {
+              "key": "NavVoice",
+              "widget": "toggle",
+              "title": "Spoken Directions",
+              "description": "The narrator reads out the turns: \"In half a mile, turn right onto Blackstone Avenue\", then again at the turn, \"Rerouting\" and your arrival. Uses the narrator's voice, volume and mute.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "NavigationEnabled",
+                  "equals": true
+                }
+              ]
             }
           ]
         },

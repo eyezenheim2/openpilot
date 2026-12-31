@@ -34,6 +34,7 @@ ADDON_NAMES = {
   'steer_recorderd': "Steer recorder", 'car_profiles_sd': "Car profiles", 'blindspotd': "Side cameras",
   'sided': "Side camera", 'blindspot_smalld': "Drive videos", 'selfie_recd': "Selfie recorder",
   'sentry_recd': "Sentry recorder", 'golived': "Go live", 'webcamd': "Webcam", 'potholed': "Pothole detector",
+  'nav_speechd': "Spoken directions",
 }
 
 

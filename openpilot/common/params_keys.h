@@ -295,6 +295,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NavDestination", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NavSavedPlaces", {PERSISTENT | DONT_LOG, JSON}},  // navigation/places.py: where you live and work, so not logged or backed up
     {"NavigationEnabled", {PERSISTENT, BOOL, "0"}},
+    {"NavVoice", {PERSISTENT | BACKUP, BOOL, "1"}},  // spoken directions (navigation/nav_speech.py), in the narrator's voice
     {"Offroad_ChestnutModelError", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_Pairing", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_UploadsIgnored", {CLEAR_ON_MANAGER_START, JSON}},

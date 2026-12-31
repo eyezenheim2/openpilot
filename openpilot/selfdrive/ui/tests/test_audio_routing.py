@@ -171,3 +171,14 @@ def test_a_voice_memo_plays_from_its_folder(tmp_path):
   for bad in ("../x.wav", "memo_1.txt", ".hidden.wav"):
     with pytest.raises(ValueError):
       part_path(MEMO_PREFIX + bad, "voice_a", tmp_path / "clips", memos)
+
+
+def test_spoken_direction_parts():
+  from openpilot.selfdrive.ui import audio_routing as ar
+  assert ar.part_path("nav:000123.wav", "voice_a", ar.NARRATION_DIR) == ar.NAV_DIR / "000123.wav"
+  for bad in ("nav:../x.wav", "nav:x.mp3", "nav:.hidden.wav"):
+    try:
+      ar.part_path(bad, "voice_a", ar.NARRATION_DIR)
+      raise AssertionError(bad)
+    except ValueError:
+      pass

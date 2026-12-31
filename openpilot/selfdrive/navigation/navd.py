@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import time
 
 import numpy as np
 import requests
@@ -89,6 +90,12 @@ class RouteEngine:
     self.recompute_hold -= 1
     if (self.should_recompute() or new_destination != self.nav_destination) and self.recompute_hold <= 0:
       self.recompute_hold = RECOMPUTE_HOLD
+      if self.step_idx is not None and new_destination == self.nav_destination:
+        try:  # off the route: spoken directions say "Rerouting." (nav_speech.py)
+          with open('/dev/shm/nav_reroute', 'w') as f:
+            f.write(str(time.time()))
+        except OSError:
+          pass
       self.calculate_route(new_destination)
       self.reroute_counter = 0
 

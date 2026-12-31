@@ -24,6 +24,8 @@ DEV_SND = Path("/dev/snd")
 NARRATION_DIR = Path(BASEDIR) / "openpilot" / "selfdrive" / "assets" / "sounds" / "narration"
 MEMO_PREFIX = "memo:"  # a part "memo:<file>" is one of the assistant's voice memos (selfdrive/voice/memo.py)
 MEMO_DIR = Path("/data/voice/memos")
+NAV_PREFIX = "nav:"  # a part "nav:<file>" is a spoken direction, made on the comma (selfdrive/navigation/nav_speech.py)
+NAV_DIR = Path("/dev/shm/nav_speech")
 
 
 def part_path(part: str, voice: str, clip_dir: Path, memo_dir: Path = MEMO_DIR) -> Path:
@@ -35,6 +37,11 @@ def part_path(part: str, voice: str, clip_dir: Path, memo_dir: Path = MEMO_DIR) 
     if not name.endswith(".wav") or "/" in name or os.sep in name or name.startswith("."):
       raise ValueError(f"bad memo name: {name}")
     return memo_dir / name
+  if part.startswith(NAV_PREFIX):
+    name = part[len(NAV_PREFIX):]
+    if not name.endswith(".wav") or "/" in name or os.sep in name or name.startswith("."):
+      raise ValueError(f"bad direction name: {name}")
+    return NAV_DIR / name
   return clip_dir / voice / f"{clip_name(part)}.wav"
 USB_HINT = "usb"
 # voice clips get gentle compression on load: quiet syllables come up, peaks stay put, so speech sounds louder
@@ -107,7 +114,7 @@ def line_seconds(voice: str, parts: list[str], clip_dir: Path = NARRATION_DIR) -
       path = part_path(part, voice, clip_dir)
     except ValueError:
       continue
-    if path not in _clip_seconds_cache or part.startswith(MEMO_PREFIX):
+    if path not in _clip_seconds_cache or part.startswith((MEMO_PREFIX, NAV_PREFIX)):
       try:
         with wave.open(str(path), "rb") as w:
           _clip_seconds_cache[path] = w.getnframes() / w.getframerate()
