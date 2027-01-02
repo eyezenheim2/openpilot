@@ -245,13 +245,13 @@ class BlindspotIndicator:
     rl.cpu.nv12(self._pic, w * h, w, w, h, dst, False, PREVIEW_CURVES[round((self._lift or 0.0) * NIGHT_STEPS)],
                 PREVIEW_SATURATION, True)
 
-  def render_view(self, content: rl.Rectangle, show: bool, full: bool = False) -> bool:
+  def render_view(self, content: rl.Rectangle, show: bool, full: bool = False, anchor_left: bool = False) -> bool:
     """The side camera's (mirrored) picture: small in the left of the camera view, or filling it (`full`).
     True if it was drawn (a fresh picture)."""
     if not show or not self._update_preview():
       return False
     if full:
-      self._render_full(content)
+      self._render_full(content, anchor_left)
       return True
     w, h = INSET_SIZE  # fixed on screen, whatever the preview's resolution
     x, y = content.x + 8, content.y + content.height - h - 10
@@ -285,7 +285,7 @@ class BlindspotIndicator:
     self._draw_picture(rl.Rectangle(box.x + (box.width - w) / 2, box.y + (box.height - h) / 2, w, h))
     rl.draw_rectangle_lines_ex(box, 3, rl.Color(255, 176, 0, 230))
 
-  def _render_full(self, content: rl.Rectangle) -> None:
+  def _render_full(self, content: rl.Rectangle, anchor_left: bool = False) -> None:
     """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly. A tall picture
     (a camera mounted on its side, turned upright) is shown whole instead, full height with black at the sides:
     covering the wide view would show only a thin band of it, zoomed in 4x."""
@@ -300,7 +300,8 @@ class BlindspotIndicator:
       return
     scale = max(content.width / tw, content.height / th)
     w, h = tw * scale, th * scale  # the part outside the view is clipped (the driving screen's scissor)
-    self._draw_picture(rl.Rectangle(content.x + (content.width - w) / 2, content.y + (content.height - h) / 2, w, h))
+    x = content.x if anchor_left else content.x + (content.width - w) / 2  # anchor_left: the overflow cut off the right
+    self._draw_picture(rl.Rectangle(x, content.y + (content.height - h) / 2, w, h))
     rl.draw_rectangle_lines_ex(content, 4, rl.Color(255, 176, 0, 230))
 
   def _read(self) -> None:

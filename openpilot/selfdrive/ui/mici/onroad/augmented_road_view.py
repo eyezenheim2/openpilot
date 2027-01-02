@@ -34,6 +34,7 @@ from openpilot.selfdrive.ui.mici.onroad.top_view import TopView
 from openpilot.selfdrive.ui.mici.onroad.speed_lock_border import SpeedLockBorder
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
+from openpilot.selfdrive.ui.mici.onroad.route_entry import RouteEntry
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
@@ -239,6 +240,8 @@ class AugmentedRoadView(CameraView):
     self._navigation = NavigationPanel()
     self._model_renderer = ModelRenderer()
     self._webcam_main_on, self._webcam_main_at = False, -1e9  # Webcam as Main View
+    self._route_entry = RouteEntry()  # ROUTE + typing a destination on a USB keyboard
+    self._route_entry_failed = False
     self._top_view = TopView()
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
     self._hud_renderer = HudRenderer()
@@ -305,6 +308,11 @@ class AugmentedRoadView(CameraView):
     self._control_press = (rl.get_time(), mouse_pos.x, mouse_pos.y)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
+    press0 = self._control_press
+    if (press0 is None or (abs(mouse_pos.x - press0[1]) <= 30 and abs(mouse_pos.y - press0[2]) <= 30)) and \
+       not self._route_entry_failed and self._route_entry.tap(mouse_pos.x, mouse_pos.y):
+      self._control_press = None  # a tap on ROUTE, or anywhere while the destination entry is open
+      return
     # a right swipe while engaged: the side camera; a tap closes it. Before the bookmark: a right swipe that starts with
     # a twitch to the left isn't one
     press = self._control_press
@@ -509,7 +517,8 @@ class AugmentedRoadView(CameraView):
         top_view = False
     if webcam:
       rl.draw_rectangle_rec(self._content_rect, rl.BLACK)
-      self._blindspot_indicator.render_view(self._content_rect, True, full=True)
+      # next to the navigation panel (split view) the narrower picture keeps its left edge: the lane beside the car
+      self._blindspot_indicator.render_view(self._content_rect, True, full=True, anchor_left=show_navigation)
       self._draw_hud_backing(self._content_rect)
     elif not top_view:
       # Render the base camera view
@@ -602,6 +611,16 @@ class AugmentedRoadView(CameraView):
     if ui_state.started:
       self._brake_bar.render(self.rect, ui_state.sm)
     self._bookmark_icon.render(self.rect)
+    # ROUTE (with a USB keyboard plugged in, standing still) and the type-a-destination screen over everything
+    try:
+      self._route_entry.update()
+      if ui_state.started and ui_state.navigation_enabled:
+        self._route_entry.draw_button(self._content_rect)
+      self._route_entry.render(self.rect)
+    except Exception:
+      if not self._route_entry_failed:
+        self._route_entry_failed = True
+        cloudlog.exception("route entry failed")
 
   def _request_screenshot(self) -> None:
     self._control_press = None
