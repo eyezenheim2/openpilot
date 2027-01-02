@@ -7,7 +7,7 @@ them the road with openpilot's path between the buttons.
     map and next turn (nav_panel.py; with both cameras the next turn is on the road). The destination button is on the road;
     with no camera at
     all the other side shows the gear and pedals. A camera that worked on this drive and stopped says so instead
-  - the road has openpilot's state (ENGAGED ...) in its corner and the name of the driving model along its bottom
+  - the road has openpilot's state (ENGAGED ...) in its corner, with the comma's temperature after it and the name of the driving model along its bottom
   - under Speed Lock the camera offset, with - and +
   - tapping a side camera shows it full screen for a while; tapping the road shows the car dashboard (cluster_ui.py) for a
     while, or until its CAMS button is tapped; VIEW goes to the next onroad view. The buttons and FOLLOW DISTANCE tiles work as on the dashboard,
@@ -475,9 +475,14 @@ class CamView(ClusterUI):
     else:
       text, color = "READY", WHITE
     self._tag(text, road.x + 12, road.y + 12, color)
+    # the comma's temperature right after it, white / orange from 70 °C / red from 80 °C, as on the dashboard
+    temp, _, tcol = self._device(sm)
+    temp = temp if temp == NA else f"{temp} °{'C' if ui_state.is_metric else 'F'}"
+    tx = road.x + 12 + self._width(self._bold, text, 24) + 26 + 10
+    self._tag(temp, tx, road.y + 12, tcol)
     self.nav.draw_button(self.nav_button_rect(r))
     if self._nav_map is None or self.nav.message:  # the map has the next turn above it
-      x = road.x + 12 + self._width(self._bold, text, 24) + 26 + 16
+      x = tx + self._width(self._bold, temp, 24) + 26 + 16
       self.nav.draw_line(x, road.y + 48, road.x + road.width - DM_ROOM - x)
     v = self.view_rect(r)
     rl.draw_rectangle_rounded(v, 0.3, 12, rl.Color(255, 255, 255, 14))
