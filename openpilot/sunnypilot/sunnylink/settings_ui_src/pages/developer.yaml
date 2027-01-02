@@ -542,6 +542,14 @@ sections:
     - type: param
       key: BlindspotCam
       equals: true
+  - key: WebcamMainView
+    widget: toggle
+    title: Webcam as Main View
+    description: "comma four: a plugged-in USB camera fills the driving screen instead of the road camera, as it films (not mirrored), with no path and no lane lines. The speed, icons and alerts stay. Unplugged, the road camera is back. Signalling with the side view on still shows the side camera. Needs Blind-Spot Camera on."
+    enablement:
+    - type: param
+      key: BlindspotCam
+      equals: true
   - key: BlindspotLoneRight
     widget: toggle
     title: One Camera on the Right

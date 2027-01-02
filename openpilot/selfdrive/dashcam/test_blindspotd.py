@@ -305,3 +305,12 @@ def test_cam_view_preview_shows_both_sides_as_they_film():
     assert not b.mirrored(role, side, {side}, cam_view=False)
   assert not b.mirrored('front', 'left', set(), cam_view=True)
   assert b.mirrored('rear', 'left', set(), cam_view=True)
+
+
+def test_webcam_main_view_camera():
+  from openpilot.selfdrive.dashcam import blindspotd as b
+  assert b.main_camera({None: 'lone'}) == 'lone'
+  assert b.main_camera({'left': 'L', 'front': 'F', 'rear': 'R'}) == 'F'
+  assert b.main_camera({'rear': 'R', 'left': 'L'}) == 'L'
+  assert b.main_camera({'right': 'X'}) == 'X'
+  assert b.main_camera({}) is None

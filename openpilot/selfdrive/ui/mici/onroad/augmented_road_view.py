@@ -1,4 +1,5 @@
 import math
+import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -237,6 +238,7 @@ class AugmentedRoadView(CameraView):
 
     self._navigation = NavigationPanel()
     self._model_renderer = ModelRenderer()
+    self._webcam_main_on, self._webcam_main_at = False, -1e9  # Webcam as Main View
     self._top_view = TopView()
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
     self._hud_renderer = HudRenderer()
@@ -440,6 +442,14 @@ class AugmentedRoadView(CameraView):
     self._bar_page = 0
     self._offset_controls_until = now + 5.0
 
+  def _webcam_main(self) -> bool:
+    """The Webcam as Main View setting (WebcamMainView), read once a second."""
+    now = time.monotonic()
+    if now - self._webcam_main_at > 1.0:
+      self._webcam_main_at = now
+      self._webcam_main_on = ui_state.params.get_bool("WebcamMainView")
+    return self._webcam_main_on
+
   def _render(self, rect: rl.Rectangle):
     if not ui_state.started:
       self._content_rect = self.rect
@@ -466,8 +476,12 @@ class AugmentedRoadView(CameraView):
       self.rect.height,
     )
 
+    # Webcam as Main View: a plugged-in camera's picture is the driving screen (no path, no lane lines; the speed,
+    # icons and alerts stay). Only while its picture is fresh: unplugged, the road camera is back
+    webcam = self._webcam_main() and self._blindspot_indicator.fresh()
+
     # Top view renders its 3D scene offscreen first: render textures don't mix with an active scissor
-    top_view = ui_state.onroad_style == 2 and not self._top_view_failed
+    top_view = ui_state.onroad_style == 2 and not self._top_view_failed and not webcam
     if top_view:
       try:
         self._top_view.prepare(self._content_rect)
@@ -493,7 +507,11 @@ class AugmentedRoadView(CameraView):
         cloudlog.exception("top view failed, falling back to camera view")
         self._top_view_failed = True
         top_view = False
-    if not top_view:
+    if webcam:
+      rl.draw_rectangle_rec(self._content_rect, rl.BLACK)
+      self._blindspot_indicator.render_view(self._content_rect, True, full=True)
+      self._draw_hud_backing(self._content_rect)
+    elif not top_view:
       # Render the base camera view
       super()._render(self._content_rect)
 
@@ -534,7 +552,8 @@ class AugmentedRoadView(CameraView):
     # blind-spot camera side view: over the clock it covers, under the narrator captions and openpilot's alerts
     view = self._blindspot_indicator.view_mode(ui_state.params)
     left = view == 1 and ui_state.sm['carState'].leftBlinker  # full screen while signaling left
-    self._blindspot_indicator.render_view(self._content_rect, view == 2 or left, full=left)
+    if not webcam:  # (as the main view, it's already the whole screen)
+      self._blindspot_indicator.render_view(self._content_rect, view == 2 or left, full=left)
     # a right side camera (two or more cameras): full screen while signalling right; shown only while it's fresh
     right = view in (1, 2) and ui_state.sm['carState'].rightBlinker
     self._right_view.render_view(self._content_rect, right, full=True)

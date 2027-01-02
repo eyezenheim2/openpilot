@@ -40,6 +40,7 @@ from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssemb
 SIGN_FRAME_HZ = 5.0  # USB front camera frames for the stop-sign detector (stopsignd.py: it uses them instead of the road cameras)
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one), mirrored
+WEBCAM_MAIN_PARAM = "WebcamMainView"  # a plugged-in camera fills the driving screen (the comma four), not mirrored
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
 # holding 30 fps in the dark (AE priority 0) left these cameras' pictures black, so let the frame rate drop to
 # brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
@@ -338,6 +339,15 @@ def view_camera(slots: dict, right_blinker: bool, rear: bool, stalk_cam, lone_ri
   return slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front'), False
 
 
+def main_camera(slots: dict):
+  """Webcam as Main View: the camera that fills the driving screen: the only one, else the front one (the OBSBOT),
+  then the left, the rear, the right."""
+  for role in (None, 'front', 'left', 'rear', 'right'):
+    if role in slots:
+      return slots[role]
+  return next(iter(slots.values()), None)
+
+
 def mirrored(role: str | None, side: str, flips: set[str], cam_view: bool) -> bool:
   """Whether to mirror a camera's picture like a side mirror: all but the front one, unless set to be shown as it films
   (cameras.py flip). Cam View shows both sides as they film, the full screen view too, so they always match."""
@@ -584,6 +594,7 @@ def main():
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord") or params.get_bool("BlindspotCamSentry")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
+  webcam_main = params.get_bool(WEBCAM_MAIN_PARAM)
   cam_view = int(params.get("OnroadStyle", return_default=True) or 0) == CAM_VIEW_STYLE
   dashboard = params.get_bool("ClusterUI") or cam_view  # they always show the side cameras
   fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
@@ -672,6 +683,7 @@ def main():
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         cam_view = int(params.get("OnroadStyle", return_default=True) or 0) == CAM_VIEW_STYLE
         dashboard = params.get_bool("ClusterUI") or cam_view
+        webcam_main = params.get_bool(WEBCAM_MAIN_PARAM)
         if params.get_bool(LONE_RIGHT_PARAM) != lone_right_param:
           lone_right_param, next_cams = not lone_right_param, 0.0  # switched in settings: re-check which side right away
         sentry = params.get_bool("BlindspotCamSentry")
@@ -1004,27 +1016,30 @@ def main():
       if now >= next_peek:
         peek_end, next_peek, peek_is_left = peek_until(), now + 0.2, peek_left()
       peek = now < peek_end  # the comma 3X's swipe right: the side camera, whatever BlindspotCamView says
-      if (view or peek) and now >= next_preview and slots:
+      if (view or peek or webcam_main) and now >= next_preview and slots:
         blinker = (sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)) or peek
         stalk_cam = next((slots[r] for r in STALK_VIEW if r in slots), None)
         rear = not blinker and now < rear_until and stalk_cam is not None
         to_right = (not peek_is_left) if peek else bool(sm.seen['carState'] and sm['carState'].rightBlinker)
         src, right = view_camera(slots, to_right, rear, stalk_cam, lone_right)
+        main = webcam_main and not (blinker and view) and not rear
+        if main:  # Webcam as Main View: the camera is the driving screen's picture, as it films, smooth and sharp
+          src, right = main_camera(slots), False
         # the dashboard's pictures, left and right in turn: with nothing filling the screen, or when the side being
         # signalled has no camera
-        both = dashboard_cameras(slots, lone_right) if dashboard and (src is None or not (blinker or rear)) else []
+        both = dashboard_cameras(slots, lone_right) if dashboard and not main and (src is None or not (blinker or rear)) else []
         if both:
           src, right = next_picture(both, preview_seen, preview_due, now)
         if has_new_frame(src, preview_seen, now):
           side = src.role or ('right' if lone_right else 'left')  # a lone camera: the side it shows on
-          mirror = mirrored(src.role, side, flips, cam_view)
-          previews.submit(ensure_dht(src.frame), preview_size(src.size, PREVIEW_HD and bool(blinker or rear) and not both), mirror, turns.get(side, 0),
+          mirror = False if main else mirrored(src.role, side, flips, cam_view)
+          previews.submit(ensure_dht(src.frame), preview_size(src.size, PREVIEW_HD and bool(blinker or rear or main) and not both), mirror, turns.get(side, 0),
                           RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
           preview_seen[id(src)] = src.total
           # 0.8 of the interval: a camera frame landing just early isn't held back a whole tick (the new-frame check
           # above keeps it from going over the camera's own rate)
           # (the dashboard's have their own times: next_picture())
-          next_preview = now if both else now + 0.8 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
+          next_preview = now if both else now + 0.8 / (PREVIEW_FPS_BLINKER if blinker or rear or main else PREVIEW_FPS)
     outcome = 'reconnecting' if restart else 'done'
   except KeyboardInterrupt:
     outcome = 'done'
